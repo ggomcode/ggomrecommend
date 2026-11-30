@@ -10,6 +10,35 @@ function formatDays(val) {
   return Number.isInteger(n) ? `${n}일` : `${n.toFixed(1)}일`;
 }
 
+/**
+ * 출결 DB 조회 중 모달 또는 오류 배너 렌더링
+ */
+function renderLoadingModalOrError(isLoading, loadError, startDate, endDate, description) {
+  if (isLoading) {
+    return `
+      <div id="statsLoadingModal" class="no-print" role="dialog" aria-modal="true" aria-label="출결 DB 불러오는 중" style="position:fixed;inset:0;background:rgba(15,23,42,0.45);backdrop-filter:blur(2px);display:flex;align-items:center;justify-content:center;z-index:9999;padding:16px;">
+        <div style="background:#ffffff;border-radius:16px;padding:28px 34px;box-shadow:0 20px 45px rgba(15,23,42,0.25);border:1px solid #e2e8f0;max-width:380px;width:100%;display:flex;flex-direction:column;align-items:center;gap:14px;text-align:center;">
+          <div style="width:48px;height:48px;border:4px solid #e2e8f0;border-top-color:#0d9488;border-radius:50%;animation:spin 0.8s linear infinite;"></div>
+          <div>
+            <div style="font-size:15px;font-weight:800;color:#0f172a;margin-bottom:4px;">출결 DB를 불러오는 중입니다...</div>
+            <div style="font-size:12.5px;color:#475569;font-weight:600;">${escapeHtml(startDate)} ~ ${escapeHtml(endDate)}</div>
+            <div style="font-size:12px;color:#64748b;margin-top:4px;">${escapeHtml(description)}</div>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+  if (loadError) {
+    return `
+      <div class="stats-loading-banner no-print" style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 14px;margin-bottom:12px;border-radius:10px;background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;font-size:13px;font-weight:600;">
+        <span>⚠️ 출결 조회 실패: ${escapeHtml(loadError)}</span>
+        <button type="button" id="retryStatsLoadBtn" class="btn btn-secondary" style="padding:4px 10px;font-size:12px;">다시 불러오기</button>
+      </div>
+    `;
+  }
+  return '';
+}
+
 export const AttendanceStatsView = {
   /**
    * 출석 통계 메인 렌더링
@@ -32,21 +61,13 @@ export const AttendanceStatsView = {
       return true;
     });
 
-    const loadingOrErrorHtml = isLoading
-      ? `
-        <div class="stats-loading-banner no-print" style="display:flex;align-items:center;gap:10px;padding:10px 14px;margin-bottom:12px;border-radius:10px;background:#eff6ff;border:1px solid #bfdbfe;color:#1d4ed8;font-size:13px;font-weight:600;">
-          <span class="spinner" style="width:16px;height:16px;border-width:2px;"></span>
-          <span>☁️ 조회 기간(${escapeHtml(startDate)} ~ ${escapeHtml(endDate)}) 출결 DB를 불러오는 중입니다...</span>
-        </div>
-      `
-      : (loadError
-        ? `
-          <div class="stats-loading-banner no-print" style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 14px;margin-bottom:12px;border-radius:10px;background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;font-size:13px;font-weight:600;">
-            <span>⚠️ 출결 조회 실패: ${escapeHtml(loadError)}</span>
-            <button type="button" id="retryStatsLoadBtn" class="btn btn-secondary" style="padding:4px 10px;font-size:12px;">다시 불러오기</button>
-          </div>
-        `
-        : '');
+    const loadingOrErrorHtml = renderLoadingModalOrError(
+      isLoading,
+      loadError,
+      startDate,
+      endDate,
+      '선택한 학급의 교외체험학습 내역을 집계하고 있습니다.'
+    );
 
     if (!hasQueried && !isLoading) {
       return `
@@ -301,21 +322,13 @@ export const AttendanceStatsView = {
       return true;
     });
 
-    const loadingOrErrorHtml = isLoading
-      ? `
-        <div class="stats-loading-banner no-print" style="display:flex;align-items:center;gap:10px;padding:10px 14px;margin-bottom:12px;border-radius:10px;background:#eff6ff;border:1px solid #bfdbfe;color:#1d4ed8;font-size:13px;font-weight:600;">
-          <span class="spinner" style="width:16px;height:16px;border-width:2px;"></span>
-          <span>☁️ 조회 기간(${escapeHtml(startDate)} ~ ${escapeHtml(endDate)}) 출결 DB를 불러오는 중입니다...</span>
-        </div>
-      `
-      : (loadError
-        ? `
-          <div class="stats-loading-banner no-print" style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 14px;margin-bottom:12px;border-radius:10px;background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;font-size:13px;font-weight:600;">
-            <span>⚠️ 출결 조회 실패: ${escapeHtml(loadError)}</span>
-            <button type="button" id="retryStatsLoadBtn" class="btn btn-secondary" style="padding:4px 10px;font-size:12px;">다시 불러오기</button>
-          </div>
-        `
-        : '');
+    const loadingOrErrorHtml = renderLoadingModalOrError(
+      isLoading,
+      loadError,
+      startDate,
+      endDate,
+      '선택한 학급의 미인정 출결 내역을 집계하고 있습니다.'
+    );
 
     if (!hasQueried && !isLoading) {
       return `
