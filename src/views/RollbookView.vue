@@ -105,6 +105,44 @@
           </div>
         </div>
 
+        <!-- 그룹 3: 출석 통계 -->
+        <div>
+          <div v-if="!collapsed" class="text-[11px] font-bold text-slate-400 uppercase tracking-wider px-3 mb-1.5">
+            출석 통계
+          </div>
+          <div class="space-y-1">
+            <button
+              v-for="item in statsMenus"
+              :key="item.key"
+              :id="item.id"
+              :data-view="item.key"
+              @click="handleMenuClick(item.key)"
+              :title="item.label + (item.sub ? ' (' + item.sub + ')' : '')"
+              :class="[
+                'nav-btn rb-sidebar-nav-btn w-full flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm transition-all duration-150 cursor-pointer border-none text-left',
+                activeView === item.key
+                  ? 'active bg-teal-600 text-white font-bold shadow-sm'
+                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 font-medium',
+                collapsed ? 'justify-center px-0' : 'justify-start'
+              ]"
+            >
+              <span class="text-base shrink-0">{{ item.icon }}</span>
+              <span v-if="!collapsed" class="truncate flex-1">{{ item.label }}</span>
+              <span
+                v-if="!collapsed && item.sub"
+                :class="[
+                  'text-[10px] font-semibold px-1.5 py-0.5 rounded',
+                  activeView === item.key
+                    ? 'bg-teal-700/80 text-teal-100'
+                    : (item.highlight ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-500')
+                ]"
+              >
+                {{ item.sub }}
+              </span>
+            </button>
+          </div>
+        </div>
+
         <!-- 빠른 실행 도구 (Quick Tools) -->
         <div>
           <div v-if="!collapsed" class="text-[11px] font-bold text-slate-400 uppercase tracking-wider px-3 mb-1.5">
@@ -731,13 +769,16 @@ const rollbookMenus = [
 ]
 
 const serviceMenus = [
-  { key: 'stats', id: 'navStatsBtn', label: '출석 통계', sub: '체험학습', highlight: false, icon: '📈', desc: '학년·학급·기간별 교외체험학습 사용일수 및 출석 통계 분석' },
   { key: 'absence', id: 'navAbsenceBtn', label: '결석계 관리', sub: '대장·인쇄', highlight: true, icon: '📑', desc: '온라인 결석계 접수 대장 조회 및 A4 공식서식 인쇄' },
   { key: 'lunch', id: 'navLunchBtn', label: '급식 캘린더', sub: '', icon: '🍱', desc: '월간 급식 식단표 및 영양 정보' },
   { key: 'finder', id: 'navFinderBtn', label: '학생 검색', sub: '', icon: '🔍', desc: '학생 선택과목 반 및 시간표 빠른 검색' },
 ]
 
-const allMenus = [...rollbookMenus, ...serviceMenus]
+const statsMenus = [
+  { key: 'stats', id: 'navStatsBtn', label: '교외체험학습 현황', sub: '통계', highlight: false, icon: '🎒', desc: '학년·학급·기간별 학교장허가 교외체험학습 일수 및 초과 현황 조회' },
+]
+
+const allMenus = [...rollbookMenus, ...serviceMenus, ...statsMenus]
 
 const currentViewInfo = computed(() => {
   return allMenus.find(m => m.key === activeView.value) || rollbookMenus[0]

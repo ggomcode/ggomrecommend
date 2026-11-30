@@ -2038,27 +2038,32 @@ export const RollbookModel = {
 
         const dayOfWeek = dayNames[dowIdx];
         const maxPeriod = AcademicConfig.periodsPerDay[dayOfWeek] || 6;
-        const amSlots = ['조', 1, 2, 3, 4];
-        const pmSlots = [5, 6, 7].filter(p => p <= maxPeriod).concat(['종']);
+        const amClassSlots = [1, 2, 3, 4];
+        const pmClassSlots = [5, 6, 7].filter(p => p <= maxPeriod);
 
-        const amMatched = [];
-        amSlots.forEach(p => {
+        const isExp = (p) => {
           const eff = this.getEffectiveStudentPeriodStatus(st, dayOfWeek, p, dateStr, false, overridesMap, registryMap);
-          if (this.isExperienceAttendanceStatus(eff.rawStatus || eff.text)) {
-            amMatched.push(p);
-          }
-        });
+          return this.isExperienceAttendanceStatus(eff.rawStatus || eff.text);
+        };
 
-        const pmMatched = [];
-        pmSlots.forEach(p => {
-          const eff = this.getEffectiveStudentPeriodStatus(st, dayOfWeek, p, dateStr, false, overridesMap, registryMap);
-          if (this.isExperienceAttendanceStatus(eff.rawStatus || eff.text)) {
-            pmMatched.push(p);
-          }
-        });
+        const amClassMatched = amClassSlots.filter(isExp);
+        const pmClassMatched = pmClassSlots.filter(isExp);
+        const hasMorningHomeroom = isExp('조');
+        const hasClosingHomeroom = isExp('종');
 
-        const hasAm = amMatched.length > 0;
-        const hasPm = pmMatched.length > 0;
+        const amMatched = [
+          ...(hasMorningHomeroom ? ['조'] : []),
+          ...amClassMatched
+        ];
+        const pmMatched = [
+          ...pmClassMatched,
+          ...(hasClosingHomeroom ? ['종'] : [])
+        ];
+
+        // 수업 교시(1~4 vs 5~7) 기준으로 오전/오후 판정; 반대쪽 조·종례만 남아 1일로 부풀려지는 것 방지
+        const hasClassExp = amClassMatched.length > 0 || pmClassMatched.length > 0;
+        const hasAm = hasClassExp ? (amClassMatched.length > 0) : hasMorningHomeroom;
+        const hasPm = hasClassExp ? (pmClassMatched.length > 0) : hasClosingHomeroom;
         if (!hasAm && !hasPm) return;
 
         const units = (hasAm ? 0.5 : 0) + (hasPm ? 0.5 : 0);

@@ -2510,7 +2510,10 @@ class App {
 
     container.querySelectorAll('[data-stats-filter]').forEach(btn => {
       btn.addEventListener('click', () => {
-        this.state.statsStatusFilter = btn.dataset.statsFilter || 'all';
+        const nextFilter = btn.dataset.statsFilter || 'all';
+        this.state.statsStatusFilter = (nextFilter === 'over' && this.state.statsStatusFilter === 'over' && btn.classList.contains('stats-over-filter-btn'))
+          ? 'all'
+          : nextFilter;
         this.renderContent();
       });
     });

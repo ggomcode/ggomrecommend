@@ -24,43 +24,41 @@ export const AttendanceStatsView = {
     const { limitDays, startDate, endDate, todayStr, summary, rows } = statsResult;
 
     const visibleRows = (rows || []).filter(r => {
+      if (statusFilter === 'over') return r.statusFlag === 'over';
       if (statusFilter === 'applied') return r.totalDays > 0;
       if (statusFilter === 'warning') return r.statusFlag === 'over' || r.statusFlag === 'near';
       return true;
     });
 
-    const subTabBarHtml = `
+    const ruleHintBarHtml = `
       <div class="stats-subtabs no-print">
-        <button type="button" class="stats-subtab-btn ${subTab === 'experience' ? 'active' : ''}" data-stats-subtab="experience">
-          🎒 교외체험학습 신청·사용 현황
-        </button>
         <span class="stats-subtab-hint">
-          * 오전(조·1~4교시) 1시간↑ = 0.5일 / 오후(5~7교시·종례) 1시간↑ = 0.5일 / 양쪽 = 1일 · 공휴일·휴업일·주말 제외
+          💡 산정 기준: 오전(조·1~4교시) 1시간↑ = 0.5일 / 오후(5~7교시·종례) 1시간↑ = 0.5일 / 양쪽 모두 = 1일 (공휴일·휴업일·주말 및 전출/자퇴일 이후 자동 제외)
         </span>
       </div>
     `;
 
     const kpiHtml = `
-      <div class="today-kpi-grid stats-kpi-grid">
-        <div class="kpi-card">
+      <div class="stats-kpi-grid">
+        <div class="kpi-card stats-kpi-card">
           <div class="kpi-label">조회 대상 학생</div>
           <div class="kpi-value">${summary.totalStudentsCount} <span class="kpi-unit">명</span></div>
           <div class="kpi-sub">조회 기간: <strong>${escapeHtml(startDate)} ~ ${escapeHtml(endDate)}</strong></div>
         </div>
-        <div class="kpi-card kpi-present">
-          <div class="kpi-label">체험학습 신청 학생</div>
-          <div class="kpi-value">${summary.applicantCount} <span class="kpi-unit">명</span></div>
-          <div class="kpi-sub">총 합산: <strong>${formatDays(summary.totalDaysSum)}</strong></div>
-        </div>
-        <div class="kpi-card">
-          <div class="kpi-label">확정(오늘까지) / 사전(미래)</div>
-          <div class="kpi-value">${formatDays(summary.totalConfirmedDaysSum)} <span class="kpi-unit">+ ${formatDays(summary.totalScheduledDaysSum)}</span></div>
-          <div class="kpi-sub">기준일(${escapeHtml(todayStr)}) 이후 사전입력 포함</div>
-        </div>
-        <div class="kpi-card ${summary.overLimitCount > 0 ? 'kpi-alert kpi-absence' : ''}">
+        <div class="kpi-card stats-kpi-card ${summary.overLimitCount > 0 ? 'kpi-alert kpi-absence' : ''} ${statusFilter === 'over' ? 'kpi-card-filter-active' : ''}">
           <div class="kpi-label">연간 허용 기준 (${formatDays(limitDays)})</div>
-          <div class="kpi-value">${summary.overLimitCount} <span class="kpi-unit">명 초과</span></div>
-          <div class="kpi-sub">주의(기준 -3일↑): <strong>${summary.nearLimitCount}명</strong> · 환경설정에서 변경 가능</div>
+          <div class="stats-over-action-row">
+            <button
+              type="button"
+              class="stats-over-filter-btn ${statusFilter === 'over' ? 'active' : ''}"
+              data-stats-filter="over"
+              title="클릭하여 연간 허용 기준을 초과한 학생만 보기 / 전체로 복귀"
+            >
+              <span>${summary.overLimitCount}명 초과</span>
+              <span class="stats-over-btn-tag">${statusFilter === 'over' ? '필터 해제 ✕' : '초과자만 보기 ▸'}</span>
+            </button>
+          </div>
+          <div class="kpi-sub">주의(기준 -3일↑): <strong>${summary.nearLimitCount}명</strong> · 환경설정에서 허용일수 변경 가능</div>
         </div>
       </div>
     `;
@@ -73,6 +71,9 @@ export const AttendanceStatsView = {
           </button>
           <button type="button" class="pill-btn ${statusFilter === 'applied' ? 'active' : ''}" data-stats-filter="applied">
             신청 내역 있음 (${summary.applicantCount}명)
+          </button>
+          <button type="button" class="pill-btn ${statusFilter === 'over' ? 'active' : ''}" data-stats-filter="over">
+            허용기준 초과 (${summary.overLimitCount}명)
           </button>
           <button type="button" class="pill-btn ${statusFilter === 'warning' ? 'active' : ''}" data-stats-filter="warning">
             임박·초과자 (${summary.overLimitCount + summary.nearLimitCount}명)
@@ -178,7 +179,7 @@ export const AttendanceStatsView = {
           </div>
         </div>
 
-        ${subTabBarHtml}
+        ${ruleHintBarHtml}
         ${kpiHtml}
         ${filterBarHtml}
 
