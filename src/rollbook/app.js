@@ -57,6 +57,7 @@ class App {
       selectedLunchMonth: autoMonth.month,
       showSpecialStudents: false, // 디폴트: 특수학생 표시하지 않음
       experienceLimitDays: 20,
+      academicDays: 190,
       statsSubTab: 'experience',
       statsAcademicYear: autoAcademicYear,
       statsGrade: 'all',
@@ -64,9 +65,11 @@ class App {
       statsStartDate: `${autoAcademicYear}-03-01`,
       statsEndDate: `${autoAcademicYear + 1}-02-28`,
       statsStatusFilter: 'all',
+      unexcusedStatusFilter: 'all',
       statsIncludeWithdrawn: false,
       statsIgnoreReasonFilter: false,
       expandedStatsStudentIds: new Set(),
+      expandedUnexcusedStudentIds: new Set(),
       attendanceOverrides: new Map(), // key -> override record
       finderQuery: '',
       isLive: false,
@@ -114,12 +117,12 @@ class App {
       if (this.state.view === 'today') {
         initStart = this.todayInfo.dateStr;
         initEnd = this.todayInfo.dateStr;
-      } else if (this.state.view === 'stats') {
+      } else if (this.state.view === 'stats' || this.state.view === 'unexcused') {
         initStart = this.state.statsStartDate;
         initEnd = this.state.statsEndDate;
       }
 
-      const [{ attendanceCsv, holidaysCsv, attendanceRecords, experienceLimitDays, fromSheetCache, registryCsv, isLive, timestamp }, calData] = await Promise.all([
+      const [{ attendanceCsv, holidaysCsv, attendanceRecords, experienceLimitDays, academicDays, fromSheetCache, registryCsv, isLive, timestamp }, calData] = await Promise.all([
         SheetAPI.loadAllData({
           academicYear: targetYear,
           startDate: initStart,
@@ -145,6 +148,9 @@ class App {
       this.state.attendanceOverrides = RollbookModel.parseSupabaseRecords(attendanceRecords || []);
       if (Number(experienceLimitDays) > 0) {
         this.state.experienceLimitDays = Number(experienceLimitDays);
+      }
+      if (Number(academicDays) > 0) {
+        this.state.academicDays = Math.round(Number(academicDays));
       }
       this.loadedAcademicYears.clear();
       this.loadedDateRanges = [];
@@ -376,7 +382,7 @@ class App {
     this.renderControls();
     this.renderContent();
 
-    if (view === 'stats') {
+    if (view === 'stats' || view === 'unexcused') {
       this.ensureStatsDataLoaded();
     } else if (view === 'today') {
       this.ensureDateRangeLoaded(this.todayInfo.dateStr, this.todayInfo.dateStr);
@@ -424,7 +430,7 @@ class App {
     try {
       const params = new URLSearchParams(hash);
       const view = params.get('v');
-      if (view && ['moving', 'homeroom', 'lunch', 'finder', 'today', 'absence', 'stats'].includes(view)) {
+      if (view && ['moving', 'homeroom', 'lunch', 'finder', 'today', 'absence', 'stats', 'unexcused'].includes(view)) {
         this.state.view = view;
         document.querySelectorAll('.nav-btn').forEach(b => {
           b.classList.toggle('active', b.dataset.view === view);
@@ -2035,7 +2041,7 @@ class App {
 
     this._statsLoading = true;
     this._statsLoadError = '';
-    if (this.state.view === 'stats') {
+    if (this.state.view === 'stats' || this.state.view === 'unexcused') {
       this.renderContent();
     }
 
@@ -2045,7 +2051,7 @@ class App {
       this._statsLoadError = (err && err.message) ? err.message : '출결 기록 조회 실패';
     } finally {
       this._statsLoading = false;
-      if (this.state.view === 'stats') {
+      if (this.state.view === 'stats' || this.state.view === 'unexcused') {
         this.renderContent();
       }
     }
@@ -2326,7 +2332,7 @@ class App {
         </div>
         ${specialToggleHtml}
       `;
-    } else if (view === 'stats') {
+    } else if (view === 'stats' || view === 'unexcused') {
       const { statsAcademicYear, statsGrade, statsBan, statsStartDate, statsEndDate, allStudents } = this.state;
       const detectedGrades = Array.from(new Set((allStudents || []).map(st => RollbookModel.getStudentGrade(st)))).sort();
       const gradeList = detectedGrades.length > 0 ? detectedGrades : ['3'];
@@ -2601,7 +2607,7 @@ class App {
       });
     } else if (view === 'absence') {
       html = AbsenceRegistryView.render(this.state.absenceRegistryRecords || [], this.state.absenceFilters || {});
-    } else if (view === 'stats') {
+    } else if (view === 'stats' || view === 'unexcused') {
       this._latestStatsResult = RollbookModel.calculateExperienceLearningStats(
         allStudents,
         holidaysMap,
@@ -2625,6 +2631,27 @@ class App {
         isLoading: !!this._statsLoading,
         loadError: this._statsLoadError || ''
       });
+    } else if (view === 'unexcused') {
+      this._latestUnexcusedResult = RollbookModel.calculateUnexcusedAbsenceStats(
+        allStudents,
+        holidaysMap,
+        this.state.attendanceOverrides,
+        {
+          grade: this.state.statsGrade,
+          ban: this.state.statsBan,
+          startDate: this.state.statsStartDate,
+          endDate: this.state.statsEndDate,
+          academicDays: this.state.academicDays,
+          todayStr: this.todayInfo.dateStr,
+          includeWithdrawn: this.state.statsIncludeWithdrawn
+        }
+      );
+      html = AttendanceStatsView.renderUnexcused(this._latestUnexcusedResult, {
+        statusFilter: this.state.unexcusedStatusFilter,
+        expandedStudentIds: this.state.expandedUnexcusedStudentIds,
+        isLoading: !!this._statsLoading,
+        loadError: this._statsLoadError || ''
+      });
     }
 
     container.innerHTML = html;
@@ -2643,7 +2670,7 @@ class App {
       }
     } else if (view === 'absence') {
       this.setupAbsenceRegistryEvents();
-    } else if (view === 'stats') {
+    } else if (view === 'stats' || view === 'unexcused') {
       this.setupAttendanceStatsEvents();
     }
   }
@@ -2651,11 +2678,15 @@ class App {
   setupAttendanceStatsEvents() {
     const container = document.getElementById('appOutput') || document.getElementById('contentContainer');
     if (!container) return;
+    const isUnexcused = this.state.view === 'unexcused';
+    const filterKey = isUnexcused ? 'unexcusedStatusFilter' : 'statsStatusFilter';
+    const expandedSet = isUnexcused ? this.state.expandedUnexcusedStudentIds : this.state.expandedStatsStudentIds;
+    const activeResult = isUnexcused ? this._latestUnexcusedResult : this._latestStatsResult;
 
     container.querySelectorAll('[data-stats-filter]').forEach(btn => {
       btn.addEventListener('click', () => {
         const nextFilter = btn.dataset.statsFilter || 'all';
-        this.state.statsStatusFilter = (nextFilter === 'over' && this.state.statsStatusFilter === 'over' && btn.classList.contains('stats-over-filter-btn'))
+        this.state[filterKey] = (nextFilter === 'over' && this.state[filterKey] === 'over' && btn.classList.contains('stats-over-filter-btn'))
           ? 'all'
           : nextFilter;
         this.renderContent();
@@ -2666,12 +2697,12 @@ class App {
       row.addEventListener('click', () => {
         const stId = row.dataset.studentId;
         if (!stId) return;
-        const statsRow = (this._latestStatsResult?.rows || []).find(r => r.studentId === stId);
+        const statsRow = (activeResult?.rows || []).find(r => r.studentId === stId);
         if (!statsRow || statsRow.details.length === 0) return;
-        if (this.state.expandedStatsStudentIds.has(stId)) {
-          this.state.expandedStatsStudentIds.delete(stId);
+        if (expandedSet.has(stId)) {
+          expandedSet.delete(stId);
         } else {
-          this.state.expandedStatsStudentIds.add(stId);
+          expandedSet.add(stId);
         }
         this.renderContent();
       });
@@ -2692,13 +2723,17 @@ class App {
     });
 
     document.getElementById('exportStatsCsvBtn')?.addEventListener('click', () => {
-      if (!this._latestStatsResult) return;
-      const csv = AttendanceStatsView.toCsv(this._latestStatsResult);
+      if (!activeResult) return;
+      const csv = isUnexcused
+        ? AttendanceStatsView.toUnexcusedCsv(activeResult)
+        : AttendanceStatsView.toCsv(activeResult);
       const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `교외체험학습_통계_${this.state.statsStartDate}_${this.state.statsEndDate}.csv`;
+      a.download = isUnexcused
+        ? `미인정결석_조회_${this.state.statsStartDate}_${this.state.statsEndDate}.csv`
+        : `교외체험학습_통계_${this.state.statsStartDate}_${this.state.statsEndDate}.csv`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);

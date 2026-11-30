@@ -36,7 +36,7 @@ export const AttendanceStatsView = {
       ? `
         <div class="stats-loading-banner no-print" style="display:flex;align-items:center;gap:10px;padding:10px 14px;margin-bottom:12px;border-radius:10px;background:#eff6ff;border:1px solid #bfdbfe;color:#1d4ed8;font-size:13px;font-weight:600;">
           <span class="spinner" style="width:16px;height:16px;border-width:2px;"></span>
-          <span>☁️ 조회 기간(${escapeHtml(startDate)} ~ ${escapeHtml(endDate)}) Supabase 출결 DB를 불러오는 중입니다...</span>
+          <span>☁️ 조회 기간(${escapeHtml(startDate)} ~ ${escapeHtml(endDate)}) 출결 DB를 불러오는 중입니다...</span>
         </div>
       `
       : (loadError
@@ -53,26 +53,26 @@ export const AttendanceStatsView = {
       .join(', ');
 
     const diagParts = [
-      `기간 내 출결 DB ${(summary.loadedOverridesInPeriod || 0).toLocaleString()}건`,
-      `체험 상태 후보 ${summary.candidateStudentCount || 0}명`
+      `DB ${(summary.loadedOverridesInPeriod || 0).toLocaleString()}건`,
+      `대상 ${summary.candidateStudentCount || 0}명`
     ];
     if (summary.excludedByReasonDateCount > 0) {
-      diagParts.push(`비체험 사유 자동 제외 ${summary.excludedByReasonStudentCount}명(${summary.excludedByReasonDateCount}건)${excludedTopText ? `: ${excludedTopText}` : ''}`);
+      diagParts.push(`공결 제외 ${summary.excludedByReasonStudentCount}명(${summary.excludedByReasonDateCount}건)${excludedTopText ? `: ${excludedTopText}` : ''}`);
     } else if (ignoreReasonFilter) {
-      diagParts.push('비체험 사유 필터 해제 중 (전체 인(체험) 합산)');
+      diagParts.push('공결 제외 해제');
     }
 
     const ruleHintBarHtml = `
       <div class="stats-subtabs no-print" style="flex-direction:column;align-items:stretch;gap:6px;">
         <span class="stats-subtab-hint">
-          💡 산정 기준: 오전(1~4교시) 1시간↑ = 0.5일 / 오후(5~7교시) 1시간↑ = 0.5일 / 양쪽 = 1일 · 직업위탁·공결 등 비체험 인정결석 및 공휴일·휴업일·주말 자동 제외
+          💡 오전(1~4교시) 0.5일 · 오후(5~7교시) 0.5일 · 양쪽 1일 · 공결/휴일 제외
         </span>
         <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;font-size:11.5px;color:#475569;">
           <span>📊 ${diagParts.join(' · ')}</span>
           ${(summary.excludedByReasonDateCount > 0 || ignoreReasonFilter) ? `
             <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;font-weight:700;color:#0f766e;">
               <input type="checkbox" id="statsIgnoreReasonFilterChk" ${ignoreReasonFilter ? 'checked' : ''} />
-              <span>비체험 사유 제외 없이 모두 보기</span>
+              <span>공결 포함 전체 보기</span>
             </label>
           ` : ''}
         </div>
@@ -288,6 +288,264 @@ export const AttendanceStatsView = {
         r.totalDays,
         statsResult.limitDays,
         r.remainingDays,
+        detailStr
+      ].map(esc).join(','));
+    });
+
+    return '\uFEFF' + lines.join('\r\n');
+  },
+
+  /**
+   * 미인정 결석 조회 화면 렌더링 (유급 기준 관리)
+   */
+  renderUnexcused(statsResult, options = {}) {
+    const statusFilter = options.statusFilter || 'all';
+    const expandedSet = options.expandedStudentIds instanceof Set ? options.expandedStudentIds : new Set();
+    const isLoading = !!options.isLoading;
+    const loadError = String(options.loadError || '').trim();
+
+    const { academicDays, allowedDays, retentionDays, nearThreshold, startDate, endDate, includeWithdrawn, summary, rows } = statsResult;
+
+    const visibleRows = (rows || []).filter(r => {
+      if (statusFilter === 'over') return r.statusFlag === 'over';
+      if (statusFilter === 'near') return r.statusFlag === 'near';
+      if (statusFilter === 'applied') return r.absenceDays > 0 || r.lateCount > 0 || r.earlyLeaveCount > 0 || r.classSkippedCount > 0;
+      return true;
+    });
+
+    const loadingOrErrorHtml = isLoading
+      ? `
+        <div class="stats-loading-banner no-print" style="display:flex;align-items:center;gap:10px;padding:10px 14px;margin-bottom:12px;border-radius:10px;background:#eff6ff;border:1px solid #bfdbfe;color:#1d4ed8;font-size:13px;font-weight:600;">
+          <span class="spinner" style="width:16px;height:16px;border-width:2px;"></span>
+          <span>☁️ 조회 기간(${escapeHtml(startDate)} ~ ${escapeHtml(endDate)}) 출결 DB를 불러오는 중입니다...</span>
+        </div>
+      `
+      : (loadError
+        ? `
+          <div class="stats-loading-banner no-print" style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 14px;margin-bottom:12px;border-radius:10px;background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;font-size:13px;font-weight:600;">
+            <span>⚠️ 전체 기간 출결 조회 실패: ${escapeHtml(loadError)}</span>
+            <button type="button" id="retryStatsLoadBtn" class="btn btn-secondary" style="padding:4px 10px;font-size:12px;">다시 불러오기</button>
+          </div>
+        `
+        : '');
+
+    const enrolledBreakdownText = summary.withdrawnCount > 0
+      ? `현 재적 ${summary.currentEnrolledCount}명 + 제적생 ${summary.withdrawnCount}명 (총 ${summary.totalWithWithdrawnCount}명)`
+      : `현 재적 ${summary.currentEnrolledCount}명`;
+
+    const headerNoticeHtml = `
+      <div class="stats-subtabs no-print">
+        <span class="stats-subtab-hint">
+          💡 유급 기준: 학사일정 ${academicDays}일 ÷ 3 = ${(academicDays / 3).toFixed(1)}일 → <strong>${allowedDays}일</strong>까지 허용, <strong>${retentionDays}일</strong>부터 유급 (지각·조퇴·결과는 참고 표시)
+        </span>
+      </div>
+    `;
+
+    const kpiHtml = `
+      <div class="stats-kpi-grid">
+        <div class="kpi-card stats-kpi-card">
+          <div class="kpi-label">조회 대상 학생 (${includeWithdrawn ? '제적생 포함' : '현 재적 기준'})</div>
+          <div class="kpi-value">${summary.totalStudentsCount} <span class="kpi-unit">명</span></div>
+          <div class="kpi-sub">${enrolledBreakdownText} · DB ${(summary.loadedOverridesInPeriod || 0).toLocaleString()}건</div>
+        </div>
+        <div class="kpi-card stats-kpi-card ${summary.retentionCount > 0 ? 'kpi-alert kpi-absence' : ''} ${statusFilter === 'over' ? 'kpi-card-filter-active' : ''}">
+          <div class="kpi-label">유급 위험 (${retentionDays}일↑ · 허용 ${allowedDays}일)</div>
+          <div class="stats-over-action-row">
+            <button
+              type="button"
+              class="stats-over-filter-btn ${statusFilter === 'over' ? 'active' : ''}"
+              data-stats-filter="over"
+              title="유급 기준(${retentionDays}일 이상) 도달 학생만 보기"
+            >
+              <span>${summary.retentionCount}명 유급 위험</span>
+              <span class="stats-over-btn-tag">${statusFilter === 'over' ? '필터 해제 ✕' : '해당자만 보기 ▸'}</span>
+            </button>
+          </div>
+          <div class="kpi-sub">유급 임박(${nearThreshold}일↑): <strong>${summary.nearCount}명</strong> · 환경설정에서 학사일정 일수 변경 가능</div>
+        </div>
+      </div>
+    `;
+
+    const filterBarHtml = `
+      <div class="stats-table-toolbar no-print">
+        <div class="stats-filter-pills">
+          <button type="button" class="pill-btn stats-filter-btn ${statusFilter === 'all' ? 'active' : ''}" data-stats-filter="all">
+            전체 학생 (${rows.length}명)
+          </button>
+          <button type="button" class="pill-btn stats-filter-btn ${statusFilter === 'applied' ? 'active' : ''}" data-stats-filter="applied">
+            미인정 기록 있음 (${summary.hasAbsenceCount}명)
+          </button>
+          <button type="button" class="pill-btn stats-filter-btn stats-filter-over ${statusFilter === 'over' ? 'active' : ''}" data-stats-filter="over">
+            유급 위험 · ${retentionDays}일↑ (${summary.retentionCount}명)
+          </button>
+          <button type="button" class="pill-btn stats-filter-btn stats-filter-near ${statusFilter === 'near' ? 'active' : ''}" data-stats-filter="near">
+            유급 임박 · ${nearThreshold}일↑ (${summary.nearCount}명)
+          </button>
+        </div>
+        <div class="stats-toolbar-actions">
+          <label class="stats-withdrawn-toggle" title="자퇴·전출·유예 학생을 조회 대상에 포함합니다">
+            <input type="checkbox" id="statsIncludeWithdrawnChk" ${includeWithdrawn ? 'checked' : ''} />
+            <span>제적생 포함하기 (${summary.withdrawnCount}명)</span>
+          </label>
+          <button type="button" id="exportStatsCsvBtn" class="btn btn-secondary stats-export-btn">
+            📥 CSV 다운로드
+          </button>
+        </div>
+      </div>
+    `;
+
+    const bodyRowsHtml = visibleRows.length === 0
+      ? `<tr><td colspan="12" style="padding: 32px; color: #94a3b8; font-weight: 600;">선택한 조건에 해당하는 학생이 없습니다.</td></tr>`
+      : visibleRows.map(r => {
+          const isExpanded = expandedSet.has(r.studentId);
+          let badgeHtml = '<span class="stats-badge stats-badge-none">-</span>';
+          if (r.statusFlag === 'over') {
+            badgeHtml = `<span class="stats-badge stats-badge-over">🚨 유급 위험</span>`;
+          } else if (r.statusFlag === 'near') {
+            badgeHtml = `<span class="stats-badge stats-badge-near">⚠️ 유급 임박</span>`;
+          } else if (r.statusFlag === 'normal') {
+            badgeHtml = `<span class="stats-badge stats-badge-normal">관리중</span>`;
+          }
+
+          const remClass = r.remainingDays < 0 ? 'text-over' : (r.absenceDays >= nearThreshold ? 'text-near' : '');
+          const remarkParts = [];
+          if (r.isWithdrawn) remarkParts.push('<span class="stats-withdrawn-badge">제적</span>');
+          if (r.pRemark) remarkParts.push(escapeHtml(r.pRemark));
+          const remarkHtml = remarkParts.join(' ');
+
+          const mainRow = `
+            <tr class="stats-student-row ${r.statusFlag === 'over' ? 'row-over-limit' : ''} ${r.details.length > 0 ? 'has-details' : ''}" data-student-id="${escapeHtml(r.studentId)}" data-action="toggle-stats-detail">
+              <td>${r.ban}반</td>
+              <td>${r.num}</td>
+              <td class="font-mono">${escapeHtml(r.studentId)}</td>
+              <td class="font-bold">${escapeHtml(r.name)}</td>
+              <td class="text-muted">${remarkHtml}</td>
+              <td class="font-extrabold ${r.absenceDays >= retentionDays ? 'text-over' : (r.absenceDays >= nearThreshold ? 'text-near' : (r.absenceDays > 0 ? 'text-primary' : ''))}">${r.absenceDays}일</td>
+              <td class="font-bold ${remClass}">${r.remainingDays >= 0 ? `${r.remainingDays}일` : `${Math.abs(r.remainingDays)}일 초과`}</td>
+              <td>${r.lateCount > 0 ? `${r.lateCount}회` : '-'}</td>
+              <td>${r.earlyLeaveCount > 0 ? `${r.earlyLeaveCount}회` : '-'}</td>
+              <td>${r.classSkippedCount > 0 ? `${r.classSkippedCount}회` : '-'}</td>
+              <td>${badgeHtml}</td>
+              <td class="no-print">
+                ${r.details.length > 0
+                  ? `<button type="button" class="stats-detail-toggle-btn">${isExpanded ? '접기 ▲' : `내역 (${r.details.length}) ▼`}</button>`
+                  : '<span style="color:#cbd5e1;">-</span>'}
+              </td>
+            </tr>
+          `;
+
+          if (!isExpanded || r.details.length === 0) return mainRow;
+
+          const detailItemsHtml = r.details.map(d => `
+            <tr>
+              <td class="font-mono">${escapeHtml(d.dateStr)} (${d.dayOfWeek})</td>
+              <td>
+                <span class="detail-type-pill ${d.kind === '미인정 결석' ? 'type-full' : 'type-half'}">${escapeHtml(d.kind)}</span>
+              </td>
+              <td class="font-mono">${escapeHtml(d.periodsLabel)}</td>
+              <td style="text-align: left;">${escapeHtml(d.reason)}</td>
+              <td>
+                <span class="detail-timing-pill ${d.isFuture ? 'timing-future' : 'timing-confirmed'}">${d.isFuture ? '사전예정' : '확정'}</span>
+              </td>
+            </tr>
+          `).join('');
+
+          const detailRow = `
+            <tr class="stats-detail-row">
+              <td colspan="12">
+                <div class="stats-detail-box">
+                  <div class="stats-detail-title">
+                    🚨 <strong>${r.ban}반 ${r.num}번 ${escapeHtml(r.name)}</strong> 미인정 출결 상세 내역 (미인정 결석 ${r.absenceDays}일 / 유급 기준 ${retentionDays}일)
+                  </div>
+                  <table class="stats-detail-table">
+                    <thead>
+                      <tr>
+                        <th style="width: 130px;">일자</th>
+                        <th style="width: 120px;">구분</th>
+                        <th style="width: 140px;">교시</th>
+                        <th>사유</th>
+                        <th style="width: 90px;">상태</th>
+                      </tr>
+                    </thead>
+                    <tbody>${detailItemsHtml}</tbody>
+                  </table>
+                </div>
+              </td>
+            </tr>
+          `;
+          return mainRow + detailRow;
+        }).join('');
+
+    return `
+      <div class="print-page a4-landscape stats-page">
+        <div class="page-header">
+          <div class="page-title-group">
+            <h2 class="page-title">🚨 출석 통계 · 미인정 결석 조회 (유급 관리)</h2>
+            <span class="page-period-tag">${escapeHtml(startDate)} ~ ${escapeHtml(endDate)} · 학사일정 ${academicDays}일 (허용 ${allowedDays}일 / 유급 ${retentionDays}일↑)</span>
+          </div>
+          <div class="page-meta">
+            <span class="meta-item">대상: <strong>${summary.totalStudentsCount}명</strong>${summary.withdrawnCount > 0 ? ` (현 재적 ${summary.currentEnrolledCount} + 제적 ${summary.withdrawnCount} = ${summary.totalWithWithdrawnCount}명)` : ''}</span>
+            <span class="meta-item print-timestamp"></span>
+          </div>
+        </div>
+
+        ${loadingOrErrorHtml}
+        ${headerNoticeHtml}
+        ${kpiHtml}
+        ${filterBarHtml}
+
+        <div class="stats-table-wrap">
+          <table class="stats-table">
+            <thead>
+              <tr>
+                <th>반</th>
+                <th>번호</th>
+                <th>학번</th>
+                <th>성명</th>
+                <th>비고</th>
+                <th>미인정 결석</th>
+                <th>유급까지 잔여</th>
+                <th>미인정 지각</th>
+                <th>미인정 조퇴</th>
+                <th>미인정 결과</th>
+                <th>상태</th>
+                <th class="no-print">상세</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${bodyRowsHtml}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `;
+  },
+
+  /**
+   * 미인정 결석 통계를 엑셀 호환 CSV 문자열로 변환
+   */
+  toUnexcusedCsv(statsResult) {
+    const headers = ['반', '번호', '학번', '성명', '비고', '미인정결석(일)', '허용한도(일)', '잔여(일)', '유급기준(일)', '미인정지각', '미인정조퇴', '미인정결과', '상세내역'];
+    const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const lines = [headers.map(esc).join(',')];
+
+    (statsResult?.rows || []).forEach(r => {
+      const detailStr = (r.details || [])
+        .map(d => `${d.dateStr}(${d.kind}:${d.reason})`)
+        .join(' / ');
+      lines.push([
+        r.ban,
+        r.num,
+        r.studentId,
+        r.name,
+        r.pRemark,
+        r.absenceDays,
+        statsResult.allowedDays,
+        r.remainingDays,
+        statsResult.retentionDays,
+        r.lateCount,
+        r.earlyLeaveCount,
+        r.classSkippedCount,
         detailStr
       ].map(esc).join(','));
     });

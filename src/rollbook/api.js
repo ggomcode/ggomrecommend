@@ -155,30 +155,41 @@ export const SheetAPI = {
     return this.fetchAttendanceRecordsByRange(`${y}-03-01`, `${y + 1}-02-${isLeap ? '29' : '28'}`);
   },
 
-  /**
-   * Fetch annual field-trip (교외체험학습) allowed limit days from Supabase config (default 20)
-   */
-  async fetchExperienceLimitDays() {
+  async _fetchNumberConfig(configKey, localKey, defaultValue) {
     try {
       if (supabase) {
         const { data, error } = await supabase
           .from('config')
           .select('value')
-          .eq('key', 'rollbook_experience_limit_days')
+          .eq('key', configKey)
           .maybeSingle();
         if (!error && data && data.value !== undefined && data.value !== null) {
           const n = Number(data.value);
           if (!isNaN(n) && n > 0) {
-            localStorage.setItem('pcm_rollbook_experience_limit_days', String(n));
+            localStorage.setItem(localKey, String(n));
             return n;
           }
         }
       }
     } catch (e) {
-      console.warn('Failed to fetch experience limit days from config:', e);
+      console.warn(`Failed to fetch ${configKey} from config:`, e);
     }
-    const cached = Number(localStorage.getItem('pcm_rollbook_experience_limit_days'));
-    return (!isNaN(cached) && cached > 0) ? cached : 20;
+    const cached = Number(localStorage.getItem(localKey));
+    return (!isNaN(cached) && cached > 0) ? cached : defaultValue;
+  },
+
+  /**
+   * Fetch annual field-trip (교외체험학습) allowed limit days from Supabase config (default 20)
+   */
+  fetchExperienceLimitDays() {
+    return this._fetchNumberConfig('rollbook_experience_limit_days', 'pcm_rollbook_experience_limit_days', 20);
+  },
+
+  /**
+   * Fetch annual academic days (학사일정 수업일수) from Supabase config (default 190)
+   */
+  fetchAcademicDays() {
+    return this._fetchNumberConfig('rollbook_academic_days', 'pcm_rollbook_academic_days', 190);
   },
 
   _getSheetCacheKey() {
@@ -226,6 +237,7 @@ export const SheetAPI = {
     let holidaysCsv = '';
     let attendanceRecords = [];
     let experienceLimitDays = 20;
+    let academicDays = 190;
     let fromSheetCache = false;
     let isLive = false;
 
@@ -240,26 +252,30 @@ export const SheetAPI = {
 
     try {
       if (cachedSheets) {
-        const [supaRecords, expLimit] = await Promise.all([
+        const [supaRecords, expLimit, acadDays] = await Promise.all([
           this.fetchAttendanceRecordsByRange(startDate, endDate),
-          this.fetchExperienceLimitDays()
+          this.fetchExperienceLimitDays(),
+          this.fetchAcademicDays()
         ]);
         attendanceCsv = cachedSheets.attendanceCsv;
         holidaysCsv = cachedSheets.holidaysCsv;
         attendanceRecords = supaRecords;
         experienceLimitDays = expLimit;
+        academicDays = acadDays;
         fromSheetCache = true;
         isLive = true;
       } else {
-        const [sheetRes, supaRecords, expLimit] = await Promise.all([
+        const [sheetRes, supaRecords, expLimit, acadDays] = await Promise.all([
           this.fetchFreshSheetsAndUpdateCache(),
           this.fetchAttendanceRecordsByRange(startDate, endDate),
-          this.fetchExperienceLimitDays()
+          this.fetchExperienceLimitDays(),
+          this.fetchAcademicDays()
         ]);
         attendanceCsv = sheetRes.attendanceCsv;
         holidaysCsv = sheetRes.holidaysCsv;
         attendanceRecords = supaRecords;
         experienceLimitDays = expLimit;
+        academicDays = acadDays;
         isLive = true;
       }
     } catch (err) {
@@ -272,6 +288,7 @@ export const SheetAPI = {
       holidaysCsv,
       attendanceRecords,
       experienceLimitDays,
+      academicDays,
       fromSheetCache,
       isLive,
       timestamp: new Date()
