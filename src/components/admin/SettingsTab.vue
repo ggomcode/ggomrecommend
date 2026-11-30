@@ -561,11 +561,11 @@
             </div>
           </div>
 
-          <!-- 5. 선택교과 출석관리 구글 스프레드시트 ID -->
+          <!-- 5. 학년 출석관리 구글 스프레드시트 ID -->
           <div class="p-4 bg-slate-50 dark:bg-slate-900/50 rounded-xl border border-slate-200/80 dark:border-slate-700 space-y-3">
             <div class="flex items-center justify-between">
               <label class="block text-xs font-bold text-slate-800 dark:text-slate-200">
-                5) 선택교과 출석관리 구글 스프레드시트 ID (고3 선택과목 · 원적학급 출석부) <span class="text-rose-500 font-extrabold">*필수</span>
+                5) 학년 출석관리 구글 스프레드시트 ID (고3 선택과목 · 원적학급 출석부) <span class="text-rose-500 font-extrabold">*필수</span>
               </label>
               <a
                 v-if="realGoogleSheetRollbookId"
@@ -1195,7 +1195,7 @@
                 </div>
               </div>
 
-              <!-- 👩‍🏫 교과교사 Secret 접속경로 (선택교과 출석관리 모듈 전용: 로그인 없이 학기/학년도 내내 고정 접속) -->
+              <!-- 👩‍🏫 교과교사 Secret 접속경로 (학년 출석관리 모듈 전용: 로그인 없이 학기/학년도 내내 고정 접속) -->
               <div
                 v-if="m.id === 'rollbook'"
                 class="mt-2.5 p-3 rounded-xl border transition-all"
@@ -2092,7 +2092,7 @@ async function toggleTeacherSecretAccess(m) {
       const expLabel = expStr === '2099-12-31' ? '학기/학년도 상시 고정' : `${expStr} 23:59까지 (${getTeacherSecretDdayLabel(m)})`
       dialog.alert({
         title: '교과교사 Secret 접속 활성화',
-        message: `선택교과 출석관리 '교과교사 전용 Secret 접속 통로'가 열렸습니다.\n\n[모듈 식별 ID: ${MODULE_CODE_MAP['rollbook_teacher'] || 'rt'}]\n유효 기간: ${expLabel}\n\n[URL 복사] 버튼을 눌러 교과교사에게 전달하시면 로그인 없이 출석부 열람 및 출결 체크가 가능합니다.`
+        message: `학년 출석관리 '교과교사 전용 Secret 접속 통로'가 열렸습니다.\n\n[모듈 식별 ID: ${MODULE_CODE_MAP['rollbook_teacher'] || 'rt'}]\n유효 기간: ${expLabel}\n\n[URL 복사] 버튼을 눌러 교과교사에게 전달하시면 로그인 없이 출석부 열람 및 출결 체크가 가능합니다.`
       })
     }
   } catch (err) {
@@ -2807,7 +2807,7 @@ async function saveGoogleSheetRollbookId() {
     }
 
     if (!targetVal) {
-      alert('선택교과 출석관리 구글 스프레드시트 ID는 필수 입력 항목입니다. 시트 ID 또는 URL을 입력해 주세요.')
+      alert('학년 출석관리 구글 스프레드시트 ID는 필수 입력 항목입니다. 시트 ID 또는 URL을 입력해 주세요.')
       googleSheetRollbookLoading.value = false
       return
     }
@@ -2825,7 +2825,7 @@ async function saveGoogleSheetRollbookId() {
 
     hasGoogleSheetRollbookId.value = !!targetVal
     googleSheetRollbookId.value = targetVal ? (showRollbookId.value ? targetVal : maskGoogleSheetId(targetVal)) : ''
-    alert('선택교과 출석관리 구글 스프레드시트 ID가 저장되었습니다.')
+    alert('학년 출석관리 구글 스프레드시트 ID가 저장되었습니다.')
   } catch (e) {
     console.error(e)
     alert('출석관리 구글 시트 ID 저장 중 오류가 발생했습니다: ' + e.message)
@@ -2883,7 +2883,7 @@ async function saveGoogleSheetRollbookGasUrl() {
 
     hasGoogleSheetRollbookGasUrl.value = !!targetVal
     googleSheetRollbookGasUrl.value = targetVal ? (showRollbookGasUrl.value ? targetVal : maskGasUrl(targetVal)) : ''
-    alert(targetVal ? '선택교과 출석관리 GAS Web App URL이 저장되었습니다.' : '출석관리 GAS URL이 삭제되었습니다.')
+    alert(targetVal ? '학년 출석관리 GAS Web App URL이 저장되었습니다.' : '출석관리 GAS URL이 삭제되었습니다.')
   } catch (e) {
     console.error(e)
     alert('출석관리 GAS URL 저장 중 오류가 발생했습니다: ' + e.message)

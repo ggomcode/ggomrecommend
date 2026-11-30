@@ -338,19 +338,37 @@ export const RollbookModel = {
 
   /**
    * 특정 학생·일자의 일일 사유 조회 (조례~종례 overridesMap 우선, 없으면 승인된 결석계 대장 사유)
+   * - statusFilterFn 제공 시 해당 상태에 속한 교시의 사유만 우선 추출
    */
-  getDailyReason(studentId, dateStr, overridesMap, registryMap = null) {
+  getDailyReason(studentId, dateStr, overridesMap, registryMap = null, statusFilterFn = null) {
     if (!studentId || !dateStr) return '';
+    const periods = ['조', 1, 2, 3, 4, 5, 6, 7, '종'];
     if (overridesMap) {
-      const periods = ['조', 1, 2, 3, 4, 5, 6, 7, '종'];
-      for (const p of periods) {
-        const rec = overridesMap.get(`${dateStr}_${p}_${studentId}`);
-        if (rec && rec.reason && String(rec.reason).trim()) {
-          return String(rec.reason).trim();
+      if (typeof statusFilterFn === 'function') {
+        for (const p of periods) {
+          const rec = overridesMap.get(`${dateStr}_${p}_${studentId}`);
+          if (rec && statusFilterFn(rec.status) && rec.reason && String(rec.reason).trim()) {
+            return String(rec.reason).trim();
+          }
+        }
+      } else {
+        for (const p of periods) {
+          const rec = overridesMap.get(`${dateStr}_${p}_${studentId}`);
+          if (rec && rec.reason && String(rec.reason).trim()) {
+            return String(rec.reason).trim();
+          }
         }
       }
     }
     if (registryMap) {
+      if (typeof statusFilterFn === 'function' && registryMap instanceof Map) {
+        for (const p of periods) {
+          const regRec = registryMap.get(`${dateStr}_${p}_${studentId}`);
+          if (regRec && statusFilterFn(regRec.rawStatus) && regRec.record?.reason && String(regRec.record.reason).trim()) {
+            return String(regRec.record.reason).trim();
+          }
+        }
+      }
       const regKey = `${dateStr}_${studentId}`;
       const reg = registryMap.get ? registryMap.get(regKey) : registryMap[regKey];
       if (reg && reg.reason && String(reg.reason).trim()) {
@@ -623,84 +641,207 @@ export const RollbookModel = {
   },
 
   /**
-   * 특정 학년도(3월 ~ 익년 2월)의 전체 주차 생성
-   * - 학기('1': 3~8월, '2': 9~2월), 월, 월별 주차 자동 태깅
+   * 캘린더 서비스(학사일정 시트) + 행사및휴일(holidaysMap)의 개학식·방학식·졸업식·종업식 날짜를 분석해 1·2학기 시작/종료일 산출
+   * - 1학기: 3월 개학식 ~ 1학기 여름방학식(1학기 종업식) [7월까지]
+   * - 2학기: 2학기 개학식(여름방학 마지막 날의 다음날) ~ 2학기 종업식(졸업식) [8월부터]
    */
-  getAcademicWeeksForYear(academicYear = 2026) {
+  resolveSemesterBounds(academicYear = 2026, holidaysMap = null, calendarEvents = null) {
+    const y = Number(academicYear) || 2026;
+    const events = (holidaysMap && holidaysMap.fullDayEvents) ? holidaysMap.fullDayEvents : {};
+
+    const toDateObj = (str) => new Date(`${str}T00:00:00`);
+    const toDateStr = (d) => {
+      const yyyy = d.getFullYear();
+      const mm = String(d.getMonth() + 1).padStart(2, '0');
+      const dd = String(d.getDate()).padStart(2, '0');
+      return `${yyyy}-${mm}-${dd}`;
+    };
+    const nextWeekday = (dateStr) => {
+      const d = toDateObj(dateStr);
+      d.setDate(d.getDate() + 1);
+      while (d.getDay() === 0 || d.getDay() === 6) d.setDate(d.getDate() + 1);
+      return toDateStr(d);
+    };
+    const prevWeekday = (dateStr) => {
+      const d = toDateObj(dateStr);
+      d.setDate(d.getDate() - 1);
+      while (d.getDay() === 0 || d.getDay() === 6) d.setDate(d.getDate() - 1);
+      return toDateStr(d);
+    };
+
+    const mergedByDate = new Map();
+    if (Array.isArray(calendarEvents)) {
+      calendarEvents.forEach(ev => {
+        if (!ev || !ev.dateStr) return;
+        const dStr = String(ev.dateStr).trim();
+        if (dStr < `${y}-03-01` || dStr > `${y + 1}-02-28`) return;
+        if (ev.schoolYear && Number(ev.schoolYear) !== y) return;
+        const txt = String(ev.content || ev.title || '').trim();
+        if (!txt) return;
+        const prev = mergedByDate.get(dStr) || '';
+        mergedByDate.set(dStr, prev ? `${prev}\n${txt}` : txt);
+      });
+    }
+    Object.entries(events).forEach(([dStr, name]) => {
+      if (dStr < `${y}-03-01` || dStr > `${y + 1}-02-28` || !name) return;
+      const prev = mergedByDate.get(dStr) || '';
+      mergedByDate.set(dStr, prev ? `${prev}\n${name}` : String(name));
+    });
+
+    const sortedEvents = Array.from(mergedByDate.entries()).sort((a, b) => a[0].localeCompare(b[0]));
+
+    const findFirst = (minD, maxD, regex, excludeRegex = null) => {
+      const hit = sortedEvents.find(([d, name]) => {
+        if (d < minD || d > maxD) return false;
+        const clean = String(name).replace(/\s+/g, '');
+        if (excludeRegex && excludeRegex.test(clean)) return false;
+        return regex.test(clean);
+      });
+      return hit ? hit[0] : '';
+    };
+
+    const findLast = (minD, maxD, regex, excludeRegex = null) => {
+      let found = '';
+      for (const [d, name] of sortedEvents) {
+        if (d < minD || d > maxD) continue;
+        const clean = String(name).replace(/\s+/g, '');
+        if (excludeRegex && excludeRegex.test(clean)) continue;
+        if (regex.test(clean)) found = d;
+      }
+      return found;
+    };
+
+    // 1학기 시작: 3월 개학식 / 입학식 / 시업식
+    let sem1Start = findFirst(`${y}-03-01`, `${y}-03-31`, /개학식|입학식|시업식|개학|입학/, /방학|종업|졸업/);
+    if (!sem1Start) {
+      const d = new Date(y, 2, 2);
+      while (d.getDay() === 0 || d.getDay() === 6 || /삼일절|공휴일|휴일/.test(String(mergedByDate.get(toDateStr(d)) || ''))) {
+        d.setDate(d.getDate() + 1);
+        if (d.getDate() > 10) break;
+      }
+      sem1Start = toDateStr(d);
+    }
+
+    // 1학기 종료: 1학기 여름방학식 = 1학기 종업식 (7월 말 이전)
+    let sem1End = findFirst(`${y}-06-15`, `${y}-08-05`, /여름방학식|하계방학식|방학식|1학기.*종업|종업식/);
+    if (!sem1End) {
+      const firstSummerBreak = findFirst(`${y}-07-01`, `${y}-08-05`, /여름방학|하계방학|방학/);
+      if (firstSummerBreak) {
+        sem1End = prevWeekday(firstSummerBreak);
+      } else {
+        const julEnd = new Date(y, 6, 24);
+        while (julEnd.getDay() === 0 || julEnd.getDay() === 6) julEnd.setDate(julEnd.getDate() - 1);
+        sem1End = toDateStr(julEnd);
+      }
+    }
+
+    // 2학기 시작: 2학기 개학식 = 여름방학 마지막 날의 다음날 (8월)
+    let sem2Start = findFirst(`${y}-07-25`, `${y}-09-15`, /개학식|2학기개학|개학/, /방학식/);
+    if (!sem2Start) {
+      const lastSummerBreak = findLast(`${y}-07-15`, `${y}-08-31`, /여름방학|하계방학|방학/, /방학식/);
+      if (lastSummerBreak) {
+        sem2Start = nextWeekday(lastSummerBreak);
+      } else {
+        const augMid = new Date(y, 7, 17);
+        while (augMid.getDay() === 0 || augMid.getDay() === 6) augMid.setDate(augMid.getDate() + 1);
+        sem2Start = toDateStr(augMid);
+      }
+    }
+
+    // 2학기 종료: 2학기 종업식 = 졸업식 날짜
+    let sem2End = findFirst(`${y}-12-01`, `${y + 1}-02-28`, /졸업식|졸업|종업식|2학기.*종업/);
+    if (!sem2End) {
+      sem2End = (y === 2026 && AcademicConfig.graduationDate) ? AcademicConfig.graduationDate : `${y + 1}-01-08`;
+    }
+
+    return { sem1Start, sem1End, sem2Start, sem2End, mergedByDate };
+  },
+
+  /**
+   * 특정 학년도의 1·2학기 전체 주차 생성 (학사일정 개학식~방학식/종업식·졸업식 범위만 포함)
+   * - 월별 구분 없이 각 학기 시작일이 포함된 주를 1주차로 연속 넘버링 ('1주차', '2주차', ..., '5주차')
+   * - 방학 전 기간 등 학기 범위 밖 및 평일 전체가 방학인 주는 제외
+   */
+  getAcademicWeeksForYear(academicYear = 2026, holidaysMap = null, calendarEvents = null) {
     const y = Number(academicYear) || 2026;
     const weeks = [];
     const today = new Date();
     today.setHours(0, 0, 0, 0);
 
-    // 학년도 시작일(3월 1일)이 속한 주의 월요일 (토/일이면 다음 주 월요일)
-    const march1 = new Date(y, 2, 1);
-    const dow = march1.getDay();
-    const startMon = new Date(march1);
-    if (dow === 6) startMon.setDate(march1.getDate() + 2);
-    else if (dow === 0) startMon.setDate(march1.getDate() + 1);
-    else startMon.setDate(march1.getDate() - (dow - 1));
+    const { sem1Start, sem1End, sem2Start, sem2End, mergedByDate } = this.resolveSemesterBounds(y, holidaysMap, calendarEvents);
 
-    // 학년도 종료일(익년 2월 말일)
-    const febEnd = new Date(y + 1, 2, 0);
+    const getMondayOfDate = (dateStr) => {
+      const d = new Date(`${dateStr}T00:00:00`);
+      const dow = d.getDay();
+      if (dow === 6) d.setDate(d.getDate() + 2);
+      else if (dow === 0) d.setDate(d.getDate() + 1);
+      else d.setDate(d.getDate() - (dow - 1));
+      return d;
+    };
+
     const dayNames = ['일', '월', '화', '수', '목', '금', '토'];
-    const semCounters = { '1': 0, '2': 0 };
-    const monthCounters = {};
+    const buildSemesterWeeks = (semester, startStr, endStr) => {
+      if (!startStr || !endStr || startStr > endStr) return;
+      let cursor = getMondayOfDate(startStr);
+      const endMon = getMondayOfDate(endStr);
+      let semWeekNum = 0;
 
-    let cursor = new Date(startMon);
-    while (cursor <= febEnd) {
-      const days = [];
-      for (let d = 0; d < 5; d++) {
-        const date = new Date(cursor.getTime() + d * 86400000);
-        const yyyy = date.getFullYear();
-        const mm = String(date.getMonth() + 1).padStart(2, '0');
-        const dd = String(date.getDate()).padStart(2, '0');
-        days.push({
-          dateStr: `${yyyy}-${mm}-${dd}`,
-          displayDate: `${mm}.${dd}`,
-          label: `${mm}.${dd}`,
-          fullDisplayDate: `${yyyy}년 ${parseInt(mm, 10)}월 ${parseInt(dd, 10)}일`,
-          dayOfWeek: dayNames[date.getDay()],
-          dateObj: date
+      while (cursor <= endMon) {
+        const days = [];
+        for (let d = 0; d < 5; d++) {
+          const date = new Date(cursor.getTime() + d * 86400000);
+          const yyyy = date.getFullYear();
+          const mm = String(date.getMonth() + 1).padStart(2, '0');
+          const dd = String(date.getDate()).padStart(2, '0');
+          days.push({
+            dateStr: `${yyyy}-${mm}-${dd}`,
+            displayDate: `${mm}.${dd}`,
+            label: `${mm}.${dd}`,
+            fullDisplayDate: `${yyyy}년 ${parseInt(mm, 10)}월 ${parseInt(dd, 10)}일`,
+            dayOfWeek: dayNames[date.getDay()],
+            dateObj: date
+          });
+        }
+
+        // 평일 5일 모두가 '방학'(방학식 제외)이고 개학·종업·졸업 행사가 없으면 드롭다운에서 제외
+        const isAllVacationWeek = days.every(day => {
+          const ev = String(mergedByDate.get(day.dateStr) || '').replace(/\s+/g, '');
+          return /방학(?!식)/.test(ev) && !/개학|입학|졸업|종업/.test(ev);
         });
+
+        if (!isAllVacationWeek) {
+          semWeekNum += 1;
+          const repDate = days[2].dateObj;
+          const repCalYear = repDate.getFullYear();
+          const repMonth = repDate.getMonth() + 1;
+
+          const monStart = new Date(days[0].dateObj);
+          monStart.setHours(0, 0, 0, 0);
+          const sunEnd = new Date(monStart.getTime() + 6 * 86400000);
+          const isCurrent = today >= monStart && today <= sunEnd;
+
+          weeks.push({
+            weekId: days[0].dateStr,
+            weekNum: semWeekNum,
+            academicYear: y,
+            semester,
+            calYear: repCalYear,
+            month: repMonth,
+            label: `${semWeekNum}주차 (${days[0].displayDate} ~ ${days[4].displayDate})${isCurrent ? ' ★ [이번 주]' : ''}`,
+            shortLabel: `${semWeekNum}주차`,
+            title: `${y}학년도 ${semester}학기 ${semWeekNum}주차`,
+            rangeStr: `${days[0].displayDate} ~ ${days[4].displayDate}`,
+            isCurrent,
+            days
+          });
+        }
+
+        cursor = new Date(cursor.getTime() + 7 * 86400000);
       }
+    };
 
-      // 수요일(대표일) 기준으로 소속 월·학기 결정
-      const repDate = days[2].dateObj;
-      const repCalYear = repDate.getFullYear();
-      const repMonth = repDate.getMonth() + 1;
-
-      // 범위 밖(2월 이전이나 익년 3월 이후) 주차는 제외
-      if ((repCalYear === y && repMonth >= 3) || (repCalYear === y + 1 && repMonth <= 2)) {
-        const semester = (repMonth >= 3 && repMonth <= 8) ? '1' : '2';
-        semCounters[semester] += 1;
-        const mKey = `${repCalYear}-${repMonth}`;
-        monthCounters[mKey] = (monthCounters[mKey] || 0) + 1;
-        const monthWeekNum = monthCounters[mKey];
-
-        const monStart = new Date(days[0].dateObj);
-        monStart.setHours(0, 0, 0, 0);
-        const sunEnd = new Date(monStart.getTime() + 6 * 86400000);
-        const isCurrent = today >= monStart && today <= sunEnd;
-
-        weeks.push({
-          weekId: days[0].dateStr,
-          weekNum: semCounters[semester],
-          academicYear: y,
-          semester,
-          calYear: repCalYear,
-          month: repMonth,
-          monthWeekNum,
-          label: `${repMonth}월 ${monthWeekNum}주차 (${days[0].displayDate} ~ ${days[4].displayDate})${isCurrent ? ' ★ [이번 주]' : ''}`,
-          shortLabel: `${repMonth}월 ${monthWeekNum}주차`,
-          title: `${y}학년도 ${semester}학기 ${repMonth}월 ${monthWeekNum}주차`,
-          rangeStr: `${days[0].displayDate} ~ ${days[4].displayDate}`,
-          isCurrent,
-          days
-        });
-      }
-
-      cursor = new Date(cursor.getTime() + 7 * 86400000);
-    }
+    buildSemesterWeeks('1', sem1Start, sem1End);
+    buildSemesterWeeks('2', sem2Start, sem2End);
 
     return weeks;
   },
@@ -708,14 +849,14 @@ export const RollbookModel = {
   /**
    * Generate Academic Weeks (현재 학년도 전체 주차)
    */
-  getAcademicWeeks() {
-    return this.getAcademicWeeksForYear(this.getAcademicYearForDate());
+  getAcademicWeeks(holidaysMap = null, calendarEvents = null) {
+    return this.getAcademicWeeksForYear(this.getAcademicYearForDate(), holidaysMap, calendarEvents);
   },
 
   /**
    * Get formatted info for today's date
    */
-  getTodayInfo(customDate = null) {
+  getTodayInfo(customDate = null, holidaysMap = null, calendarEvents = null) {
     const today = customDate ? new Date(customDate) : new Date();
     const yyyy = today.getFullYear();
     const mm = String(today.getMonth() + 1).padStart(2, '0');
@@ -723,11 +864,11 @@ export const RollbookModel = {
     const dayNames = ['일', '월', '화', '수', '목', '금', '토'];
     const dayName = dayNames[today.getDay()];
     const academicYear = this.getAcademicYearForDate(today);
-    const yearWeeks = this.getAcademicWeeksForYear(academicYear);
+    const yearWeeks = this.getAcademicWeeksForYear(academicYear, holidaysMap, calendarEvents);
     const todayStr = `${yyyy}-${mm}-${dd}`;
     const matchedWeek = yearWeeks.find(w => w.isCurrent) || yearWeeks.find(w => w.days.some(d => d.dateStr === todayStr));
     const currentWeekNum = matchedWeek ? matchedWeek.weekNum : this.getCurrentWeekNum(today);
-    const weekLabel = matchedWeek ? `${matchedWeek.semester}학기 ${matchedWeek.month}월 ${matchedWeek.monthWeekNum}주차` : `${currentWeekNum}주차`;
+    const weekLabel = matchedWeek ? `${matchedWeek.semester}학기 ${matchedWeek.weekNum}주차` : `${currentWeekNum}주차`;
 
     return {
       dateStr: todayStr,
@@ -2083,6 +2224,16 @@ export const RollbookModel = {
     const limitDays = (Number(options.limitDays) > 0) ? Number(options.limitDays) : 20;
     const todayStr = String(options.todayStr || this.getTodayInfo().dateStr || '').trim();
     const includeWithdrawn = !!options.includeWithdrawn;
+    const ignoreReasonFilter = !!options.ignoreReasonFilter;
+
+    let loadedOverridesInPeriod = 0;
+    if (overridesMap instanceof Map) {
+      overridesMap.forEach((rec) => {
+        if (rec && rec.date && rec.date >= startDate && rec.date <= endDate) {
+          loadedOverridesInPeriod += 1;
+        }
+      });
+    }
 
     const availableGradesSet = new Set();
     (allStudents || []).forEach(st => {
@@ -2175,10 +2326,15 @@ export const RollbookModel = {
     let totalDaysSum = 0;
     let totalConfirmedDaysSum = 0;
     let totalScheduledDaysSum = 0;
+    let candidateStudentCount = 0;
+    let excludedByReasonDateCount = 0;
+    const excludedByReasonStudents = new Set();
+    const excludedReasonCounts = new Map();
 
     const rows = filteredStudents.map(st => {
       const dateSet = candidateDatesByStudent.get(st.studentId);
       const sortedDates = dateSet ? Array.from(dateSet).sort() : [];
+      if (sortedDates.length > 0) candidateStudentCount += 1;
 
       let confirmedDays = 0;
       let scheduledDays = 0;
@@ -2225,9 +2381,20 @@ export const RollbookModel = {
         const hasPm = hasClassExp ? (pmClassMatched.length > 0) : hasClosingHomeroom;
         if (!hasAm && !hasPm) return;
 
-        const reason = this.getDailyReason(st.studentId, dateStr, overridesMap, registryMap) || '';
+        const reason = this.getDailyReason(
+          st.studentId,
+          dateStr,
+          overridesMap,
+          registryMap,
+          (raw) => this.isExperienceAttendanceStatus(raw)
+        ) || '';
         // 기존 DB 데이터 안전장치: 직업위탁교육 등 비체험 공결 사유가 적힌 날은 교외체험학습에서 제외
-        if (this.isNonExperienceReason(reason)) return;
+        if (!ignoreReasonFilter && this.isNonExperienceReason(reason)) {
+          excludedByReasonDateCount += 1;
+          excludedByReasonStudents.add(st.studentId);
+          excludedReasonCounts.set(reason, (excludedReasonCounts.get(reason) || 0) + 1);
+          return;
+        }
 
         const units = (hasAm ? 0.5 : 0) + (hasPm ? 0.5 : 0);
         const type = (hasAm && hasPm) ? '전일' : (hasAm ? '오전반일' : '오후반일');
@@ -2290,6 +2457,11 @@ export const RollbookModel = {
       };
     });
 
+    const excludedReasonsTop = Array.from(excludedReasonCounts.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 6)
+      .map(([reason, count]) => ({ reason, count }));
+
     return {
       availableGrades,
       limitDays,
@@ -2297,6 +2469,7 @@ export const RollbookModel = {
       endDate,
       todayStr,
       includeWithdrawn,
+      ignoreReasonFilter,
       summary: {
         totalStudentsCount: rows.length,
         currentEnrolledCount: currentEnrolledStudents.length,
@@ -2307,7 +2480,12 @@ export const RollbookModel = {
         nearLimitCount,
         totalDaysSum,
         totalConfirmedDaysSum,
-        totalScheduledDaysSum
+        totalScheduledDaysSum,
+        loadedOverridesInPeriod,
+        candidateStudentCount,
+        excludedByReasonDateCount,
+        excludedByReasonStudentCount: excludedByReasonStudents.size,
+        excludedReasonsTop
       },
       rows
     };

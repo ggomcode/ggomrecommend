@@ -4,6 +4,8 @@
 
 import { SheetAPI } from './api.js';
 import { RollbookModel, AcademicConfig, escapeHtml } from './models.js';
+import { fetchAdmissionCalendarData } from '../services/admissionCalendarService.js';
+import defaultCalendarData from '../data/admissionCalendarDefault.json';
 import { MovingRollbookView } from './views/movingRollbook.js';
 import { HomeroomRollbookView } from './views/homeroomRollbook.js';
 import { LunchCalendarView } from './views/lunchCalendar.js';
@@ -17,15 +19,21 @@ class App {
     const autoMonth = RollbookModel.getCurrentLunchMonth();
     const detectedYear = RollbookModel.getAcademicYearForDate();
     const autoAcademicYear = [2026, 2027, 2028].includes(detectedYear) ? detectedYear : 2026;
-    const initialWeeks = RollbookModel.getAcademicWeeksForYear(autoAcademicYear);
+    let initialCalendarEvents = Array.isArray(defaultCalendarData?.academicEvents) ? defaultCalendarData.academicEvents : [];
+    try {
+      const cachedCal = JSON.parse(localStorage.getItem('pcm_admission_calendar_cache_v10') || 'null');
+      if (cachedCal && Array.isArray(cachedCal.academicEvents) && cachedCal.academicEvents.length > 0) {
+        initialCalendarEvents = cachedCal.academicEvents;
+      }
+    } catch {}
+    const initialWeeks = RollbookModel.getAcademicWeeksForYear(autoAcademicYear, null, initialCalendarEvents);
     const todayWeekObj = initialWeeks.find(w => w.isCurrent) || initialWeeks[0];
 
     this.autoAcademicYear = autoAcademicYear;
     this.autoSemester = todayWeekObj ? todayWeekObj.semester : '1';
-    this.autoCalMonth = todayWeekObj ? todayWeekObj.month : (new Date().getMonth() + 1);
     this.autoWeekId = todayWeekObj ? todayWeekObj.weekId : '';
     this.autoWeek = todayWeekObj ? todayWeekObj.weekNum : RollbookModel.getCurrentWeekNum();
-    this.todayInfo = RollbookModel.getTodayInfo();
+    this.todayInfo = RollbookModel.getTodayInfo(null, null, initialCalendarEvents);
 
     this.loadedAcademicYears = new Set();
     this.loadedDateRanges = [];
@@ -36,9 +44,9 @@ class App {
       registryMap: new Map(),
       allStudents: [],
       holidaysMap: { fullDayEvents: {}, periodOverrides: {} },
+      calendarEvents: initialCalendarEvents,
       selectedAcademicYear: autoAcademicYear,
       selectedSemester: this.autoSemester,
-      selectedCalMonth: this.autoCalMonth,
       selectedWeekId: this.autoWeekId,
       weeks: initialWeeks,
       currentWeekNum: this.autoWeek,
@@ -57,6 +65,7 @@ class App {
       statsEndDate: `${autoAcademicYear + 1}-02-28`,
       statsStatusFilter: 'all',
       statsIncludeWithdrawn: false,
+      statsIgnoreReasonFilter: false,
       expandedStatsStudentIds: new Set(),
       attendanceOverrides: new Map(), // key -> override record
       finderQuery: '',
@@ -110,12 +119,19 @@ class App {
         initEnd = this.state.statsEndDate;
       }
 
-      const { attendanceCsv, holidaysCsv, attendanceRecords, experienceLimitDays, fromSheetCache, registryCsv, isLive, timestamp } = await SheetAPI.loadAllData({
-        academicYear: targetYear,
-        startDate: initStart,
-        endDate: initEnd,
-        forceRefresh
-      });
+      const [{ attendanceCsv, holidaysCsv, attendanceRecords, experienceLimitDays, fromSheetCache, registryCsv, isLive, timestamp }, calData] = await Promise.all([
+        SheetAPI.loadAllData({
+          academicYear: targetYear,
+          startDate: initStart,
+          endDate: initEnd,
+          forceRefresh
+        }),
+        fetchAdmissionCalendarData({ forceRefresh }).catch(() => null)
+      ]);
+
+      if (calData && Array.isArray(calData.academicEvents) && calData.academicEvents.length > 0) {
+        this.state.calendarEvents = calData.academicEvents;
+      }
 
       this._lastAttendanceCsv = attendanceCsv;
       this._lastHolidaysCsv = holidaysCsv;
@@ -125,6 +141,7 @@ class App {
 
       this.state.allStudents = RollbookModel.parseAttendanceData(attRows);
       this.state.holidaysMap = RollbookModel.parseHolidaysData(holRows);
+      this.syncWeeksWithHolidays();
       this.state.attendanceOverrides = RollbookModel.parseSupabaseRecords(attendanceRecords || []);
       if (Number(experienceLimitDays) > 0) {
         this.state.experienceLimitDays = Number(experienceLimitDays);
@@ -141,6 +158,8 @@ class App {
             this._lastHolidaysCsv = fresh.holidaysCsv;
             this.state.allStudents = RollbookModel.parseAttendanceData(SheetAPI.parseCsv(fresh.attendanceCsv));
             this.state.holidaysMap = RollbookModel.parseHolidaysData(SheetAPI.parseCsv(fresh.holidaysCsv));
+            this.syncWeeksWithHolidays();
+            this.updateStatusIndicator();
             this.renderControls();
             this.renderContent();
           }
@@ -179,11 +198,38 @@ class App {
     }
   }
 
+  syncWeeksWithHolidays() {
+    const holidaysMap = this.state.holidaysMap;
+    const calendarEvents = this.state.calendarEvents;
+    this.todayInfo = RollbookModel.getTodayInfo(null, holidaysMap, calendarEvents);
+
+    const autoWeeks = RollbookModel.getAcademicWeeksForYear(this.autoAcademicYear, holidaysMap, calendarEvents);
+    const todayWeekObj = autoWeeks.find(w => w.isCurrent) || autoWeeks[autoWeeks.length - 1] || autoWeeks[0];
+    if (todayWeekObj) {
+      this.autoSemester = todayWeekObj.semester;
+      this.autoWeekId = todayWeekObj.weekId;
+      this.autoWeek = todayWeekObj.weekNum;
+    }
+
+    const weeks = RollbookModel.getAcademicWeeksForYear(this.state.selectedAcademicYear, holidaysMap, calendarEvents);
+    this.state.weeks = weeks;
+    const matched = weeks.find(w => w.weekId === this.state.selectedWeekId)
+      || (this.state.selectedAcademicYear === this.autoAcademicYear ? weeks.find(w => w.isCurrent) : null)
+      || weeks.find(w => String(w.semester) === String(this.state.selectedSemester))
+      || weeks[0];
+
+    if (matched) {
+      this.state.selectedWeekId = matched.weekId;
+      this.state.selectedSemester = matched.semester;
+      this.state.currentWeekNum = matched.weekNum;
+    }
+  }
+
   updateStatusIndicator() {
     const todayEl = document.getElementById('todayBadge');
     if (todayEl) {
       const todayW = this.state.weeks.find(w => w.weekId === this.autoWeekId);
-      const todayWeekLabel = todayW ? `${todayW.month}월 ${todayW.monthWeekNum}주차` : `${this.autoWeek}주차`;
+      const todayWeekLabel = todayW ? `${todayW.semester}학기 ${todayW.weekNum}주차` : `${this.autoSemester}학기 ${this.autoWeek}주차`;
       todayEl.innerHTML = `<span>📅</span> 오늘: <strong>${this.todayInfo.display}</strong> <span class="badge-sub">(${todayWeekLabel} 자동 선택)</span>`;
     }
   }
@@ -331,7 +377,7 @@ class App {
     this.renderContent();
 
     if (view === 'stats') {
-      this.ensureDateRangeLoaded(this.state.statsStartDate, this.state.statsEndDate);
+      this.ensureStatsDataLoaded();
     } else if (view === 'today') {
       this.ensureDateRangeLoaded(this.todayInfo.dateStr, this.todayInfo.dateStr);
     } else if (view === 'homeroom' || view === 'moving') {
@@ -388,7 +434,7 @@ class App {
       const ay = parseInt(params.get('ay'), 10);
       if ([2026, 2027, 2028].includes(ay)) {
         this.state.selectedAcademicYear = ay;
-        this.state.weeks = RollbookModel.getAcademicWeeksForYear(ay);
+        this.state.weeks = RollbookModel.getAcademicWeeksForYear(ay, this.state.holidaysMap, this.state.calendarEvents);
       }
 
       const wid = params.get('wid');
@@ -397,7 +443,6 @@ class App {
         if (matchedWeek) {
           this.state.selectedWeekId = matchedWeek.weekId;
           this.state.selectedSemester = matchedWeek.semester;
-          this.state.selectedCalMonth = matchedWeek.month;
           this.state.currentWeekNum = matchedWeek.weekNum;
         }
       } else {
@@ -407,7 +452,6 @@ class App {
           if (matchedWeek) {
             this.state.selectedWeekId = matchedWeek.weekId;
             this.state.selectedSemester = matchedWeek.semester;
-            this.state.selectedCalMonth = matchedWeek.month;
             this.state.currentWeekNum = matchedWeek.weekNum;
           }
         }
@@ -1984,7 +2028,30 @@ class App {
     return (this.loadedDateRanges || []).some(([s, e]) => s <= startDate && e >= endDate);
   }
 
-  async ensureDateRangeLoaded(startDate, endDate) {
+  async ensureStatsDataLoaded() {
+    const startDate = this.state.statsStartDate;
+    const endDate = this.state.statsEndDate;
+    if (this.isDateRangeLoaded(startDate, endDate)) return;
+
+    this._statsLoading = true;
+    this._statsLoadError = '';
+    if (this.state.view === 'stats') {
+      this.renderContent();
+    }
+
+    try {
+      await this.ensureDateRangeLoaded(startDate, endDate, { suppressRender: true, throwOnError: true });
+    } catch (err) {
+      this._statsLoadError = (err && err.message) ? err.message : '출결 기록 조회 실패';
+    } finally {
+      this._statsLoading = false;
+      if (this.state.view === 'stats') {
+        this.renderContent();
+      }
+    }
+  }
+
+  async ensureDateRangeLoaded(startDate, endDate, options = {}) {
     if (!startDate || !endDate) return;
     if (this.isDateRangeLoaded(startDate, endDate)) return;
     try {
@@ -1997,10 +2064,13 @@ class App {
         const badge = document.getElementById('saveStatus');
         if (badge) badge.style.display = 'none';
       }, 1500);
-      this.renderContent();
+      if (!options.suppressRender) {
+        this.renderContent();
+      }
     } catch (err) {
       console.error('Failed to load date range records:', err);
       this.updateSaveIndicator('조회 실패 ⚠️ (권한/네트워크 확인)', false);
+      if (options.throwOnError) throw err;
     }
   }
 
@@ -2069,7 +2139,7 @@ class App {
   }
 
   renderWeekSelectorGroupHtml() {
-    const { weeks, selectedAcademicYear, selectedSemester, selectedCalMonth, selectedWeekId } = this.state;
+    const { weeks, selectedAcademicYear, selectedSemester, selectedWeekId } = this.state;
 
     const academicYearOptions = [2026, 2027, 2028].map(y =>
       `<option value="${y}" ${y === selectedAcademicYear ? 'selected' : ''}>${y}학년도</option>`
@@ -2080,37 +2150,17 @@ class App {
     ).join('');
 
     const semesterWeeks = weeks.filter(w => String(w.semester) === String(selectedSemester));
-    const monthsInSemester = [];
-    semesterWeeks.forEach(w => {
-      if (!monthsInSemester.some(m => m.month === w.month)) {
-        monthsInSemester.push({ month: w.month, calYear: w.calYear });
-      }
-    });
-
-    const activeMonth = monthsInSemester.some(m => m.month === selectedCalMonth)
-      ? selectedCalMonth
-      : (monthsInSemester[0]?.month || selectedCalMonth);
-
-    const monthOptions = monthsInSemester.map(m =>
-      `<option value="${m.month}" ${m.month === activeMonth ? 'selected' : ''}>${m.month}월</option>`
-    ).join('');
-
-    const monthWeeks = semesterWeeks.filter(w => w.month === activeMonth);
-    const weekOptions = monthWeeks.map(w =>
+    const weekOptions = semesterWeeks.map(w =>
       `<option value="${w.weekId}" ${w.weekId === selectedWeekId ? 'selected' : ''}>${escapeHtml(w.label)}</option>`
     ).join('');
 
-    const todayLabel = (this.autoWeek && typeof this.autoWeek === 'object')
-      ? `${this.autoWeek.month}월 ${this.autoWeek.monthWeekNum}주`
-      : `${this.autoWeek}주차`;
+    const todayLabel = `${this.autoSemester}학기 ${this.autoWeek}주차`;
 
     return `
       <div class="control-group">
-        <label class="control-label">기간 선택:</label>
-        <div class="week-select-container" style="flex-wrap: wrap; gap: 6px;">
-          <select id="academicYearSelect" class="styled-select" title="학년도 선택 (3월~다음해 2월)">${academicYearOptions}</select>
+        <div class="week-select-container" style="flex-wrap: nowrap; gap: 6px;">
+          <select id="academicYearSelect" class="styled-select" title="학년도 선택 (1·2학기 학사일정 기준)">${academicYearOptions}</select>
           <select id="semesterSelect" class="styled-select" title="학기 선택">${semesterOptions}</select>
-          <select id="calMonthSelect" class="styled-select" title="월 선택">${monthOptions}</select>
           <select id="weekSelect" class="styled-select" title="주차 선택">${weekOptions}</select>
           <button type="button" id="resetTodayWeekBtn" class="pill-btn ${selectedWeekId === this.autoWeekId ? 'pill-today-active' : 'pill-today-jump'}" title="오늘에 해당하는 주차(${todayLabel})로 바로 이동">
             🎯 오늘 (${todayLabel})
@@ -2177,22 +2227,18 @@ class App {
 
       html = `
         <div class="control-group">
-          <label class="control-label" for="roomSelect">학급 선택:</label>
-          <select id="roomSelect" class="styled-select">
+          <select id="roomSelect" class="styled-select" title="학급/교실 선택">
             ${roomOptions}
           </select>
         </div>
 
+        ${weekSelectorHtml}
+
         <div class="control-group">
-          <label class="control-label">요일:</label>
           <div class="pill-group" id="dayPillGroup">${dayPills}</div>
         </div>
 
         ${specialToggleHtml}
-
-        <div style="flex-basis: 100%; height: 0;"></div>
-
-        ${weekSelectorHtml}
       `;
     } else if (view === 'homeroom') {
       const weekSelectorHtml = this.renderWeekSelectorGroupHtml();
@@ -2229,17 +2275,14 @@ class App {
 
       html = `
         <div class="control-group">
-          <label class="control-label" for="banSelect">학급 선택:</label>
-          <select id="banSelect" class="styled-select">
+          <select id="banSelect" class="styled-select" title="학급 선택">
             ${banOptions}
           </select>
         </div>
 
-        ${specialToggleHtml}
-
-        <div style="flex-basis: 100%; height: 0;"></div>
-
         ${weekSelectorHtml}
+
+        ${specialToggleHtml}
       `;
     } else if (view === 'lunch') {
       const monthOptions = LunchCalendarView.getAvailableMonths().map(m =>
@@ -2331,13 +2374,11 @@ class App {
       academicYearSelect.addEventListener('change', (e) => {
         const ay = parseInt(e.target.value, 10);
         this.state.selectedAcademicYear = ay;
-        this.state.weeks = RollbookModel.getAcademicWeeksForYear(ay);
-        const firstWeek = this.state.weeks.find(w => w.semester === this.state.selectedSemester && w.month === this.state.selectedCalMonth)
-          || this.state.weeks.find(w => w.semester === this.state.selectedSemester)
+        this.state.weeks = RollbookModel.getAcademicWeeksForYear(ay, this.state.holidaysMap, this.state.calendarEvents);
+        const firstWeek = this.state.weeks.find(w => String(w.semester) === String(this.state.selectedSemester))
           || this.state.weeks[0];
         if (firstWeek) {
           this.state.selectedSemester = firstWeek.semester;
-          this.state.selectedCalMonth = firstWeek.month;
           this.state.selectedWeekId = firstWeek.weekId;
           this.state.currentWeekNum = firstWeek.weekNum;
         }
@@ -2355,27 +2396,6 @@ class App {
         const sem = String(e.target.value);
         this.state.selectedSemester = sem;
         const firstWeek = this.state.weeks.find(w => String(w.semester) === sem) || this.state.weeks[0];
-        if (firstWeek) {
-          this.state.selectedCalMonth = firstWeek.month;
-          this.state.selectedWeekId = firstWeek.weekId;
-          this.state.currentWeekNum = firstWeek.weekNum;
-        }
-        this.pushHashState();
-        this.renderControls();
-        this.renderContent();
-        this.ensureCurrentWeekLoaded();
-      }, { signal });
-    }
-
-    // Calendar Month select
-    const calMonthSelect = document.getElementById('calMonthSelect');
-    if (calMonthSelect) {
-      calMonthSelect.addEventListener('change', (e) => {
-        const m = parseInt(e.target.value, 10);
-        this.state.selectedCalMonth = m;
-        const firstWeek = this.state.weeks.find(w => w.semester === this.state.selectedSemester && w.month === m)
-          || this.state.weeks.find(w => w.semester === this.state.selectedSemester)
-          || this.state.weeks[0];
         if (firstWeek) {
           this.state.selectedWeekId = firstWeek.weekId;
           this.state.currentWeekNum = firstWeek.weekNum;
@@ -2396,7 +2416,6 @@ class App {
         if (matched) {
           this.state.selectedWeekId = matched.weekId;
           this.state.selectedSemester = matched.semester;
-          this.state.selectedCalMonth = matched.month;
           this.state.currentWeekNum = matched.weekNum;
         }
         this.pushHashState();
@@ -2411,9 +2430,8 @@ class App {
     if (resetTodayBtn) {
       resetTodayBtn.addEventListener('click', () => {
         this.state.selectedAcademicYear = this.autoAcademicYear;
-        this.state.weeks = RollbookModel.getAcademicWeeksForYear(this.autoAcademicYear);
+        this.state.weeks = RollbookModel.getAcademicWeeksForYear(this.autoAcademicYear, this.state.holidaysMap, this.state.calendarEvents);
         this.state.selectedSemester = this.autoSemester;
-        this.state.selectedCalMonth = this.autoCalMonth;
         this.state.selectedWeekId = this.autoWeekId;
         this.state.currentWeekNum = typeof this.autoWeek === 'object' ? (this.autoWeek?.weekNum || 1) : (this.autoWeek || 1);
         this.pushHashState();
@@ -2493,7 +2511,7 @@ class App {
       this.state.statsEndDate = `${ay + 1}-02-${isLeap ? '29' : '28'}`;
       this.renderControls();
       this.renderContent();
-      this.ensureDateRangeLoaded(this.state.statsStartDate, this.state.statsEndDate);
+      this.ensureStatsDataLoaded();
     }, { signal });
 
     document.getElementById('statsGradeSelect')?.addEventListener('change', (e) => {
@@ -2514,7 +2532,7 @@ class App {
       }
       this.renderControls();
       this.renderContent();
-      this.ensureDateRangeLoaded(this.state.statsStartDate, this.state.statsEndDate);
+      this.ensureStatsDataLoaded();
     }, { signal });
 
     document.getElementById('statsEndDateInput')?.addEventListener('change', (e) => {
@@ -2525,7 +2543,7 @@ class App {
       }
       this.renderControls();
       this.renderContent();
-      this.ensureDateRangeLoaded(this.state.statsStartDate, this.state.statsEndDate);
+      this.ensureStatsDataLoaded();
     }, { signal });
 
     document.getElementById('statsPresetFullYearBtn')?.addEventListener('click', () => {
@@ -2535,7 +2553,7 @@ class App {
       this.state.statsEndDate = `${ay + 1}-02-${isLeap ? '29' : '28'}`;
       this.renderControls();
       this.renderContent();
-      this.ensureDateRangeLoaded(this.state.statsStartDate, this.state.statsEndDate);
+      this.ensureStatsDataLoaded();
     }, { signal });
 
     document.getElementById('statsPresetUntilTodayBtn')?.addEventListener('click', () => {
@@ -2544,7 +2562,7 @@ class App {
       this.state.statsEndDate = this.todayInfo.dateStr;
       this.renderControls();
       this.renderContent();
-      this.ensureDateRangeLoaded(this.state.statsStartDate, this.state.statsEndDate);
+      this.ensureStatsDataLoaded();
     }, { signal });
   }
 
@@ -2588,7 +2606,7 @@ class App {
         allStudents,
         holidaysMap,
         this.state.attendanceOverrides,
-        this.state.registryMap,
+        null,
         {
           grade: this.state.statsGrade,
           ban: this.state.statsBan,
@@ -2596,13 +2614,16 @@ class App {
           endDate: this.state.statsEndDate,
           limitDays: this.state.experienceLimitDays,
           todayStr: this.todayInfo.dateStr,
-          includeWithdrawn: this.state.statsIncludeWithdrawn
+          includeWithdrawn: this.state.statsIncludeWithdrawn,
+          ignoreReasonFilter: this.state.statsIgnoreReasonFilter
         }
       );
       html = AttendanceStatsView.render(this._latestStatsResult, {
         subTab: this.state.statsSubTab,
         statusFilter: this.state.statsStatusFilter,
-        expandedStudentIds: this.state.expandedStatsStudentIds
+        expandedStudentIds: this.state.expandedStatsStudentIds,
+        isLoading: !!this._statsLoading,
+        loadError: this._statsLoadError || ''
       });
     }
 
@@ -2659,6 +2680,15 @@ class App {
     document.getElementById('statsIncludeWithdrawnChk')?.addEventListener('change', (e) => {
       this.state.statsIncludeWithdrawn = !!e.target.checked;
       this.renderContent();
+    });
+
+    document.getElementById('statsIgnoreReasonFilterChk')?.addEventListener('change', (e) => {
+      this.state.statsIgnoreReasonFilter = !!e.target.checked;
+      this.renderContent();
+    });
+
+    document.getElementById('retryStatsLoadBtn')?.addEventListener('click', () => {
+      this.ensureStatsDataLoaded();
     });
 
     document.getElementById('exportStatsCsvBtn')?.addEventListener('click', () => {

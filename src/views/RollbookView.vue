@@ -14,7 +14,7 @@
           </div>
           <div class="flex flex-col leading-tight">
             <span class="text-[11px] font-extrabold text-teal-600 tracking-tight">{{ schoolName }}</span>
-            <span class="text-sm font-bold text-slate-900 truncate">선택교과 출석관리</span>
+            <span class="text-sm font-bold text-slate-900 truncate">학년 출석관리</span>
           </div>
         </div>
         <button

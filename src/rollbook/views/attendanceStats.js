@@ -20,8 +20,10 @@ export const AttendanceStatsView = {
     const subTab = options.subTab || 'experience';
     const statusFilter = options.statusFilter || 'all';
     const expandedSet = options.expandedStudentIds instanceof Set ? options.expandedStudentIds : new Set();
+    const isLoading = !!options.isLoading;
+    const loadError = String(options.loadError || '').trim();
 
-    const { limitDays, startDate, endDate, includeWithdrawn, summary, rows } = statsResult;
+    const { limitDays, startDate, endDate, includeWithdrawn, ignoreReasonFilter, summary, rows } = statsResult;
 
     const visibleRows = (rows || []).filter(r => {
       if (statusFilter === 'over') return r.statusFlag === 'over';
@@ -30,11 +32,50 @@ export const AttendanceStatsView = {
       return true;
     });
 
+    const loadingOrErrorHtml = isLoading
+      ? `
+        <div class="stats-loading-banner no-print" style="display:flex;align-items:center;gap:10px;padding:10px 14px;margin-bottom:12px;border-radius:10px;background:#eff6ff;border:1px solid #bfdbfe;color:#1d4ed8;font-size:13px;font-weight:600;">
+          <span class="spinner" style="width:16px;height:16px;border-width:2px;"></span>
+          <span>☁️ 조회 기간(${escapeHtml(startDate)} ~ ${escapeHtml(endDate)}) Supabase 출결 DB를 불러오는 중입니다...</span>
+        </div>
+      `
+      : (loadError
+        ? `
+          <div class="stats-loading-banner no-print" style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 14px;margin-bottom:12px;border-radius:10px;background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;font-size:13px;font-weight:600;">
+            <span>⚠️ 전체 기간 출결 조회 실패: ${escapeHtml(loadError)}</span>
+            <button type="button" id="retryStatsLoadBtn" class="btn btn-secondary" style="padding:4px 10px;font-size:12px;">다시 불러오기</button>
+          </div>
+        `
+        : '');
+
+    const excludedTopText = (summary.excludedReasonsTop || [])
+      .map(item => `${escapeHtml(item.reason)}(${item.count}건)`)
+      .join(', ');
+
+    const diagParts = [
+      `기간 내 출결 DB ${(summary.loadedOverridesInPeriod || 0).toLocaleString()}건`,
+      `체험 상태 후보 ${summary.candidateStudentCount || 0}명`
+    ];
+    if (summary.excludedByReasonDateCount > 0) {
+      diagParts.push(`비체험 사유 자동 제외 ${summary.excludedByReasonStudentCount}명(${summary.excludedByReasonDateCount}건)${excludedTopText ? `: ${excludedTopText}` : ''}`);
+    } else if (ignoreReasonFilter) {
+      diagParts.push('비체험 사유 필터 해제 중 (전체 인(체험) 합산)');
+    }
+
     const ruleHintBarHtml = `
-      <div class="stats-subtabs no-print">
+      <div class="stats-subtabs no-print" style="flex-direction:column;align-items:stretch;gap:6px;">
         <span class="stats-subtab-hint">
           💡 산정 기준: 오전(1~4교시) 1시간↑ = 0.5일 / 오후(5~7교시) 1시간↑ = 0.5일 / 양쪽 = 1일 · 직업위탁·공결 등 비체험 인정결석 및 공휴일·휴업일·주말 자동 제외
         </span>
+        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;font-size:11.5px;color:#475569;">
+          <span>📊 ${diagParts.join(' · ')}</span>
+          ${(summary.excludedByReasonDateCount > 0 || ignoreReasonFilter) ? `
+            <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;font-weight:700;color:#0f766e;">
+              <input type="checkbox" id="statsIgnoreReasonFilterChk" ${ignoreReasonFilter ? 'checked' : ''} />
+              <span>비체험 사유 제외 없이 모두 보기</span>
+            </label>
+          ` : ''}
+        </div>
       </div>
     `;
 
@@ -187,6 +228,7 @@ export const AttendanceStatsView = {
           </div>
         </div>
 
+        ${loadingOrErrorHtml}
         ${ruleHintBarHtml}
         ${kpiHtml}
         ${filterBarHtml}

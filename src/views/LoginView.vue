@@ -881,7 +881,7 @@ const activeModuleBadges = computed(() => {
   const badges = ['학교장 추천자 선발']
   if (isRuralSystemEnabled.value) badges.push('농어촌·기회균형')
   if (isExamIntentSystemEnabled.value) badges.push('수능·원서접수계획')
-  badges.push('선택교과 출석관리')
+  badges.push('학년 출석관리')
   return badges
 })
 

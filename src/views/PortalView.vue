@@ -335,7 +335,7 @@
           </div>
         </div>
 
-        <!-- 카드 6: 선택교과 출석관리 시스템 (교사, 관리자 전용) -->
+        <!-- 카드 6: 학년 출석관리 시스템 (교사, 관리자 전용) -->
         <div
           v-else-if="mod.id === 'rollbook' && isModuleVisible('rollbook')"
           @click="enterRollbookSystem"
@@ -361,7 +361,7 @@
             </div>
 
             <h3 class="text-xl sm:text-2xl font-bold text-slate-900 group-hover:text-teal-600 transition-colors mb-3">
-              선택교과 출석관리
+              학년 출석관리
             </h3>
             
             <p class="text-xs sm:text-sm text-slate-600 leading-relaxed">

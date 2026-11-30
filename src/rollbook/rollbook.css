@@ -265,12 +265,16 @@
 .app-toolbar {
   background: #ffffff;
   border-bottom: 1px solid var(--border-color);
-  padding: 10px 24px;
+  padding: 10px 20px;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 20px;
+  gap: 10px;
   box-shadow: var(--shadow-sm);
+}
+
+.special-toggle-group {
+  margin-left: auto;
 }
 
 .control-group {
@@ -317,15 +321,15 @@
 
 /* 원적학급출석부 및 이동학급출석부 주차/학급 선택 드롭다운 너비 및 여백 최적화 */
 #weekSelect {
-  min-width: 290px;
+  min-width: 215px;
 }
 
 #banSelect {
-  min-width: 180px;
+  min-width: 150px;
 }
 
 #roomSelect {
-  min-width: 195px;
+  min-width: 165px;
 }
 
 .pill-group {

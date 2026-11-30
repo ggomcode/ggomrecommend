@@ -104,7 +104,7 @@ export const DEFAULT_SUITE_MODULES = [
   },
   {
     id: 'rollbook',
-    name: '선택교과 출석관리',
+    name: '학년 출석관리',
     category: '학사 관리',
     badge: '고3 선택과목 · 원적학급',
     description: '고등학교 3학년 선택교육과정 선택과목(1~12반) 및 원적학급(1~11반) 출석부 생성·인쇄, 결석계 대장 조회/인쇄, 급식 캘린더',
