@@ -29,7 +29,14 @@ export const AcademicConfig = {
   // 급식 미운영 키워드 (fullDayEvent에 포함 시 급식 제외)
   noLunchKeywords: ['추석', '공휴일', '한글날', '수능', '휴업', '성탄절', '신정', '대체공휴일', '정기시험'],
   // 급식 운영 행사 (fullDayEvent이지만 급식 운영 — 여기 포함되면 급식 카운트)
-  lunchServedKeywords: ['전국연합', '앨범촬영', '가온제']
+  lunchServedKeywords: ['전국연합', '앨범촬영', '가온제'],
+  // 비등교 공휴일·휴업일 키워드 (교과수업만 없는 행사일인 전국연합·앨범촬영·가온제·정기시험 등과 구분)
+  nonSchoolHolidayKeywords: [
+    '공휴일', '대체공휴일', '임시공휴일', '임시휴일', '개교기념',
+    '휴업', '재량휴업', '방학', '추석', '설날', '신정', '삼일절', '3·1절', '3.1절',
+    '어린이날', '석가탄신', '부처님오신날', '현충일', '광복절', '개천절', '한글날',
+    '성탄절', '크리스마스', '선거', '수능', '휴일'
+  ]
 };
 
 export const STANDARD_ATTENDANCE_REASONS = [
@@ -174,6 +181,17 @@ export const RollbookModel = {
     const m = room.match(/3-\d+/);
     if (m) return m[0];
     return room;
+  },
+
+  /**
+   * '행사및휴일' 중 실제 비등교 공휴일·휴업일 여부 판정
+   * (전국연합학력평가·앨범촬영·정기시험 등 교과수업만 없는 등교 행사일은 false)
+   */
+  isNonSchoolHoliday(holidaysMap, dateStr) {
+    const ev = holidaysMap && holidaysMap.fullDayEvents ? String(holidaysMap.fullDayEvents[dateStr] || '').trim() : '';
+    if (!ev) return false;
+    const norm = ev.replace(/\s+/g, '');
+    return AcademicConfig.nonSchoolHolidayKeywords.some(kw => norm.includes(kw));
   },
 
   /**
@@ -1598,7 +1616,7 @@ export const RollbookModel = {
     };
 
     const isHoliday = (dStr) => {
-      return !!(holidaysMap && holidaysMap.fullDayEvents && holidaysMap.fullDayEvents[dStr]);
+      return this.isNonSchoolHoliday(holidaysMap, dStr);
     };
 
     const shiftDate = (dStr, deltaDays) => {
@@ -2383,7 +2401,7 @@ export const RollbookModel = {
         if (isNaN(dObj.getTime())) return;
         const dowIdx = dObj.getDay();
         if (dowIdx === 0 || dowIdx === 6) return; // 주말 제외
-        if (holidaysMap && holidaysMap.fullDayEvents && holidaysMap.fullDayEvents[dateStr]) return; // 공휴일·휴업일 제외
+        if (this.isNonSchoolHoliday(holidaysMap, dateStr)) return; // 실제 공휴일·휴업일만 제외
         if (!this.isStudentEnrolledOnDate(st, dateStr)) return; // 비재적일 제외
 
         const dayOfWeek = dayNames[dowIdx];
@@ -2629,7 +2647,7 @@ export const RollbookModel = {
         if (isNaN(dObj.getTime())) return;
         const dowIdx = dObj.getDay();
         if (dowIdx === 0 || dowIdx === 6) return;
-        if (holidaysMap && holidaysMap.fullDayEvents && holidaysMap.fullDayEvents[dateStr]) return;
+        if (this.isNonSchoolHoliday(holidaysMap, dateStr)) return;
         if (!this.isStudentEnrolledOnDate(st, dateStr)) return;
 
         const dayOfWeek = dayNames[dowIdx];

@@ -90,10 +90,16 @@ export const HomeroomRollbookView = {
     daySpecs.forEach((spec, dIdx) => {
       const isLastDay = (dIdx === daySpecs.length - 1);
       const dayEndClass = isLastDay ? 'col-day-end' : '';
+      const fullDayEvent = (holidaysMap && holidaysMap.fullDayEvents && holidaysMap.fullDayEvents[spec.dateStr])
+        ? String(holidaysMap.fullDayEvents[spec.dateStr]).trim()
+        : '';
+      const eventBadgeHtml = fullDayEvent
+        ? ` <span style="font-size:10px;font-weight:700;color:${RollbookModel.isNonSchoolHoliday(holidaysMap, spec.dateStr) ? '#b91c1c' : '#0f766e'};">(${escapeHtml(fullDayEvent)})</span>`
+        : '';
 
       headerTopRow += `
         <th colspan="${spec.periods.length + 1}" class="col-day-header ${dayEndClass}">
-          ${spec.label} (${spec.day})
+          ${spec.label} (${spec.day})${eventBadgeHtml}
         </th>
       `;
 
@@ -122,7 +128,7 @@ export const HomeroomRollbookView = {
 
       daySpecs.forEach((spec, dIdx) => {
         const dayInfo = days[dIdx];
-        const isHoliday = holidaysMap && holidaysMap.fullDayEvents && holidaysMap.fullDayEvents[dayInfo.dateStr];
+        const isHoliday = RollbookModel.isNonSchoolHoliday(holidaysMap, dayInfo.dateStr);
 
         spec.periods.forEach((p, pIdx) => {
           let cellText = '';
