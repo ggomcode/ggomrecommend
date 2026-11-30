@@ -17,13 +17,13 @@ export const AttendanceStatsView = {
    * @param {Object} options { subTab, statusFilter, expandedStudentIds }
    */
   render(statsResult, options = {}) {
-    const subTab = options.subTab || 'experience';
     const statusFilter = options.statusFilter || 'all';
     const expandedSet = options.expandedStudentIds instanceof Set ? options.expandedStudentIds : new Set();
     const isLoading = !!options.isLoading;
     const loadError = String(options.loadError || '').trim();
+    const hasQueried = options.hasQueried !== false;
 
-    const { limitDays, startDate, endDate, includeWithdrawn, ignoreReasonFilter, summary, rows } = statsResult;
+    const { limitDays, startDate, endDate, includeWithdrawn, summary, rows } = statsResult;
 
     const visibleRows = (rows || []).filter(r => {
       if (statusFilter === 'over') return r.statusFlag === 'over';
@@ -42,42 +42,30 @@ export const AttendanceStatsView = {
       : (loadError
         ? `
           <div class="stats-loading-banner no-print" style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 14px;margin-bottom:12px;border-radius:10px;background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;font-size:13px;font-weight:600;">
-            <span>⚠️ 전체 기간 출결 조회 실패: ${escapeHtml(loadError)}</span>
+            <span>⚠️ 출결 조회 실패: ${escapeHtml(loadError)}</span>
             <button type="button" id="retryStatsLoadBtn" class="btn btn-secondary" style="padding:4px 10px;font-size:12px;">다시 불러오기</button>
           </div>
         `
         : '');
 
-    const excludedTopText = (summary.excludedReasonsTop || [])
-      .map(item => `${escapeHtml(item.reason)}(${item.count}건)`)
-      .join(', ');
-
-    const diagParts = [
-      `DB ${(summary.loadedOverridesInPeriod || 0).toLocaleString()}건`,
-      `대상 ${summary.candidateStudentCount || 0}명`
-    ];
-    if (summary.excludedByReasonDateCount > 0) {
-      diagParts.push(`공결 제외 ${summary.excludedByReasonStudentCount}명(${summary.excludedByReasonDateCount}건)${excludedTopText ? `: ${excludedTopText}` : ''}`);
-    } else if (ignoreReasonFilter) {
-      diagParts.push('공결 제외 해제');
-    }
-
-    const ruleHintBarHtml = `
-      <div class="stats-subtabs no-print" style="flex-direction:column;align-items:stretch;gap:6px;">
-        <span class="stats-subtab-hint">
-          💡 오전(1~4교시) 0.5일 · 오후(5~7교시) 0.5일 · 양쪽 1일 · 공결/휴일 제외
-        </span>
-        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;font-size:11.5px;color:#475569;">
-          <span>📊 ${diagParts.join(' · ')}</span>
-          ${(summary.excludedByReasonDateCount > 0 || ignoreReasonFilter) ? `
-            <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;font-weight:700;color:#0f766e;">
-              <input type="checkbox" id="statsIgnoreReasonFilterChk" ${ignoreReasonFilter ? 'checked' : ''} />
-              <span>공결 포함 전체 보기</span>
-            </label>
-          ` : ''}
+    if (!hasQueried && !isLoading) {
+      return `
+        <div class="print-page a4-landscape stats-page">
+          <div class="page-header">
+            <div class="page-title-group">
+              <h2 class="page-title">🎒 학교장허가 교외체험학습 현황</h2>
+              <span class="page-period-tag">${escapeHtml(startDate)} ~ ${escapeHtml(endDate)} · 연간 기준 ${formatDays(limitDays)}</span>
+            </div>
+          </div>
+          ${loadingOrErrorHtml}
+          <div style="padding: 48px 20px; text-align: center; background: #f8fafc; border: 1px dashed #cbd5e1; border-radius: 12px; color: #475569;">
+            <div style="font-size: 28px; margin-bottom: 8px;">🔍</div>
+            <div style="font-size: 14px; font-weight: 700; color: #1e293b; margin-bottom: 4px;">대상 학급과 조회 기간을 선택한 뒤 <strong>[조회]</strong> 버튼을 눌러주세요.</div>
+            <div style="font-size: 12.5px; color: #64748b;">선택한 학급의 교외체험학습 데이터만 빠르게 조회합니다.</div>
+          </div>
         </div>
-      </div>
-    `;
+      `;
+    }
 
     const enrolledBreakdownText = summary.withdrawnCount > 0
       ? `현 재적 ${summary.currentEnrolledCount}명 + 제적생 ${summary.withdrawnCount}명 (총 ${summary.totalWithWithdrawnCount}명)`
@@ -219,7 +207,7 @@ export const AttendanceStatsView = {
       <div class="print-page a4-landscape stats-page">
         <div class="page-header">
           <div class="page-title-group">
-            <h2 class="page-title">📈 출석 통계 · 학교장허가 교외체험학습 현황</h2>
+            <h2 class="page-title">🎒 학교장허가 교외체험학습 현황</h2>
             <span class="page-period-tag">${escapeHtml(startDate)} ~ ${escapeHtml(endDate)} · 연간 기준 ${formatDays(limitDays)}</span>
           </div>
           <div class="page-meta">
@@ -229,7 +217,6 @@ export const AttendanceStatsView = {
         </div>
 
         ${loadingOrErrorHtml}
-        ${ruleHintBarHtml}
         ${kpiHtml}
         ${filterBarHtml}
 
@@ -303,6 +290,7 @@ export const AttendanceStatsView = {
     const expandedSet = options.expandedStudentIds instanceof Set ? options.expandedStudentIds : new Set();
     const isLoading = !!options.isLoading;
     const loadError = String(options.loadError || '').trim();
+    const hasQueried = options.hasQueried !== false;
 
     const { academicDays, allowedDays, retentionDays, nearThreshold, startDate, endDate, includeWithdrawn, summary, rows } = statsResult;
 
@@ -323,11 +311,30 @@ export const AttendanceStatsView = {
       : (loadError
         ? `
           <div class="stats-loading-banner no-print" style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 14px;margin-bottom:12px;border-radius:10px;background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;font-size:13px;font-weight:600;">
-            <span>⚠️ 전체 기간 출결 조회 실패: ${escapeHtml(loadError)}</span>
+            <span>⚠️ 출결 조회 실패: ${escapeHtml(loadError)}</span>
             <button type="button" id="retryStatsLoadBtn" class="btn btn-secondary" style="padding:4px 10px;font-size:12px;">다시 불러오기</button>
           </div>
         `
         : '');
+
+    if (!hasQueried && !isLoading) {
+      return `
+        <div class="print-page a4-landscape stats-page">
+          <div class="page-header">
+            <div class="page-title-group">
+              <h2 class="page-title">🚨 미인정 결석 조회 (유급 관리)</h2>
+              <span class="page-period-tag">${escapeHtml(startDate)} ~ ${escapeHtml(endDate)} · 학사일정 ${academicDays}일 (허용 ${allowedDays}일 / 유급 ${retentionDays}일↑)</span>
+            </div>
+          </div>
+          ${loadingOrErrorHtml}
+          <div style="padding: 48px 20px; text-align: center; background: #f8fafc; border: 1px dashed #cbd5e1; border-radius: 12px; color: #475569;">
+            <div style="font-size: 28px; margin-bottom: 8px;">🔍</div>
+            <div style="font-size: 14px; font-weight: 700; color: #1e293b; margin-bottom: 4px;">대상 학급과 조회 기간을 선택한 뒤 <strong>[조회]</strong> 버튼을 눌러주세요.</div>
+            <div style="font-size: 12.5px; color: #64748b;">선택한 학급의 출결 데이터만 빠르게 조회합니다.</div>
+          </div>
+        </div>
+      `;
+    }
 
     const enrolledBreakdownText = summary.withdrawnCount > 0
       ? `현 재적 ${summary.currentEnrolledCount}명 + 제적생 ${summary.withdrawnCount}명 (총 ${summary.totalWithWithdrawnCount}명)`

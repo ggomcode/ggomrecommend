@@ -37,6 +37,8 @@ class App {
 
     this.loadedAcademicYears = new Set();
     this.loadedDateRanges = [];
+    this._loadedBanQueries = new Set();
+    this._queriedStatsKeys = new Set();
     this.state = {
       view: 'homeroom', // 'moving' | 'homeroom' | 'lunch' | 'finder' | 'today' | 'absence'
       absenceFilters: { grade: '3', ban: '', num: '', name: '', month: '', printStatus: 'all' },
@@ -67,7 +69,6 @@ class App {
       statsStatusFilter: 'all',
       unexcusedStatusFilter: 'all',
       statsIncludeWithdrawn: false,
-      statsIgnoreReasonFilter: false,
       expandedStatsStudentIds: new Set(),
       expandedUnexcusedStudentIds: new Set(),
       attendanceOverrides: new Map(), // key -> override record
@@ -117,9 +118,6 @@ class App {
       if (this.state.view === 'today') {
         initStart = this.todayInfo.dateStr;
         initEnd = this.todayInfo.dateStr;
-      } else if (this.state.view === 'stats' || this.state.view === 'unexcused') {
-        initStart = this.state.statsStartDate;
-        initEnd = this.state.statsEndDate;
       }
 
       const [{ attendanceCsv, holidaysCsv, attendanceRecords, experienceLimitDays, academicDays, fromSheetCache, registryCsv, isLive, timestamp }, calData] = await Promise.all([
@@ -154,6 +152,8 @@ class App {
       }
       this.loadedAcademicYears.clear();
       this.loadedDateRanges = [];
+      this._loadedBanQueries.clear();
+      this._queriedStatsKeys.clear();
       this.recordLoadedDateRange(initStart, initEnd);
 
       // 캐시로 즉시 화면을 띄운 경우 백그라운드에서 최신 시트(명단·시간표·휴일) 동기화
@@ -382,9 +382,7 @@ class App {
     this.renderControls();
     this.renderContent();
 
-    if (view === 'stats' || view === 'unexcused') {
-      this.ensureStatsDataLoaded();
-    } else if (view === 'today') {
+    if (view === 'today') {
       this.ensureDateRangeLoaded(this.todayInfo.dateStr, this.todayInfo.dateStr);
     } else if (view === 'homeroom' || view === 'moving') {
       this.ensureCurrentWeekLoaded();
@@ -2034,19 +2032,78 @@ class App {
     return (this.loadedDateRanges || []).some(([s, e]) => s <= startDate && e >= endDate);
   }
 
-  async ensureStatsDataLoaded() {
+  isCurrentStatsQueried() {
+    const view = this.state.view;
+    if (view !== 'stats' && view !== 'unexcused') return false;
     const startDate = this.state.statsStartDate;
     const endDate = this.state.statsEndDate;
-    if (this.isDateRangeLoaded(startDate, endDate)) return;
+    const ban = String(this.state.statsBan || 'all');
+    if (!startDate || !endDate) return false;
+    return this._queriedStatsKeys.has(`${view}|${startDate}|${endDate}|${ban}`)
+      || this._queriedStatsKeys.has(`${view}|${startDate}|${endDate}|all`);
+  }
+
+  async runStatsQuery() {
+    const view = this.state.view;
+    if (view !== 'stats' && view !== 'unexcused') return;
+    await this.ensureStatsDataLoaded({ markQueried: true });
+  }
+
+  async ensureStatsDataLoaded(options = {}) {
+    const view = this.state.view;
+    const startDate = this.state.statsStartDate;
+    const endDate = this.state.statsEndDate;
+    const ban = String(this.state.statsBan || 'all');
+    if (!startDate || !endDate) return;
+
+    const hasWeeklyExp = view === 'stats' && (this.state.allStudents || []).some(st =>
+      st.weeklyAtt && Object.values(st.weeklyAtt).some(w => w && w.type && w.type.includes('체험'))
+    );
+    const statusMode = (view === 'stats' && !hasWeeklyExp) ? 'experience' : 'all';
+
+    const queryKey = `${view}|${startDate}|${endDate}|${ban}`;
+    const fullCacheKey = `${startDate}|${endDate}|all|all`;
+    const banAllCacheKey = `${startDate}|${endDate}|${ban}|all`;
+    const allModeCacheKey = `${startDate}|${endDate}|all|${statusMode}`;
+    const modeCacheKey = `${startDate}|${endDate}|${ban}|${statusMode}`;
+
+    const alreadyLoaded = this.isDateRangeLoaded(startDate, endDate)
+      || this._loadedBanQueries.has(fullCacheKey)
+      || this._loadedBanQueries.has(banAllCacheKey)
+      || this._loadedBanQueries.has(allModeCacheKey)
+      || this._loadedBanQueries.has(modeCacheKey);
+
+    if (options.markQueried) {
+      this._queriedStatsKeys.add(queryKey);
+    }
+
+    if (alreadyLoaded) {
+      if (options.markQueried && (view === 'stats' || view === 'unexcused')) {
+        this.renderContent();
+      }
+      return;
+    }
 
     this._statsLoading = true;
     this._statsLoadError = '';
-    if (this.state.view === 'stats' || this.state.view === 'unexcused') {
+    if (view === 'stats' || view === 'unexcused') {
       this.renderContent();
     }
 
     try {
-      await this.ensureDateRangeLoaded(startDate, endDate, { suppressRender: true, throwOnError: true });
+      this.updateSaveIndicator('출결기록 불러오는 중... ☁️', true);
+      const rows = await SheetAPI.fetchAttendanceRecordsByRange(startDate, endDate, { ban, statusMode });
+      RollbookModel.parseSupabaseRecords(rows, this.state.attendanceOverrides);
+      this._loadedBanQueries.add(modeCacheKey);
+      if (ban === 'all' && statusMode === 'all') {
+        this.recordLoadedDateRange(startDate, endDate);
+      }
+      this._queriedStatsKeys.add(queryKey);
+      this.updateSaveIndicator('불러오기 완료 ✅', false);
+      setTimeout(() => {
+        const badge = document.getElementById('saveStatus');
+        if (badge) badge.style.display = 'none';
+      }, 1500);
     } catch (err) {
       this._statsLoadError = (err && err.message) ? err.message : '출결 기록 조회 실패';
     } finally {
@@ -2352,16 +2409,15 @@ class App {
             <select id="statsAcademicYearSelect" class="styled-select" title="학년도 선택">${ayOptions}</select>
             <select id="statsGradeSelect" class="styled-select" title="학년 선택">${gradeOptions}</select>
             <select id="statsBanSelect" class="styled-select" title="학급 선택">${banOptions}</select>
+            <button type="button" id="statsSearchBtn" class="btn btn-primary" style="padding: 6px 14px; font-size: 12.5px; font-weight: 700;">🔍 조회</button>
           </div>
         </div>
         <div class="control-group">
-          <label class="control-label">조회 기간 (미래 포함):</label>
+          <label class="control-label">조회 기간:</label>
           <div class="week-select-container" style="flex-wrap: wrap; gap: 6px;">
             <input type="date" id="statsStartDateInput" class="styled-input" value="${escapeHtml(statsStartDate)}" style="width: auto; font-size: 12px; padding: 4px 8px;" />
             <span style="color:#64748b; font-weight:700;">~</span>
             <input type="date" id="statsEndDateInput" class="styled-input" value="${escapeHtml(statsEndDate)}" style="width: auto; font-size: 12px; padding: 4px 8px;" />
-            <button type="button" id="statsPresetFullYearBtn" class="pill-btn" title="사전등록된 미래 날짜까지 포함한 전체 학년도 조회">학년도 전체(예정포함)</button>
-            <button type="button" id="statsPresetUntilTodayBtn" class="pill-btn" title="학년도 시작부터 오늘(${this.todayInfo.dateStr})까지 조회">오늘까지</button>
           </div>
         </div>
       `;
@@ -2517,7 +2573,6 @@ class App {
       this.state.statsEndDate = `${ay + 1}-02-${isLeap ? '29' : '28'}`;
       this.renderControls();
       this.renderContent();
-      this.ensureStatsDataLoaded();
     }, { signal });
 
     document.getElementById('statsGradeSelect')?.addEventListener('change', (e) => {
@@ -2538,7 +2593,6 @@ class App {
       }
       this.renderControls();
       this.renderContent();
-      this.ensureStatsDataLoaded();
     }, { signal });
 
     document.getElementById('statsEndDateInput')?.addEventListener('change', (e) => {
@@ -2549,26 +2603,10 @@ class App {
       }
       this.renderControls();
       this.renderContent();
-      this.ensureStatsDataLoaded();
     }, { signal });
 
-    document.getElementById('statsPresetFullYearBtn')?.addEventListener('click', () => {
-      const ay = this.state.statsAcademicYear;
-      const isLeap = ((ay + 1) % 4 === 0 && ((ay + 1) % 100 !== 0 || (ay + 1) % 400 === 0));
-      this.state.statsStartDate = `${ay}-03-01`;
-      this.state.statsEndDate = `${ay + 1}-02-${isLeap ? '29' : '28'}`;
-      this.renderControls();
-      this.renderContent();
-      this.ensureStatsDataLoaded();
-    }, { signal });
-
-    document.getElementById('statsPresetUntilTodayBtn')?.addEventListener('click', () => {
-      const ay = this.state.statsAcademicYear;
-      this.state.statsStartDate = `${ay}-03-01`;
-      this.state.statsEndDate = this.todayInfo.dateStr;
-      this.renderControls();
-      this.renderContent();
-      this.ensureStatsDataLoaded();
+    document.getElementById('statsSearchBtn')?.addEventListener('click', () => {
+      this.runStatsQuery();
     }, { signal });
   }
 
@@ -2607,7 +2645,8 @@ class App {
       });
     } else if (view === 'absence') {
       html = AbsenceRegistryView.render(this.state.absenceRegistryRecords || [], this.state.absenceFilters || {});
-    } else if (view === 'stats' || view === 'unexcused') {
+    } else if (view === 'stats') {
+      const hasQueried = this.isCurrentStatsQueried();
       this._latestStatsResult = RollbookModel.calculateExperienceLearningStats(
         allStudents,
         holidaysMap,
@@ -2620,8 +2659,7 @@ class App {
           endDate: this.state.statsEndDate,
           limitDays: this.state.experienceLimitDays,
           todayStr: this.todayInfo.dateStr,
-          includeWithdrawn: this.state.statsIncludeWithdrawn,
-          ignoreReasonFilter: this.state.statsIgnoreReasonFilter
+          includeWithdrawn: this.state.statsIncludeWithdrawn
         }
       );
       html = AttendanceStatsView.render(this._latestStatsResult, {
@@ -2629,9 +2667,11 @@ class App {
         statusFilter: this.state.statsStatusFilter,
         expandedStudentIds: this.state.expandedStatsStudentIds,
         isLoading: !!this._statsLoading,
-        loadError: this._statsLoadError || ''
+        loadError: this._statsLoadError || '',
+        hasQueried
       });
     } else if (view === 'unexcused') {
+      const hasQueried = this.isCurrentStatsQueried();
       this._latestUnexcusedResult = RollbookModel.calculateUnexcusedAbsenceStats(
         allStudents,
         holidaysMap,
@@ -2650,7 +2690,8 @@ class App {
         statusFilter: this.state.unexcusedStatusFilter,
         expandedStudentIds: this.state.expandedUnexcusedStudentIds,
         isLoading: !!this._statsLoading,
-        loadError: this._statsLoadError || ''
+        loadError: this._statsLoadError || '',
+        hasQueried
       });
     }
 
@@ -2713,13 +2754,8 @@ class App {
       this.renderContent();
     });
 
-    document.getElementById('statsIgnoreReasonFilterChk')?.addEventListener('change', (e) => {
-      this.state.statsIgnoreReasonFilter = !!e.target.checked;
-      this.renderContent();
-    });
-
     document.getElementById('retryStatsLoadBtn')?.addEventListener('click', () => {
-      this.ensureStatsDataLoaded();
+      this.runStatsQuery();
     });
 
     document.getElementById('exportStatsCsvBtn')?.addEventListener('click', () => {

@@ -110,19 +110,66 @@ export const SheetAPI = {
 
   /**
    * Fetch rollbook attendance records for a specific date range (YYYY-MM-DD ~ YYYY-MM-DD) with pagination
+   * - options.ban: 특정 반('1'~'11')만 선택 조회 시 해당 반 데이터만 필터
+   * - options.statusMode: 'experience'면 교외체험학습 상태 행만 필터(대량 DB 고속 조회)
    */
-  async fetchAttendanceRecordsByRange(startDate, endDate) {
+  async fetchAttendanceRecordsByRange(startDate, endDate, options = {}) {
     if (!supabase) {
       throw new Error('Supabase 클라이언트가 초기화되지 않았습니다.');
     }
     const sDate = String(startDate || '').trim();
     const eDate = String(endDate || '').trim();
     if (!sDate || !eDate) return [];
+
+    const banFilter = (options.ban && String(options.ban) !== 'all') ? String(options.ban).trim() : '';
+    const statusMode = options.statusMode || 'all';
     const secretToken = getRollbookSecretToken() || null;
+
+    let hasAuthSession = false;
+    if (banFilter || statusMode === 'experience') {
+      try {
+        const { data: sessionData } = await supabase.auth.getSession();
+        hasAuthSession = !!(sessionData && sessionData.session);
+      } catch {
+        hasAuthSession = false;
+      }
+    }
 
     const allRows = [];
     const PAGE_SIZE = 1000;
     let offset = 0;
+
+    if (hasAuthSession && (banFilter || statusMode === 'experience')) {
+      while (true) {
+        let query = supabase
+          .from('rollbook_records')
+          .select('record_key, record_date, period, student_id, ban, num, name, room, status, reason, doc_submitted, updated_at')
+          .gte('record_date', sDate)
+          .lte('record_date', eDate);
+
+        if (banFilter) {
+          query = query.eq('ban', banFilter);
+        }
+        if (statusMode === 'experience') {
+          query = query.or('status.eq.인(체험),status.eq.인/체험,status.eq.체험,status.eq.체,status.ilike.%체험%');
+        }
+
+        const { data, error } = await query
+          .order('record_date', { ascending: true })
+          .order('record_key', { ascending: true })
+          .range(offset, offset + PAGE_SIZE - 1);
+
+        if (error) {
+          throw new Error(`출결기록 조회 실패: ${error.message || '권한 또는 네트워크 오류'}`);
+        }
+
+        const batch = Array.isArray(data) ? data : [];
+        allRows.push(...batch);
+        if (batch.length < PAGE_SIZE) break;
+        offset += PAGE_SIZE;
+      }
+      return allRows;
+    }
 
     while (true) {
       const { data, error } = await supabase
@@ -143,6 +190,9 @@ export const SheetAPI = {
       offset += PAGE_SIZE;
     }
 
+    if (banFilter) {
+      return allRows.filter(r => String(r.ban || '').trim() === banFilter);
+    }
     return allRows;
   },
 
