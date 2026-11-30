@@ -393,27 +393,67 @@ export const RollbookModel = {
   },
 
   /**
-   * 출석인정 사유(CSV 사유/결석계 사유·세부유형)를 5종 표준 상태코드로 분류
-   * - 공식 대입 일정(면접/실기/논술/대학별고사 등)·직업위탁·대회·공결 -> '인(공결)'
-   * - 단순 대학 탐방·캠퍼스 투어·견학·교외체험학습 -> '인(체험)'
+   * 출석인정이 아닌 미인정 입시 준비·자격증 사유 판별 (키워드 내 띄어쓰기 무시)
+   * - 자격증 시험, 자격증, 대입준비, 입시준비, 실기준비, 면접준비 등 준비 행위는 '미'
+   * - 자격고사 응시는 교사가 '출석인정'으로 분류한 경우 '인(공결)', 출석인정이 아닌 경우 '미'
+   */
+  isUnapprovedPrepReason(reasonText, isApprovedCat = false) {
+    const r = String(reasonText || '').replace(/\s+/g, '').trim();
+    if (!r) return false;
+    if (/자격증시험|자격증|(?:대입|입시|실기|면접|논술|자격증|전형|시험).*?(?:준비|대비)/.test(r)) {
+      return true;
+    }
+    if (!isApprovedCat && /자격고사(?:응시)?/.test(r)) {
+      return true;
+    }
+    return false;
+  },
+
+  /**
+   * 출석인정 사유(CSV 사유/결석계 사유·세부유형)를 표준 상태코드로 분류 (띄어쓰기 무시)
+   * 1) 인정(체험): 학교장허가, 교외체험학습, 현장체험학습, 교외체험, 체험학습, 대학 탐방 등
+   * 2) 인정(공결 - 대학입시): (대입/대학/수시/정시)+(실기/논술/면접/실기고사/논술고사/면접고사/시험/전형)+(응시/참여/참석/참가) 또는 특정대학교+면접·실기·논술
+   * 3) 인정(공결 - 유사사례): 현장실습참여, 직업위탁교육, 자격고사응시, 산업체채용형현장실습, 사회봉사, 특별교육 등
+   * 4) 미인정: 자격증 시험, 자격증, 대입/입시/실기/면접 준비 등
    */
   classifyApprovedReason(reasonText, subTypeText = '', fallbackStatus = '인(공결)') {
     const combined = `${String(reasonText || '')} ${String(subTypeText || '')}`.replace(/\s+/g, '').trim();
     if (!combined || combined === '-') return fallbackStatus;
 
+    // 4) 입시 준비·자격증 등 출석인정 불가 사유는 미인정('미') 처리
+    if (this.isUnapprovedPrepReason(combined, true)) return '미';
+
     if (/생리|월경/.test(combined)) return '인(생리)';
     if (/전염|감염|법정|독감|코로나|인플루엔자|수두|결핵|홍역|유행성/.test(combined)) return '인(전염병)';
     if (/경조|장례|조부|조모|외조|부친|모친|조부모|결혼|상\(/.test(combined)) return '인(경조사)';
 
-    // 공식 대입 전형(면접/실기/논술/대학별고사 등) 및 위탁·대회·법정 공결 우선 판별
-    if (/면접|논술|실기|대학별|입학전형|전형일|적성고사|구술|위탁|직업교육|직업훈련|현장실습|대회|훈련|공결|헌혈|예비군|병무|징병|병역|진료|병원|수련|봉사|선거|투표/.test(combined)) {
+    // 2) 대학입시 공식 일정 -> '인(공결)'
+    const hasAdmTrack = /(?:대입|대학|수시|정시|입시)/.test(combined);
+    const hasAdmExam = /(?:실기고사|논술고사|면접고사|대학별고사|입학전형|적성고사|구술면접|실기|논술|면접|시험|전형)/.test(combined);
+    const hasParticipate = /(?:응시|참여|참석|참가)/.test(combined);
+    const hasSpecificUniv = /(?:[가-힣]{1,12}(?:대학교|여자대학교|교육대학교|과학기술원|여대|교대|과기대|폴리텍)|[가-힣]{2,10}대(?=(?:실기|논술|면접|입학|적성|구술|전형|시험|수시|정시|$|[^가-힣]))|KAIST|POSTECH|UNIST|DGIST|GIST|KENTECH|한예종|육사|해사|공사|국간사)/i.test(combined);
+    const hasUnivExamKeyword = /(?:실기고사|논술고사|면접고사|입학전형|적성고사|구술|실기|논술|면접|전형|시험)/.test(combined);
+
+    if (
+      (hasAdmTrack && hasAdmExam && hasParticipate) ||
+      (hasSpecificUniv && hasUnivExamKeyword) ||
+      (/(?:대입|수시|정시)/.test(combined) && /(?:실기고사|논술고사|면접고사|대학별고사|입학전형|적성고사|구술|실기|논술|면접|전형)/.test(combined)) ||
+      /(?:실기고사|논술고사|면접고사|대학별고사|입학전형)/.test(combined) ||
+      /대학(?:실기|논술|면접)/.test(combined)
+    ) {
       return '인(공결)';
     }
-    // 단순 대학 탐방·견학·캠퍼스 투어·진로체험·교외체험학습은 체험학습으로 분류
-    if (/체험|교외|가족|탐방|견학|투어|답사|여행/.test(combined)) {
+
+    // 3) 인정(공결) 유사 사례 -> '인(공결)'
+    if (/현장실습참여|산업체채용형현장실습|현장실습|직업위탁교육|고교위탁|위탁교육|위탁|직업교육|직업훈련|자격고사응시|자격고사|사회봉사|특별교육|공결|대회|훈련|헌혈|예비군|병무|징병|병역|진료|병원|수련|선거|투표/.test(combined)) {
+      return '인(공결)';
+    }
+
+    // 1) 인정(체험) 키워드 및 단순 대학 탐방·체험 -> '인(체험)'
+    if (/학교장허가|교외체험학습|현장체험학습|교외체험|체험학습|교외|체험|가족|대학탐방|캠퍼스투어|탐방|견학|투어|답사|여행/.test(combined)) {
       return '인(체험)';
     }
-    // 탐방/체험 키워드 없는 순수 대입·수시·정시 일정은 공결 처리
+
     if (/대입|수시|정시/.test(combined)) {
       return '인(공결)';
     }
@@ -423,7 +463,8 @@ export const RollbookModel = {
 
   /**
    * CSV 출결구분 + 사유(F열)를 시스템 표준 상태코드로 자동 분류
-   * - 출석인정(결석/지각/조퇴/결과): 생리 / 체험 / 공결 / 전염병 / 경조사 5종 구분
+   * - 교사가 출결구분을 '출석인정'으로 기록한 경우에만 인정(체험)/인정(공결) 세부 분류 적용
+   * - 출석인정이 아닌 자격증 시험·자격고사 응시·입시 준비 행위는 '미'(미인정)
    */
   classifyCsvAttendanceStatus(catText, reasonText) {
     const cat = String(catText || '').replace(/\s+/g, '').trim();
@@ -434,6 +475,10 @@ export const RollbookModel = {
 
     if (cat.includes('인정')) {
       return this.classifyApprovedReason(reasonText, '', '인(공결)');
+    }
+
+    if (this.isUnapprovedPrepReason(reasonText, false)) {
+      return '미';
     }
 
     return '병';
@@ -914,6 +959,8 @@ export const RollbookModel = {
       rawStatus = '미';
     } else if (type.includes('기타')) {
       rawStatus = '기';
+    } else if (this.isUnapprovedPrepReason(reason, false)) {
+      rawStatus = '미';
     } else if (type.includes('질병') || reason.includes('감기') || reason.includes('병원') || reason.includes('진료')) {
       rawStatus = '병';
     }
@@ -2013,16 +2060,12 @@ export const RollbookModel = {
   },
 
   /**
-   * 기존 DB에 '인(체험)'으로 잘못 들어간 직업위탁교육·대입 면접/실기 등 일반 공결/인정 사유 안전장치
-   * (단, 대학 탐방·캠퍼스 투어·견학·교외체험 등은 체험학습으로 유지)
+   * 기존 DB에 '인(체험)'으로 잘못 들어간 대입·직업위탁·공결·입시준비 사유 안전장치
    */
   isNonExperienceReason(reasonText) {
     const r = String(reasonText || '').replace(/\s+/g, '').trim();
     if (!r) return false;
-    if (/교외체험|체험학습|탐방|견학|투어/.test(r) && !/면접|논술|실기|대학별|입학전형/.test(r)) {
-      return false;
-    }
-    return /위탁|직업|현장실습|직업교육|공결|대회|훈련|면접|논술|실기|대학별|입학전형|대입|수시|정시|적성|구술|헌혈|예비군|병무|징병|병역|수련/.test(r);
+    return this.classifyApprovedReason(r, '', '인(체험)') !== '인(체험)';
   },
 
   /**
