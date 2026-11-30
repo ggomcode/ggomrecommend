@@ -480,6 +480,7 @@
                     <option value="병">질병 (병결·병지각)</option>
                     <option value="인(생리)">출석인정 (생리통)</option>
                     <option value="인(체험)">출석인정 (교외체험학습)</option>
+                    <option value="인(공결)">출석인정 (공결·위탁·대회 등)</option>
                     <option value="인(전염병)">출석인정 (법정전염병)</option>
                     <option value="인(경조사)">출석인정 (경조사)</option>
                     <option value="미">미인정 (무단)</option>
@@ -493,6 +494,8 @@
                   <option value="">-- 표준 사유 선택 --</option>
                   <option value="생리통">생리통 (출석인정)</option>
                   <option value="학교장허가 교외체험학습">학교장허가 교외체험학습 (출석인정)</option>
+                  <option value="대입 면접/실기">대입 면접 · 실기 · 논술 (출석인정 공결)</option>
+                  <option value="직업 위탁 교육">직업 위탁 교육 / 공결 (출석인정)</option>
                   <option value="법정전염병">법정전염병 · 독감 등 (출석인정)</option>
                   <option value="경조사">경조사 (출석인정)</option>
                   <option value="감기/몸살">감기/몸살 (질병)</option>
@@ -556,7 +559,7 @@
                 </div>
               </div>
               <div id="csvPreviewSummary" style="font-size: 12px; color: #475569; font-weight: 600;">
-                CSV 파일을 선택하면 출석인정 4종(생리·체험·전염병·경조사) 자동 분류 결과를 미리 볼 수 있습니다.
+                CSV 파일을 선택하면 출석인정 5종(생리·체험·공결·전염병·경조사) 자동 분류 결과를 미리 볼 수 있습니다.
               </div>
               <div style="max-height: 320px; overflow: auto; border: 1px solid #e2e8f0; border-radius: 8px;">
                 <table class="roster-table" style="width: 100%; font-size: 11.5px;">
@@ -591,6 +594,7 @@
           <div class="context-menu-item" data-status="병"><span class="status-indicator status-byeong-indicator">병</span> 질병 (병결·병지각)</div>
           <div class="context-menu-item" data-status="인(생리)"><span class="status-indicator status-in-indicator">인</span> 인정(생리통)</div>
           <div class="context-menu-item" data-status="인(체험)"><span class="status-indicator status-in-indicator">인</span> 인정(교외체험학습)</div>
+          <div class="context-menu-item" data-status="인(공결)"><span class="status-indicator status-in-indicator">인</span> 인정(공결·위탁 등)</div>
           <div class="context-menu-item" data-status="인(경조사)"><span class="status-indicator status-in-indicator">인</span> 인정(경조사)</div>
           <div class="context-menu-item" data-status="인(전염병)"><span class="status-indicator status-in-indicator">인</span> 인정(법정 전염병)</div>
           <div class="context-menu-item" data-status="미"><span class="status-indicator status-mi-indicator">미</span> 미인정 (무단)</div>
@@ -723,7 +727,7 @@
         <!-- Loading Overlay -->
         <div class="loading-overlay" id="loadingOverlay" style="display: none;">
           <div class="spinner"></div>
-          <div class="loading-text">구글 시트 데이터를 동기화하고 출석부를 생성하고 있습니다...</div>
+          <div class="loading-text">이번 주 출석부 및 출결 데이터를 불러오고 있습니다...</div>
         </div>
       </div>
     </div>
@@ -731,7 +735,7 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { ref, computed, nextTick, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
 import { schoolName, fetchSchoolName } from '../utils/schoolConfig'

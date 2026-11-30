@@ -21,29 +21,33 @@ export const AttendanceStatsView = {
     const statusFilter = options.statusFilter || 'all';
     const expandedSet = options.expandedStudentIds instanceof Set ? options.expandedStudentIds : new Set();
 
-    const { limitDays, startDate, endDate, todayStr, summary, rows } = statsResult;
+    const { limitDays, startDate, endDate, includeWithdrawn, summary, rows } = statsResult;
 
     const visibleRows = (rows || []).filter(r => {
       if (statusFilter === 'over') return r.statusFlag === 'over';
+      if (statusFilter === 'near') return r.statusFlag === 'near';
       if (statusFilter === 'applied') return r.totalDays > 0;
-      if (statusFilter === 'warning') return r.statusFlag === 'over' || r.statusFlag === 'near';
       return true;
     });
 
     const ruleHintBarHtml = `
       <div class="stats-subtabs no-print">
         <span class="stats-subtab-hint">
-          💡 산정 기준: 오전(조·1~4교시) 1시간↑ = 0.5일 / 오후(5~7교시·종례) 1시간↑ = 0.5일 / 양쪽 모두 = 1일 (공휴일·휴업일·주말 및 전출/자퇴일 이후 자동 제외)
+          💡 산정 기준: 오전(1~4교시) 1시간↑ = 0.5일 / 오후(5~7교시) 1시간↑ = 0.5일 / 양쪽 = 1일 · 직업위탁·공결 등 비체험 인정결석 및 공휴일·휴업일·주말 자동 제외
         </span>
       </div>
     `;
 
+    const enrolledBreakdownText = summary.withdrawnCount > 0
+      ? `현 재적 ${summary.currentEnrolledCount}명 + 제적생 ${summary.withdrawnCount}명 (총 ${summary.totalWithWithdrawnCount}명)`
+      : `현 재적 ${summary.currentEnrolledCount}명`;
+
     const kpiHtml = `
       <div class="stats-kpi-grid">
         <div class="kpi-card stats-kpi-card">
-          <div class="kpi-label">조회 대상 학생</div>
+          <div class="kpi-label">조회 대상 학생 (${includeWithdrawn ? '제적생 포함' : '현 재적 기준'})</div>
           <div class="kpi-value">${summary.totalStudentsCount} <span class="kpi-unit">명</span></div>
-          <div class="kpi-sub">조회 기간: <strong>${escapeHtml(startDate)} ~ ${escapeHtml(endDate)}</strong></div>
+          <div class="kpi-sub">${enrolledBreakdownText} · 기간: <strong>${escapeHtml(startDate)} ~ ${escapeHtml(endDate)}</strong></div>
         </div>
         <div class="kpi-card stats-kpi-card ${summary.overLimitCount > 0 ? 'kpi-alert kpi-absence' : ''} ${statusFilter === 'over' ? 'kpi-card-filter-active' : ''}">
           <div class="kpi-label">연간 허용 기준 (${formatDays(limitDays)})</div>
@@ -66,20 +70,24 @@ export const AttendanceStatsView = {
     const filterBarHtml = `
       <div class="stats-table-toolbar no-print">
         <div class="stats-filter-pills">
-          <button type="button" class="pill-btn ${statusFilter === 'all' ? 'active' : ''}" data-stats-filter="all">
+          <button type="button" class="pill-btn stats-filter-btn ${statusFilter === 'all' ? 'active' : ''}" data-stats-filter="all">
             전체 학생 (${rows.length}명)
           </button>
-          <button type="button" class="pill-btn ${statusFilter === 'applied' ? 'active' : ''}" data-stats-filter="applied">
+          <button type="button" class="pill-btn stats-filter-btn ${statusFilter === 'applied' ? 'active' : ''}" data-stats-filter="applied">
             신청 내역 있음 (${summary.applicantCount}명)
           </button>
-          <button type="button" class="pill-btn ${statusFilter === 'over' ? 'active' : ''}" data-stats-filter="over">
+          <button type="button" class="pill-btn stats-filter-btn stats-filter-over ${statusFilter === 'over' ? 'active' : ''}" data-stats-filter="over">
             허용기준 초과 (${summary.overLimitCount}명)
           </button>
-          <button type="button" class="pill-btn ${statusFilter === 'warning' ? 'active' : ''}" data-stats-filter="warning">
-            임박·초과자 (${summary.overLimitCount + summary.nearLimitCount}명)
+          <button type="button" class="pill-btn stats-filter-btn stats-filter-near ${statusFilter === 'near' ? 'active' : ''}" data-stats-filter="near">
+            한도 임박 주의 (${summary.nearLimitCount}명)
           </button>
         </div>
         <div class="stats-toolbar-actions">
+          <label class="stats-withdrawn-toggle" title="자퇴·전출·유예 학생을 조회 대상에 포함합니다">
+            <input type="checkbox" id="statsIncludeWithdrawnChk" ${includeWithdrawn ? 'checked' : ''} />
+            <span>제적생 포함하기 (${summary.withdrawnCount}명)</span>
+          </label>
           <button type="button" id="exportStatsCsvBtn" class="pill-btn stats-export-btn" title="현재 조회 결과를 엑셀용 CSV로 다운로드">
             📥 CSV 다운로드
           </button>
@@ -106,7 +114,7 @@ export const AttendanceStatsView = {
               <td>${r.ban}반</td>
               <td>${r.num}</td>
               <td class="font-mono">${escapeHtml(r.studentId)}</td>
-              <td class="font-bold">${escapeHtml(r.name)}</td>
+              <td class="font-bold">${escapeHtml(r.name)}${r.isWithdrawn ? ' <span class="stats-withdrawn-badge">제적</span>' : ''}</td>
               <td class="text-muted">${escapeHtml(r.pRemark)}</td>
               <td>${r.fullDayCount > 0 ? `${r.fullDayCount}회` : '-'}</td>
               <td>${r.amHalfCount > 0 ? `${r.amHalfCount}회` : '-'}</td>
@@ -132,7 +140,7 @@ export const AttendanceStatsView = {
               <td>
                 <span class="detail-type-pill ${d.units === 1 ? 'type-full' : 'type-half'}">${escapeHtml(d.type)} (${formatDays(d.units)})</span>
               </td>
-              <td class="font-mono">${escapeHtml(d.periodsLabel)}교시</td>
+              <td class="font-mono">${escapeHtml(d.periodsLabel)}</td>
               <td style="text-align: left;">${escapeHtml(d.reason)}</td>
               <td>
                 <span class="detail-timing-pill ${d.isFuture ? 'timing-future' : 'timing-confirmed'}">${d.isFuture ? '사전예정(미래)' : '확정'}</span>
@@ -174,7 +182,7 @@ export const AttendanceStatsView = {
             <span class="page-period-tag">${escapeHtml(startDate)} ~ ${escapeHtml(endDate)} · 연간 기준 ${formatDays(limitDays)}</span>
           </div>
           <div class="page-meta">
-            <span class="meta-item">대상: <strong>${summary.totalStudentsCount}명</strong> (신청 ${summary.applicantCount}명)</span>
+            <span class="meta-item">대상: <strong>${summary.totalStudentsCount}명</strong> (${summary.withdrawnCount > 0 ? `현 재적 ${summary.currentEnrolledCount} + 제적 ${summary.withdrawnCount} = ${summary.totalWithWithdrawnCount}명` : `신청 ${summary.applicantCount}명`})</span>
             <span class="meta-item print-timestamp"></span>
           </div>
         </div>

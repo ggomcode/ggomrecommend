@@ -393,23 +393,47 @@ export const RollbookModel = {
   },
 
   /**
+   * 출석인정 사유(CSV 사유/결석계 사유·세부유형)를 5종 표준 상태코드로 분류
+   * - 공식 대입 일정(면접/실기/논술/대학별고사 등)·직업위탁·대회·공결 -> '인(공결)'
+   * - 단순 대학 탐방·캠퍼스 투어·견학·교외체험학습 -> '인(체험)'
+   */
+  classifyApprovedReason(reasonText, subTypeText = '', fallbackStatus = '인(공결)') {
+    const combined = `${String(reasonText || '')} ${String(subTypeText || '')}`.replace(/\s+/g, '').trim();
+    if (!combined || combined === '-') return fallbackStatus;
+
+    if (/생리|월경/.test(combined)) return '인(생리)';
+    if (/전염|감염|법정|독감|코로나|인플루엔자|수두|결핵|홍역|유행성/.test(combined)) return '인(전염병)';
+    if (/경조|장례|조부|조모|외조|부친|모친|조부모|결혼|상\(/.test(combined)) return '인(경조사)';
+
+    // 공식 대입 전형(면접/실기/논술/대학별고사 등) 및 위탁·대회·법정 공결 우선 판별
+    if (/면접|논술|실기|대학별|입학전형|전형일|적성고사|구술|위탁|직업교육|직업훈련|현장실습|대회|훈련|공결|헌혈|예비군|병무|징병|병역|진료|병원|수련|봉사|선거|투표/.test(combined)) {
+      return '인(공결)';
+    }
+    // 단순 대학 탐방·견학·캠퍼스 투어·진로체험·교외체험학습은 체험학습으로 분류
+    if (/체험|교외|가족|탐방|견학|투어|답사|여행/.test(combined)) {
+      return '인(체험)';
+    }
+    // 탐방/체험 키워드 없는 순수 대입·수시·정시 일정은 공결 처리
+    if (/대입|수시|정시/.test(combined)) {
+      return '인(공결)';
+    }
+
+    return fallbackStatus;
+  },
+
+  /**
    * CSV 출결구분 + 사유(F열)를 시스템 표준 상태코드로 자동 분류
-   * - 출석인정(결석/지각/조퇴/결과): 생리통 / 교외체험학습 / 전염병 / 경조사 4종 구분
+   * - 출석인정(결석/지각/조퇴/결과): 생리 / 체험 / 공결 / 전염병 / 경조사 5종 구분
    */
   classifyCsvAttendanceStatus(catText, reasonText) {
     const cat = String(catText || '').replace(/\s+/g, '').trim();
-    const reason = String(reasonText || '').replace(/\s+/g, '').trim();
 
     if (cat.includes('질병')) return '병';
     if (cat.includes('미인정') || cat.includes('무단')) return '미';
     if (cat.includes('기타')) return '기';
 
     if (cat.includes('인정')) {
-      if (/생리|월경/.test(reason)) return '인(생리)';
-      if (/체험|교외/.test(reason)) return '인(체험)';
-      if (/전염|감염|법정|독감|코로나|인플루엔자|수두|결핵|홍역|유행성/.test(reason)) return '인(전염병)';
-      if (/경조|장례|조부|조모|외조|부친|모친|조부모|결혼|상\(/.test(reason)) return '인(경조사)';
-      return '인(체험)';
+      return this.classifyApprovedReason(reasonText, '', '인(공결)');
     }
 
     return '병';
@@ -417,8 +441,9 @@ export const RollbookModel = {
 
   /**
    * 원적학급 월별 출결 현황 CSV 텍스트 파싱
+   * - context({ overridesMap, registryMap }) 제공 시 NEIS CSV 사유 미입력('인정') 건을 기존 출석부·결석계·주간일정과 자동 대조
    */
-  parseHomeroomCsv(csvRows, targetBan, allStudents) {
+  parseHomeroomCsv(csvRows, targetBan, allStudents, context = null) {
     if (!csvRows || csvRows.length < 2) return [];
     const headers = csvRows[0].map(h => String(h || '').replace(/\s+/g, '').trim());
     const idxDate = headers.findIndex(h => h.includes('일자') || h.includes('날짜'));
@@ -436,6 +461,8 @@ export const RollbookModel = {
     const rIdx = idxReason !== -1 ? idxReason : 5;
 
     const classStudents = (allStudents || []).filter(s => Number(s.ban) === Number(targetBan));
+    const overridesMap = context?.overridesMap instanceof Map ? context.overridesMap : null;
+    const registryMap = context?.registryMap instanceof Map ? context.registryMap : null;
     const entries = [];
 
     for (let i = 1; i < csvRows.length; i++) {
@@ -448,8 +475,9 @@ export const RollbookModel = {
       const nameVal = String(row[nmIdx] || '').trim();
       const catText = String(row[cIdx] || '').trim();
       const periods = this.parseCsvPeriods(row[pIdx]);
-      const reason = String(row[rIdx] || '').trim();
-      const status = this.classifyCsvAttendanceStatus(catText, reason);
+      const targetPeriods = periods.length > 0 ? periods : ['조', 1, 2, 3, 4, 5, 6, 7, '종'];
+      let reason = String(row[rIdx] || '').trim();
+      if (reason === '-') reason = '';
 
       let matchedStudent = classStudents.find(s => s.num === numVal && (!nameVal || s.name === nameVal));
       if (!matchedStudent && nameVal) {
@@ -459,17 +487,79 @@ export const RollbookModel = {
         matchedStudent = classStudents.find(s => s.num === numVal && (s.isPlaceholderName || /자퇴|전출|유예/.test(s.pRemark || '')));
       }
 
+      const studentId = matchedStudent ? matchedStudent.studentId : '';
+      let status = this.classifyCsvAttendanceStatus(catText, reason);
+      let inferredSource = '';
+      const isApprovedCat = catText.replace(/\s+/g, '').includes('인정');
+
+      // NEIS CSV에서 사유를 비워둔 출석인정 행은 기존 출석부·결석계·고정일정에서 사유/유형 보완
+      if (isApprovedCat && !reason && studentId) {
+        let existingReason = '';
+        let existingStatus = '';
+
+        if (overridesMap) {
+          for (const p of targetPeriods) {
+            const ov = overridesMap.get(`${dateStr}_${p}_${studentId}`);
+            if (ov) {
+              if (!existingReason && ov.reason) existingReason = String(ov.reason).trim();
+              if (!existingStatus && /^인\(/.test(String(ov.status || '').trim())) {
+                existingStatus = String(ov.status).trim();
+              }
+            }
+          }
+          if (existingReason || existingStatus) inferredSource = 'rollbook';
+        }
+
+        if (!existingReason && !existingStatus && registryMap) {
+          for (const p of targetPeriods) {
+            const reg = registryMap.get(`${dateStr}_${p}_${studentId}`);
+            if (reg) {
+              const regReason = String(reg.record?.reason || '').trim();
+              if (!existingReason && regReason) existingReason = regReason;
+              if (!existingStatus && /^인\(/.test(String(reg.rawStatus || '').trim())) {
+                existingStatus = String(reg.rawStatus).trim();
+              }
+            }
+          }
+          if (existingReason || existingStatus) inferredSource = 'registry';
+        }
+
+        if (!existingReason && !existingStatus && matchedStudent?.weeklyAtt) {
+          const dow = AcademicConfig.getDayOfWeek(dateStr);
+          const wType = String(matchedStudent.weeklyAtt[dow]?.type || '').trim();
+          if (wType.includes('체험')) {
+            existingStatus = '인(체험)';
+            inferredSource = 'weekly';
+          } else if (/위탁|공결/.test(wType)) {
+            existingStatus = '인(공결)';
+            existingReason = wType;
+            inferredSource = 'weekly';
+          }
+        }
+
+        if (existingReason) {
+          reason = existingReason;
+          status = this.classifyCsvAttendanceStatus(catText, reason);
+        } else if (existingStatus) {
+          status = existingStatus;
+        }
+      }
+
+      const reasonMissingWarning = isApprovedCat && !reason && !inferredSource;
+
       entries.push({
         date: dateStr,
         month: dateStr.slice(0, 7), // YYYY-MM
         ban: targetBan,
         num: matchedStudent ? matchedStudent.num : (isNaN(numVal) ? '' : numVal),
         name: matchedStudent ? (matchedStudent.isPlaceholderName && nameVal ? nameVal : matchedStudent.name) : nameVal,
-        studentId: matchedStudent ? matchedStudent.studentId : '',
+        studentId,
         catText,
         status,
-        periods: periods.length > 0 ? periods : ['조', 1, 2, 3, 4, 5, 6, 7, '종'],
+        periods: targetPeriods,
         reason,
+        inferredSource,
+        reasonMissingWarning,
         matched: !!matchedStudent
       });
     }
@@ -657,6 +747,7 @@ export const RollbookModel = {
     if (s === '인(체험)' || s === '체험' || s === '체') return '체험';
     if (s === '인(경조사)' || s === '경조사' || s === '경') return '경조사';
     if (s === '인(전염병)' || s === '전염병' || s === '전') return '전염병';
+    if (s === '인(공결)' || s === '공결') return '공결';
     return '';
   },
 
@@ -670,7 +761,7 @@ export const RollbookModel = {
     const orig = (originalStatus || '').trim();
     const curr = (currentStatus || '').trim();
     const baseCycle = ['', '미', '인(생리)', '병', '기'];
-    const isInCategory = (s) => /^인(\(|$)/.test(s) || s === '생리' || s === '체험' || s === '경조사' || s === '전염병';
+    const isInCategory = (s) => /^인(\(|$)/.test(s) || s === '생리' || s === '체험' || s === '경조사' || s === '전염병' || s === '공결';
     const normalizedCurr = isInCategory(curr) ? '인(생리)' : curr;
     const cycle = (orig && !baseCycle.includes(orig) && !isInCategory(orig)) ? [orig, ...baseCycle] : baseCycle;
     const idx = cycle.indexOf(normalizedCurr);
@@ -685,7 +776,7 @@ export const RollbookModel = {
     const orig = (originalStatus || '').trim();
     const curr = (currentStatus || '').trim();
     const baseCycle = ['', '미', '인(생리)', '병', '기'];
-    const isInCategory = (s) => /^인(\(|$)/.test(s) || s === '생리' || s === '체험' || s === '경조사' || s === '전염병';
+    const isInCategory = (s) => /^인(\(|$)/.test(s) || s === '생리' || s === '체험' || s === '경조사' || s === '전염병' || s === '공결';
     const normalizedCurr = isInCategory(curr) ? '인(생리)' : curr;
     const cycle = (orig && !baseCycle.includes(orig) && !isInCategory(orig)) ? [orig, ...baseCycle] : baseCycle;
     const idx = cycle.indexOf(normalizedCurr);
@@ -703,6 +794,7 @@ export const RollbookModel = {
     if (s === '인(체험)' || s === '체험') return 'cheheom';
     if (s === '인(경조사)' || s === '경조사') return 'gyeongjosa';
     if (s === '인(전염병)' || s === '전염병') return 'jeonyeom';
+    if (s === '인(공결)' || s === '공결') return 'gonggyeol';
     if (s.startsWith('인')) return 'saenggyeol';
     if (s === '병') return 'jilbyeong';
     if (s === '미') return 'miinjeong';
@@ -720,6 +812,7 @@ export const RollbookModel = {
     if (s === '인(체험)') return '체험';
     if (s === '인(경조사)') return '경조사';
     if (s === '인(전염병)') return '전염병';
+    if (s === '인(공결)') return '공결';
     return s;
   },
 
@@ -816,10 +909,7 @@ export const RollbookModel = {
     if (type.includes('생리') || reason.includes('생리')) {
       rawStatus = '인(생리)';
     } else if (type.includes('인정') || type.includes('출석인정')) {
-      if (reason.includes('체험') || subType.includes('체험')) rawStatus = '인(체험)';
-      else if (reason.includes('경조') || subType.includes('경조')) rawStatus = '인(경조사)';
-      else if (reason.includes('전염') || reason.includes('코로나') || reason.includes('독감')) rawStatus = '인(전염병)';
-      else rawStatus = '인(체험)';
+      rawStatus = this.classifyApprovedReason(reason, subType, '인(공결)');
     } else if (type.includes('미인정') || type.includes('무단')) {
       rawStatus = '미';
     } else if (type.includes('기타')) {
@@ -1923,9 +2013,22 @@ export const RollbookModel = {
   },
 
   /**
+   * 기존 DB에 '인(체험)'으로 잘못 들어간 직업위탁교육·대입 면접/실기 등 일반 공결/인정 사유 안전장치
+   * (단, 대학 탐방·캠퍼스 투어·견학·교외체험 등은 체험학습으로 유지)
+   */
+  isNonExperienceReason(reasonText) {
+    const r = String(reasonText || '').replace(/\s+/g, '').trim();
+    if (!r) return false;
+    if (/교외체험|체험학습|탐방|견학|투어/.test(r) && !/면접|논술|실기|대학별|입학전형/.test(r)) {
+      return false;
+    }
+    return /위탁|직업|현장실습|직업교육|공결|대회|훈련|면접|논술|실기|대학별|입학전형|대입|수시|정시|적성|구술|헌혈|예비군|병무|징병|병역|수련/.test(r);
+  },
+
+  /**
    * 학교장허가 교외체험학습 일수·현황 통계 계산
-   * - 오전 반일(0.5일): 조·1~4교시 중 1시간 이상 '인(체험)'/'체험'
-   * - 오후 반일(0.5일): 5~7교시·종례 중 1시간 이상 '인(체험)'/'체험'
+   * - 오전 반일(0.5일): 1~4교시(또는 조 단독) 중 1시간 이상 '인(체험)'/'체험'
+   * - 오후 반일(0.5일): 5~7교시(또는 종 단독) 중 1시간 이상 '인(체험)'/'체험'
    * - 전일(1일): 오전 + 오후 모두 해당
    * - 공휴일·휴업일·토·일요일 및 학적 비재적일은 자동 제외
    */
@@ -1936,6 +2039,7 @@ export const RollbookModel = {
     const endDate = String(options.endDate || '').trim() || '2027-02-28';
     const limitDays = (Number(options.limitDays) > 0) ? Number(options.limitDays) : 20;
     const todayStr = String(options.todayStr || this.getTodayInfo().dateStr || '').trim();
+    const includeWithdrawn = !!options.includeWithdrawn;
 
     const availableGradesSet = new Set();
     (allStudents || []).forEach(st => {
@@ -1944,7 +2048,7 @@ export const RollbookModel = {
     const availableGrades = Array.from(availableGradesSet).sort();
 
     // 대상 학년/학급 및 조회 기간 내 재적 이력이 있는 학생 필터
-    const filteredStudents = (allStudents || []).filter(st => {
+    const periodStudents = (allStudents || []).filter(st => {
       if (gradeFilter !== 'all' && this.getStudentGrade(st) !== gradeFilter) return false;
       if (banFilter !== 'all' && Number(st.ban) !== Number(banFilter)) return false;
 
@@ -1954,6 +2058,18 @@ export const RollbookModel = {
         (st.enrollmentChangeDate && st.enrollmentChangeDate >= startDate && st.enrollmentChangeDate <= endDate);
       return enrolledInRange;
     }).sort((a, b) => (a.ban - b.ban) || (a.num - b.num));
+
+    const currentEnrolledStudents = [];
+    const withdrawnStudents = [];
+    periodStudents.forEach(st => {
+      if (this.isStudentEnrolledOnDate(st, todayStr)) {
+        currentEnrolledStudents.push(st);
+      } else {
+        withdrawnStudents.push(st);
+      }
+    });
+
+    const filteredStudents = includeWithdrawn ? periodStudents : currentEnrolledStudents;
 
     // 학생별 교외체험학습 후보 날짜 수집 (overridesMap, registryMap)
     const candidateDatesByStudent = new Map();
@@ -2066,6 +2182,10 @@ export const RollbookModel = {
         const hasPm = hasClassExp ? (pmClassMatched.length > 0) : hasClosingHomeroom;
         if (!hasAm && !hasPm) return;
 
+        const reason = this.getDailyReason(st.studentId, dateStr, overridesMap, registryMap) || '';
+        // 기존 DB 데이터 안전장치: 직업위탁교육 등 비체험 공결 사유가 적힌 날은 교외체험학습에서 제외
+        if (this.isNonExperienceReason(reason)) return;
+
         const units = (hasAm ? 0.5 : 0) + (hasPm ? 0.5 : 0);
         const type = (hasAm && hasPm) ? '전일' : (hasAm ? '오전반일' : '오후반일');
         const isFuture = !!(todayStr && dateStr > todayStr);
@@ -2078,7 +2198,6 @@ export const RollbookModel = {
         else pmHalfCount += 1;
 
         const allMatched = [...amMatched, ...pmMatched].map(p => (p === '조' || p === '종') ? p : `${p}`);
-        const reason = this.getDailyReason(st.studentId, dateStr, overridesMap, registryMap) || '교외체험학습';
 
         details.push({
           dateStr,
@@ -2086,7 +2205,7 @@ export const RollbookModel = {
           type,
           units,
           periodsLabel: allMatched.join(','),
-          reason,
+          reason: reason || '교외체험학습',
           isFuture
         });
       });
@@ -2115,6 +2234,7 @@ export const RollbookModel = {
         studentId: st.studentId,
         name: st.name,
         pRemark: st.pRemark || '',
+        isWithdrawn: !this.isStudentEnrolledOnDate(st, todayStr),
         confirmedDays,
         scheduledDays,
         totalDays,
@@ -2133,8 +2253,12 @@ export const RollbookModel = {
       startDate,
       endDate,
       todayStr,
+      includeWithdrawn,
       summary: {
         totalStudentsCount: rows.length,
+        currentEnrolledCount: currentEnrolledStudents.length,
+        withdrawnCount: withdrawnStudents.length,
+        totalWithWithdrawnCount: periodStudents.length,
         applicantCount,
         overLimitCount,
         nearLimitCount,

@@ -28,6 +28,7 @@ class App {
     this.todayInfo = RollbookModel.getTodayInfo();
 
     this.loadedAcademicYears = new Set();
+    this.loadedDateRanges = [];
     this.state = {
       view: 'homeroom', // 'moving' | 'homeroom' | 'lunch' | 'finder' | 'today' | 'absence'
       absenceFilters: { grade: '3', ban: '', num: '', name: '', month: '', printStatus: 'all' },
@@ -55,6 +56,7 @@ class App {
       statsStartDate: `${autoAcademicYear}-03-01`,
       statsEndDate: `${autoAcademicYear + 1}-02-28`,
       statsStatusFilter: 'all',
+      statsIncludeWithdrawn: false,
       expandedStatsStudentIds: new Set(),
       attendanceOverrides: new Map(), // key -> override record
       finderQuery: '',
@@ -89,11 +91,35 @@ class App {
     this.renderContent();
   }
 
-  async loadData() {
+  async loadData(forceRefresh = false) {
     this.showLoading(true);
     try {
       const targetYear = this.state.selectedAcademicYear;
-      const { attendanceCsv, holidaysCsv, attendanceRecords, experienceLimitDays, registryCsv, isLive, timestamp } = await SheetAPI.loadAllData(targetYear);
+      const weekObj = this.state.weeks.find(w => w.weekId === this.state.selectedWeekId)
+        || this.state.weeks.find(w => w.weekId === this.autoWeekId)
+        || this.state.weeks[0];
+
+      let initStart = weekObj && weekObj.days && weekObj.days[0] ? weekObj.days[0].dateStr : this.todayInfo.dateStr;
+      let initEnd = weekObj && weekObj.days && weekObj.days[4] ? weekObj.days[4].dateStr : this.todayInfo.dateStr;
+
+      if (this.state.view === 'today') {
+        initStart = this.todayInfo.dateStr;
+        initEnd = this.todayInfo.dateStr;
+      } else if (this.state.view === 'stats') {
+        initStart = this.state.statsStartDate;
+        initEnd = this.state.statsEndDate;
+      }
+
+      const { attendanceCsv, holidaysCsv, attendanceRecords, experienceLimitDays, fromSheetCache, registryCsv, isLive, timestamp } = await SheetAPI.loadAllData({
+        academicYear: targetYear,
+        startDate: initStart,
+        endDate: initEnd,
+        forceRefresh
+      });
+
+      this._lastAttendanceCsv = attendanceCsv;
+      this._lastHolidaysCsv = holidaysCsv;
+
       const attRows = SheetAPI.parseCsv(attendanceCsv);
       const holRows = SheetAPI.parseCsv(holidaysCsv);
 
@@ -103,7 +129,25 @@ class App {
       if (Number(experienceLimitDays) > 0) {
         this.state.experienceLimitDays = Number(experienceLimitDays);
       }
-      this.loadedAcademicYears.add(targetYear);
+      this.loadedAcademicYears.clear();
+      this.loadedDateRanges = [];
+      this.recordLoadedDateRange(initStart, initEnd);
+
+      // 캐시로 즉시 화면을 띄운 경우 백그라운드에서 최신 시트(명단·시간표·휴일) 동기화
+      if (fromSheetCache) {
+        SheetAPI.fetchFreshSheetsAndUpdateCache().then(fresh => {
+          if (fresh.attendanceCsv !== this._lastAttendanceCsv || fresh.holidaysCsv !== this._lastHolidaysCsv) {
+            this._lastAttendanceCsv = fresh.attendanceCsv;
+            this._lastHolidaysCsv = fresh.holidaysCsv;
+            this.state.allStudents = RollbookModel.parseAttendanceData(SheetAPI.parseCsv(fresh.attendanceCsv));
+            this.state.holidaysMap = RollbookModel.parseHolidaysData(SheetAPI.parseCsv(fresh.holidaysCsv));
+            this.renderControls();
+            this.renderContent();
+          }
+        }).catch(err => {
+          console.warn('백그라운드 시트 갱신 경고:', err);
+        });
+      }
       if (registryCsv) {
         this.state.absenceRegistryRecords = AbsenceRegistryView.parseRegistryCsv(registryCsv);
         this.state.registryMap = RollbookModel.parseRegistryData(this.state.absenceRegistryRecords, this.state.allStudents);
@@ -186,7 +230,7 @@ class App {
     if (refreshBtn) {
       refreshBtn.addEventListener('click', async () => {
         refreshBtn.classList.add('spinning');
-        await this.loadData();
+        await this.loadData(true);
         refreshBtn.classList.remove('spinning');
         this.renderContent();
       }, { signal });
@@ -285,6 +329,14 @@ class App {
     this.pushHashState();
     this.renderControls();
     this.renderContent();
+
+    if (view === 'stats') {
+      this.ensureDateRangeLoaded(this.state.statsStartDate, this.state.statsEndDate);
+    } else if (view === 'today') {
+      this.ensureDateRangeLoaded(this.todayInfo.dateStr, this.todayInfo.dateStr);
+    } else if (view === 'homeroom' || view === 'moving') {
+      this.ensureCurrentWeekLoaded();
+    }
   }
 
   // ── URL Hash State ──────────────────────────────────────────────────────
@@ -721,6 +773,19 @@ class App {
     const [yearStr, monthStr] = monthSelect.value.split('-');
     const year = parseInt(yearStr, 10);
     const month = parseInt(monthStr, 10);
+
+    const mm = String(month).padStart(2, '0');
+    const lastDay = new Date(year, month, 0).getDate();
+    const mStart = `${year}-${mm}-01`;
+    const mEnd = `${year}-${mm}-${String(lastDay).padStart(2, '0')}`;
+    if (!this.isDateRangeLoaded(mStart, mEnd)) {
+      this.ensureDateRangeLoaded(mStart, mEnd).then(() => {
+        const modal = document.getElementById('neisReportModal');
+        if (modal && modal.style.display !== 'none') {
+          this.renderNeisReportTable();
+        }
+      });
+    }
 
     const report = RollbookModel.calculateNeisMonthlySummary(
       this.state.allStudents,
@@ -1615,7 +1680,7 @@ class App {
     cellEl.classList.toggle('cell-overridden', isOverridden);
 
     // Remove all old category classes
-    cellEl.classList.remove('status-jilbyeong', 'status-miinjeong', 'status-saenggyeol', 'status-cheheom', 'status-gyeongjosa', 'status-jeonyeom', 'status-gita', 'status-present');
+    cellEl.classList.remove('status-jilbyeong', 'status-miinjeong', 'status-saenggyeol', 'status-cheheom', 'status-gyeongjosa', 'status-jeonyeom', 'status-gonggyeol', 'status-gita', 'status-present');
 
     if (isOverridden) {
       const cat = RollbookModel.getCategoryFromRawStatus(statusText);
@@ -1625,6 +1690,7 @@ class App {
       else if (cat === 'cheheom') cellEl.classList.add('status-cheheom');
       else if (cat === 'gyeongjosa') cellEl.classList.add('status-gyeongjosa');
       else if (cat === 'jeonyeom') cellEl.classList.add('status-jeonyeom');
+      else if (cat === 'gonggyeol') cellEl.classList.add('status-gonggyeol');
       else if (cat === 'gita') cellEl.classList.add('status-gita');
       else if (cat === 'present') cellEl.classList.add('status-present');
     }
@@ -1887,24 +1953,73 @@ class App {
     this.scheduleSaveToGas(recordsToRevert);
   }
 
-  async ensureAcademicYearRecordsLoaded(academicYear) {
-    const y = Number(academicYear);
-    if (!y || this.loadedAcademicYears.has(y)) return;
+  recordLoadedDateRange(startDate, endDate) {
+    if (!startDate || !endDate) return;
+    const intervals = [...(this.loadedDateRanges || []), [startDate, endDate]]
+      .sort((a, b) => a[0].localeCompare(b[0]));
+    const merged = [];
+    for (const [s, e] of intervals) {
+      if (merged.length === 0) {
+        merged.push([s, e]);
+      } else {
+        const last = merged[merged.length - 1];
+        const prevEndNext = new Date(`${last[1]}T00:00:00`);
+        prevEndNext.setDate(prevEndNext.getDate() + 1);
+        const yyyy = prevEndNext.getFullYear();
+        const mm = String(prevEndNext.getMonth() + 1).padStart(2, '0');
+        const dd = String(prevEndNext.getDate()).padStart(2, '0');
+        const adjacentNext = `${yyyy}-${mm}-${dd}`;
+        if (s <= last[1] || s <= adjacentNext) {
+          if (e > last[1]) last[1] = e;
+        } else {
+          merged.push([s, e]);
+        }
+      }
+    }
+    this.loadedDateRanges = merged;
+  }
+
+  isDateRangeLoaded(startDate, endDate) {
+    if (!startDate || !endDate) return true;
+    return (this.loadedDateRanges || []).some(([s, e]) => s <= startDate && e >= endDate);
+  }
+
+  async ensureDateRangeLoaded(startDate, endDate) {
+    if (!startDate || !endDate) return;
+    if (this.isDateRangeLoaded(startDate, endDate)) return;
     try {
       this.updateSaveIndicator('출결기록 불러오는 중... ☁️', true);
-      const rows = await SheetAPI.fetchAttendanceRecordsByYear(y);
+      const rows = await SheetAPI.fetchAttendanceRecordsByRange(startDate, endDate);
       RollbookModel.parseSupabaseRecords(rows, this.state.attendanceOverrides);
-      this.loadedAcademicYears.add(y);
+      this.recordLoadedDateRange(startDate, endDate);
       this.updateSaveIndicator('불러오기 완료 ✅', false);
       setTimeout(() => {
         const badge = document.getElementById('saveStatus');
         if (badge) badge.style.display = 'none';
-      }, 2000);
+      }, 1500);
       this.renderContent();
     } catch (err) {
-      console.error('Failed to load academic year records:', err);
+      console.error('Failed to load date range records:', err);
       this.updateSaveIndicator('조회 실패 ⚠️ (권한/네트워크 확인)', false);
     }
+  }
+
+  ensureCurrentWeekLoaded() {
+    const weekObj = (this.state.weeks || []).find(w => w.weekId === this.state.selectedWeekId) || (this.state.weeks || [])[0];
+    if (weekObj && weekObj.days && weekObj.days.length > 0) {
+      const s = weekObj.days[0].dateStr;
+      const e = weekObj.days[weekObj.days.length - 1].dateStr;
+      return this.ensureDateRangeLoaded(s, e);
+    }
+    return Promise.resolve();
+  }
+
+  async ensureAcademicYearRecordsLoaded(academicYear) {
+    const y = Number(academicYear);
+    if (!y || this.loadedAcademicYears.has(y)) return;
+    const isLeap = ((y + 1) % 4 === 0 && ((y + 1) % 100 !== 0 || (y + 1) % 400 === 0));
+    await this.ensureDateRangeLoaded(`${y}-03-01`, `${y + 1}-02-${isLeap ? '29' : '28'}`);
+    this.loadedAcademicYears.add(y);
   }
 
   scheduleSaveToGas(recordOrRecords) {
@@ -2061,13 +2176,6 @@ class App {
       `;
 
       html = `
-        ${weekSelectorHtml}
-
-        <div class="control-group">
-          <label class="control-label">요일:</label>
-          <div class="pill-group" id="dayPillGroup">${dayPills}</div>
-        </div>
-
         <div class="control-group">
           <label class="control-label" for="roomSelect">학급 선택:</label>
           <select id="roomSelect" class="styled-select">
@@ -2075,7 +2183,16 @@ class App {
           </select>
         </div>
 
+        <div class="control-group">
+          <label class="control-label">요일:</label>
+          <div class="pill-group" id="dayPillGroup">${dayPills}</div>
+        </div>
+
         ${specialToggleHtml}
+
+        <div style="flex-basis: 100%; height: 0;"></div>
+
+        ${weekSelectorHtml}
       `;
     } else if (view === 'homeroom') {
       const weekSelectorHtml = this.renderWeekSelectorGroupHtml();
@@ -2111,8 +2228,6 @@ class App {
       `;
 
       html = `
-        ${weekSelectorHtml}
-
         <div class="control-group">
           <label class="control-label" for="banSelect">학급 선택:</label>
           <select id="banSelect" class="styled-select">
@@ -2121,6 +2236,10 @@ class App {
         </div>
 
         ${specialToggleHtml}
+
+        <div style="flex-basis: 100%; height: 0;"></div>
+
+        ${weekSelectorHtml}
       `;
     } else if (view === 'lunch') {
       const monthOptions = LunchCalendarView.getAvailableMonths().map(m =>
@@ -2225,7 +2344,7 @@ class App {
         this.pushHashState();
         this.renderControls();
         this.renderContent();
-        this.ensureAcademicYearRecordsLoaded(ay);
+        this.ensureCurrentWeekLoaded();
       }, { signal });
     }
 
@@ -2244,6 +2363,7 @@ class App {
         this.pushHashState();
         this.renderControls();
         this.renderContent();
+        this.ensureCurrentWeekLoaded();
       }, { signal });
     }
 
@@ -2263,6 +2383,7 @@ class App {
         this.pushHashState();
         this.renderControls();
         this.renderContent();
+        this.ensureCurrentWeekLoaded();
       }, { signal });
     }
 
@@ -2281,6 +2402,7 @@ class App {
         this.pushHashState();
         this.renderControls();
         this.renderContent();
+        this.ensureCurrentWeekLoaded();
       }, { signal });
     }
 
@@ -2297,7 +2419,7 @@ class App {
         this.pushHashState();
         this.renderControls();
         this.renderContent();
-        this.ensureAcademicYearRecordsLoaded(this.autoAcademicYear);
+        this.ensureCurrentWeekLoaded();
       }, { signal });
     }
 
@@ -2371,7 +2493,7 @@ class App {
       this.state.statsEndDate = `${ay + 1}-02-${isLeap ? '29' : '28'}`;
       this.renderControls();
       this.renderContent();
-      this.ensureAcademicYearRecordsLoaded(ay);
+      this.ensureDateRangeLoaded(this.state.statsStartDate, this.state.statsEndDate);
     }, { signal });
 
     document.getElementById('statsGradeSelect')?.addEventListener('change', (e) => {
@@ -2390,10 +2512,9 @@ class App {
       if (this.state.statsStartDate > this.state.statsEndDate) {
         this.state.statsEndDate = this.state.statsStartDate;
       }
-      const yr = RollbookModel.getAcademicYearForDate(new Date(`${this.state.statsStartDate}T00:00:00`));
       this.renderControls();
       this.renderContent();
-      this.ensureAcademicYearRecordsLoaded(yr);
+      this.ensureDateRangeLoaded(this.state.statsStartDate, this.state.statsEndDate);
     }, { signal });
 
     document.getElementById('statsEndDateInput')?.addEventListener('change', (e) => {
@@ -2402,10 +2523,9 @@ class App {
       if (this.state.statsEndDate < this.state.statsStartDate) {
         this.state.statsStartDate = this.state.statsEndDate;
       }
-      const yr = RollbookModel.getAcademicYearForDate(new Date(`${this.state.statsEndDate}T00:00:00`));
       this.renderControls();
       this.renderContent();
-      this.ensureAcademicYearRecordsLoaded(yr);
+      this.ensureDateRangeLoaded(this.state.statsStartDate, this.state.statsEndDate);
     }, { signal });
 
     document.getElementById('statsPresetFullYearBtn')?.addEventListener('click', () => {
@@ -2415,6 +2535,7 @@ class App {
       this.state.statsEndDate = `${ay + 1}-02-${isLeap ? '29' : '28'}`;
       this.renderControls();
       this.renderContent();
+      this.ensureDateRangeLoaded(this.state.statsStartDate, this.state.statsEndDate);
     }, { signal });
 
     document.getElementById('statsPresetUntilTodayBtn')?.addEventListener('click', () => {
@@ -2423,6 +2544,7 @@ class App {
       this.state.statsEndDate = this.todayInfo.dateStr;
       this.renderControls();
       this.renderContent();
+      this.ensureDateRangeLoaded(this.state.statsStartDate, this.state.statsEndDate);
     }, { signal });
   }
 
@@ -2473,7 +2595,8 @@ class App {
           startDate: this.state.statsStartDate,
           endDate: this.state.statsEndDate,
           limitDays: this.state.experienceLimitDays,
-          todayStr: this.todayInfo.dateStr
+          todayStr: this.todayInfo.dateStr,
+          includeWithdrawn: this.state.statsIncludeWithdrawn
         }
       );
       html = AttendanceStatsView.render(this._latestStatsResult, {
@@ -2531,6 +2654,11 @@ class App {
         }
         this.renderContent();
       });
+    });
+
+    document.getElementById('statsIncludeWithdrawnChk')?.addEventListener('change', (e) => {
+      this.state.statsIncludeWithdrawn = !!e.target.checked;
+      this.renderContent();
     });
 
     document.getElementById('exportStatsCsvBtn')?.addEventListener('click', () => {
@@ -2955,6 +3083,8 @@ class App {
               const map = {
                 '생리통': '인(생리)',
                 '학교장허가 교외체험학습': '인(체험)',
+                '대입 면접/실기': '인(공결)',
+                '직업 위탁 교육': '인(공결)',
                 '법정전염병': '인(전염병)',
                 '경조사': '인(경조사)',
                 '감기/몸살': '병',
@@ -3195,12 +3325,30 @@ class App {
     const banSel = document.getElementById('csvTargetBanSelect');
     const targetBan = parseInt(banSel?.value || '1', 10);
 
-    const allEntries = [];
+    const parsedRowsPerFile = [];
     for (const file of files) {
       const text = await file.text();
-      const rows = SheetAPI.parseCsv(text);
-      const parsed = RollbookModel.parseHomeroomCsv(rows, targetBan, this.state.allStudents);
-      allEntries.push(...parsed);
+      parsedRowsPerFile.push(SheetAPI.parseCsv(text));
+    }
+
+    // 1차 파싱으로 CSV 날짜 범위를 파악하고 해당 기간 기존 출석부 DB 기록을 동기화
+    const rawEntries = [];
+    for (const rows of parsedRowsPerFile) {
+      rawEntries.push(...RollbookModel.parseHomeroomCsv(rows, targetBan, this.state.allStudents));
+    }
+    const validDates = rawEntries.map(e => e.date).filter(Boolean).sort();
+    if (validDates.length > 0) {
+      await this.ensureDateRangeLoaded(validDates[0], validDates[validDates.length - 1]);
+    }
+
+    // 2차 파싱: 기존 출석부(attendanceOverrides)·결석계(registryMap) 사유와 자동 대조
+    const csvContext = {
+      overridesMap: this.state.attendanceOverrides,
+      registryMap: this.state.registryMap
+    };
+    const allEntries = [];
+    for (const rows of parsedRowsPerFile) {
+      allEntries.push(...RollbookModel.parseHomeroomCsv(rows, targetBan, this.state.allStudents, csvContext));
     }
     this._parsedCsvEntries = allEntries;
 
@@ -3230,26 +3378,46 @@ class App {
     }
 
     const matchedCount = entries.filter(e => e.matched).length;
+    const inferredCount = entries.filter(e => e.inferredSource).length;
+    const missingReasonCount = entries.filter(e => e.matched && e.reasonMissingWarning).length;
     if (summary) {
-      summary.textContent = `총 ${entries.length}건 파싱 완료 (학생 매칭 성공: ${matchedCount}건 / 미매칭: ${entries.length - matchedCount}건)`;
+      const extras = [];
+      if (inferredCount > 0) extras.push(`기존 사유 자동연동 ${inferredCount}건`);
+      if (missingReasonCount > 0) extras.push(`⚠️ 사유 미입력 인정결석 ${missingReasonCount}건 (공결/체험 확인 필요)`);
+      summary.innerHTML = `총 ${entries.length}건 파싱 완료 (학생 매칭 성공: ${matchedCount}건 / 미매칭: ${entries.length - matchedCount}건)` +
+        (extras.length > 0 ? `<div style="margin-top:4px;font-size:11.5px;color:#b45309;">${extras.join(' · ')}</div>` : '');
     }
     if (applyBtn) applyBtn.disabled = matchedCount === 0;
 
     const statusOptions = [
       { v: '병', l: '질병 (병)' },
       { v: '인(생리)', l: '인정 (생리통)' },
-      { v: '인(체험)', l: '인정 (체험학습)' },
+      { v: '인(체험)', l: '인정 (체험학습·대학탐방)' },
+      { v: '인(공결)', l: '인정 (공결·대입면접·위탁)' },
       { v: '인(전염병)', l: '인정 (전염병)' },
       { v: '인(경조사)', l: '인정 (경조사)' },
       { v: '미', l: '미인정 (미)' },
       { v: '기', l: '기타 (기)' }
     ];
 
-    body.innerHTML = entries.map((e, idx) => `
-      <tr style="${e.matched ? '' : 'background: #fef2f2;'}">
+    const sourceLabelMap = {
+      rollbook: '출석부 연동',
+      registry: '결석계 연동',
+      weekly: '고정일정 연동'
+    };
+
+    body.innerHTML = entries.map((e, idx) => {
+      const rowBg = !e.matched ? 'background: #fef2f2;' : (e.reasonMissingWarning ? 'background: #fffbeb;' : '');
+      const badgeHtml = e.inferredSource
+        ? `<span style="display:inline-block;margin-left:4px;padding:1px 5px;border-radius:4px;background:#e0f2fe;color:#0369a1;font-size:10px;font-weight:700;">${sourceLabelMap[e.inferredSource] || '자동연동'}</span>`
+        : (e.reasonMissingWarning
+          ? `<span class="csv-missing-badge" style="display:inline-block;margin-left:4px;padding:1px 5px;border-radius:4px;background:#fef3c7;color:#b45309;font-size:10px;font-weight:700;">사유 미입력 확인</span>`
+          : '');
+      return `
+      <tr style="${rowBg}">
         <td style="padding: 4px 6px;">${escapeHtml(e.date)}</td>
         <td style="padding: 4px 6px;">${escapeHtml(String(e.num))}번 ${escapeHtml(e.name)}${e.matched ? '' : ' ⚠️'}</td>
-        <td style="padding: 4px 6px;">${escapeHtml(e.catText)}</td>
+        <td style="padding: 4px 6px;">${escapeHtml(e.catText)}${badgeHtml}</td>
         <td style="padding: 4px 6px;">
           <select class="styled-select csv-row-status" data-idx="${idx}" style="font-size: 11px; padding: 2px 4px;">
             ${statusOptions.map(o => `<option value="${o.v}" ${e.status === o.v ? 'selected' : ''}>${o.l}</option>`).join('')}
@@ -3257,21 +3425,36 @@ class App {
         </td>
         <td style="padding: 4px 6px;">${escapeHtml(e.periods.join(','))}</td>
         <td style="padding: 4px 6px;">
-          <input type="text" class="styled-input csv-row-reason" data-idx="${idx}" value="${escapeHtml(e.reason)}" style="font-size: 11px; padding: 2px 4px;" />
+          <input type="text" class="styled-input csv-row-reason" data-idx="${idx}" value="${escapeHtml(e.reason)}" placeholder="${e.reasonMissingWarning ? '예: 대입 면접, 대학 탐방 등' : ''}" style="font-size: 11px; padding: 2px 4px;" />
         </td>
       </tr>
-    `).join('');
+    `;
+    }).join('');
 
     body.querySelectorAll('.csv-row-status').forEach(sel => {
       sel.addEventListener('change', () => {
         const idx = parseInt(sel.dataset.idx, 10);
-        if (entries[idx]) entries[idx].status = sel.value;
+        if (entries[idx]) {
+          entries[idx].status = sel.value;
+          entries[idx].manualStatusEdited = true;
+        }
       });
     });
     body.querySelectorAll('.csv-row-reason').forEach(inp => {
       inp.addEventListener('input', () => {
         const idx = parseInt(inp.dataset.idx, 10);
-        if (entries[idx]) entries[idx].reason = inp.value;
+        const entry = entries[idx];
+        if (!entry) return;
+        entry.reason = inp.value;
+        if (inp.value.trim() && entry.catText.replace(/\s+/g, '').includes('인정') && !entry.manualStatusEdited) {
+          entry.status = RollbookModel.classifyCsvAttendanceStatus(entry.catText, inp.value);
+          const rowEl = inp.closest('tr');
+          const statusSel = rowEl?.querySelector('.csv-row-status');
+          if (statusSel) statusSel.value = entry.status;
+          entry.reasonMissingWarning = false;
+          if (rowEl && entry.matched) rowEl.style.background = '';
+          rowEl?.querySelector('.csv-missing-badge')?.remove();
+        }
       });
     });
   }
@@ -3286,6 +3469,7 @@ class App {
     entries.forEach(entry => {
       entry.periods.forEach(p => {
         const key = `${entry.date}_${p}_${entry.studentId}`;
+        const existingRec = this.state.attendanceOverrides.get(key);
         const rec = {
           key,
           date: entry.date,
@@ -3296,7 +3480,7 @@ class App {
           name: entry.name,
           room: `${entry.ban}반`,
           status: entry.status,
-          reason: entry.reason || '',
+          reason: entry.reason || existingRec?.reason || '',
           updatedAt: nowIso
         };
         this.state.attendanceOverrides.set(key, rec);

@@ -1798,7 +1798,8 @@
 .status-saenggyeol,
 .status-cheheom,
 .status-gyeongjosa,
-.status-jeonyeom {
+.status-jeonyeom,
+.status-gonggyeol {
   background-color: #dbeafe !important;
   color: #1d4ed8 !important;
 }
@@ -2945,7 +2946,92 @@
 .stats-filter-pills {
   display: flex;
   flex-wrap: wrap;
+  gap: 8px;
+}
+
+.stats-filter-pills .stats-filter-btn {
+  border: 1.5px solid #94a3b8 !important;
+  background: #ffffff !important;
+  color: #1e293b !important;
+  font-weight: 700 !important;
+  padding: 6px 12px !important;
+  border-radius: 8px !important;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
+  transition: all 0.15s ease;
+}
+
+.stats-filter-pills .stats-filter-btn:hover {
+  background: #f1f5f9 !important;
+  border-color: #64748b !important;
+}
+
+.stats-filter-pills .stats-filter-btn.active {
+  background: #0d9488 !important;
+  border-color: #0f766e !important;
+  color: #ffffff !important;
+}
+
+.stats-filter-pills .stats-filter-over {
+  border-color: #f87171 !important;
+  color: #b91c1c !important;
+  background: #fff5f5 !important;
+}
+
+.stats-filter-pills .stats-filter-over.active {
+  background: #dc2626 !important;
+  border-color: #b91c1c !important;
+  color: #ffffff !important;
+}
+
+.stats-filter-pills .stats-filter-near {
+  border-color: #f59e0b !important;
+  color: #b45309 !important;
+  background: #fffbeb !important;
+}
+
+.stats-filter-pills .stats-filter-near.active {
+  background: #d97706 !important;
+  border-color: #b45309 !important;
+  color: #ffffff !important;
+}
+
+.stats-toolbar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.stats-withdrawn-toggle {
+  display: inline-flex;
+  align-items: center;
   gap: 6px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1.5px solid #cbd5e1;
+  background: #f8fafc;
+  color: #334155;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  user-select: none;
+}
+
+.stats-withdrawn-toggle input {
+  width: 15px;
+  height: 15px;
+  cursor: pointer;
+}
+
+.stats-withdrawn-badge {
+  display: inline-block;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: #e2e8f0;
+  color: #475569;
+  margin-left: 3px;
 }
 
 .stats-export-btn {

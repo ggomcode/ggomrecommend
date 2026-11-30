@@ -109,15 +109,15 @@ export const SheetAPI = {
   },
 
   /**
-   * Fetch rollbook attendance records for an academic year (March ~ Feb) from Supabase RPC with pagination
+   * Fetch rollbook attendance records for a specific date range (YYYY-MM-DD ~ YYYY-MM-DD) with pagination
    */
-  async fetchAttendanceRecordsByYear(academicYear = 2026) {
+  async fetchAttendanceRecordsByRange(startDate, endDate) {
     if (!supabase) {
       throw new Error('Supabase 클라이언트가 초기화되지 않았습니다.');
     }
-    const y = Number(academicYear) || 2026;
-    const startDate = `${y}-03-01`;
-    const endDate = `${y + 1}-02-29`;
+    const sDate = String(startDate || '').trim();
+    const eDate = String(endDate || '').trim();
+    if (!sDate || !eDate) return [];
     const secretToken = getRollbookSecretToken() || null;
 
     const allRows = [];
@@ -127,8 +127,8 @@ export const SheetAPI = {
     while (true) {
       const { data, error } = await supabase
         .rpc('get_rollbook_records', {
-          p_start_date: startDate,
-          p_end_date: endDate,
+          p_start_date: sDate,
+          p_end_date: eDate,
           p_secret_token: secretToken
         })
         .range(offset, offset + PAGE_SIZE - 1);
@@ -144,6 +144,15 @@ export const SheetAPI = {
     }
 
     return allRows;
+  },
+
+  /**
+   * Fetch rollbook attendance records for an academic year (March ~ Feb) from Supabase RPC with pagination
+   */
+  async fetchAttendanceRecordsByYear(academicYear = 2026) {
+    const y = Number(academicYear) || 2026;
+    const isLeap = ((y + 1) % 4 === 0 && ((y + 1) % 100 !== 0 || (y + 1) % 400 === 0));
+    return this.fetchAttendanceRecordsByRange(`${y}-03-01`, `${y + 1}-02-${isLeap ? '29' : '28'}`);
   },
 
   /**
@@ -172,33 +181,87 @@ export const SheetAPI = {
     return (!isNaN(cached) && cached > 0) ? cached : 20;
   },
 
+  _getSheetCacheKey() {
+    return `rollbook_sheet_cache_${this.sheetId}`;
+  },
+
+  _readSheetCache() {
+    try {
+      const raw = localStorage.getItem(this._getSheetCacheKey());
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (parsed && parsed.attendanceCsv && parsed.holidaysCsv !== undefined) {
+        return parsed;
+      }
+    } catch (e) {}
+    return null;
+  },
+
+  _writeSheetCache(attendanceCsv, holidaysCsv) {
+    try {
+      localStorage.setItem(this._getSheetCacheKey(), JSON.stringify({
+        attendanceCsv,
+        holidaysCsv,
+        savedAt: Date.now()
+      }));
+    } catch (e) {}
+  },
+
+  async fetchFreshSheetsAndUpdateCache() {
+    const [attData, holData] = await Promise.all([
+      this.fetchSheetCsv(this.gidAttendance),
+      this.fetchSheetCsv(this.gidHolidays)
+    ]);
+    this._writeSheetCache(attData, holData);
+    return { attendanceCsv: attData, holidaysCsv: holData };
+  },
+
   /**
-   * Fetch sheet data (출결사항, 행사및휴일) from Google Sheets + 출결기록 from Supabase
+   * Fetch sheet data (출결사항, 행사및휴일) from Google Sheets (with SWR cache) + 출결기록 from Supabase (range-limited)
    */
-  async loadAllData(academicYear = null) {
+  async loadAllData(options = {}) {
+    const opts = (typeof options === 'object' && options !== null) ? options : { academicYear: options };
+    const forceRefresh = !!opts.forceRefresh;
     let attendanceCsv = '';
     let holidaysCsv = '';
     let attendanceRecords = [];
     let experienceLimitDays = 20;
+    let fromSheetCache = false;
     let isLive = false;
 
-    const targetYear = Number(academicYear) || (() => {
+    const targetYear = Number(opts.academicYear) || (() => {
       const now = new Date();
       return (now.getMonth() + 1) >= 3 ? now.getFullYear() : now.getFullYear() - 1;
     })();
+    const startDate = opts.startDate || `${targetYear}-03-01`;
+    const endDate = opts.endDate || `${targetYear + 1}-02-28`;
+
+    const cachedSheets = !forceRefresh ? this._readSheetCache() : null;
 
     try {
-      const [attData, holData, supaRecords, expLimit] = await Promise.all([
-        this.fetchSheetCsv(this.gidAttendance),
-        this.fetchSheetCsv(this.gidHolidays),
-        this.fetchAttendanceRecordsByYear(targetYear),
-        this.fetchExperienceLimitDays()
-      ]);
-      attendanceCsv = attData;
-      holidaysCsv = holData;
-      attendanceRecords = supaRecords;
-      experienceLimitDays = expLimit;
-      isLive = true;
+      if (cachedSheets) {
+        const [supaRecords, expLimit] = await Promise.all([
+          this.fetchAttendanceRecordsByRange(startDate, endDate),
+          this.fetchExperienceLimitDays()
+        ]);
+        attendanceCsv = cachedSheets.attendanceCsv;
+        holidaysCsv = cachedSheets.holidaysCsv;
+        attendanceRecords = supaRecords;
+        experienceLimitDays = expLimit;
+        fromSheetCache = true;
+        isLive = true;
+      } else {
+        const [sheetRes, supaRecords, expLimit] = await Promise.all([
+          this.fetchFreshSheetsAndUpdateCache(),
+          this.fetchAttendanceRecordsByRange(startDate, endDate),
+          this.fetchExperienceLimitDays()
+        ]);
+        attendanceCsv = sheetRes.attendanceCsv;
+        holidaysCsv = sheetRes.holidaysCsv;
+        attendanceRecords = supaRecords;
+        experienceLimitDays = expLimit;
+        isLive = true;
+      }
     } catch (err) {
       console.error('Data load failed:', err);
       throw err;
@@ -209,6 +272,7 @@ export const SheetAPI = {
       holidaysCsv,
       attendanceRecords,
       experienceLimitDays,
+      fromSheetCache,
       isLive,
       timestamp: new Date()
     };
