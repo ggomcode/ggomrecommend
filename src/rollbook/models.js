@@ -321,6 +321,7 @@ export const RollbookModel = {
           key,
           date,
           period: parseInt(periodRaw, 10) || periodRaw,
+          studentId,
           ban,
           num,
           name: String(row.name || '').trim(),
@@ -2717,10 +2718,9 @@ export const RollbookModel = {
         details
       };
     }).sort((a, b) =>
-      (b.absenceDays - a.absenceDays) ||
-      ((b.lateCount + b.earlyLeaveCount + b.classSkippedCount) - (a.lateCount + a.earlyLeaveCount + a.classSkippedCount)) ||
-      (a.ban - b.ban) ||
-      (a.num - b.num)
+      (Number(a.grade) - Number(b.grade)) ||
+      (Number(a.ban) - Number(b.ban)) ||
+      (Number(a.num) - Number(b.num))
     );
 
     return {

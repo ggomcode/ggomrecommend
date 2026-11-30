@@ -2090,11 +2090,25 @@ class App {
       this.renderContent();
     }
 
+    const banStudentIds = (ban !== 'all')
+      ? (this.state.allStudents || [])
+          .filter(st => Number(st.ban) === Number(ban))
+          .map(st => String(st.studentId || '').trim())
+          .filter(Boolean)
+      : [];
+
     try {
       this.updateSaveIndicator('출결기록 불러오는 중... ☁️', true);
-      const rows = await SheetAPI.fetchAttendanceRecordsByRange(startDate, endDate, { ban, statusMode });
+      const rows = await SheetAPI.fetchAttendanceRecordsByRange(startDate, endDate, {
+        ban,
+        studentIds: banStudentIds,
+        statusMode
+      });
       RollbookModel.parseSupabaseRecords(rows, this.state.attendanceOverrides);
       this._loadedBanQueries.add(modeCacheKey);
+      if (ban !== 'all') {
+        this._loadedBanQueries.add(banAllCacheKey);
+      }
       if (ban === 'all' && statusMode === 'all') {
         this.recordLoadedDateRange(startDate, endDate);
       }

@@ -110,8 +110,9 @@ export const SheetAPI = {
 
   /**
    * Fetch rollbook attendance records for a specific date range (YYYY-MM-DD ~ YYYY-MM-DD) with pagination
-   * - options.ban: 특정 반('1'~'11')만 선택 조회 시 해당 반 데이터만 필터
-   * - options.statusMode: 'experience'면 교외체험학습 상태 행만 필터(대량 DB 고속 조회)
+   * - SECURITY DEFINER RPC(get_rollbook_records)를 사용해 로그인/시크릿토큰 모든 환경에서 일관되게 조회
+   * - options.ban / options.studentIds: 특정 반 선택 시 해당 반(ban 또는 student_id) 행만 필터
+   * - options.statusMode: 전체 반 조회에서 'experience'면 체험·사유 행만 필터
    */
   async fetchAttendanceRecordsByRange(startDate, endDate, options = {}) {
     if (!supabase) {
@@ -122,78 +123,86 @@ export const SheetAPI = {
     if (!sDate || !eDate) return [];
 
     const banFilter = (options.ban && String(options.ban) !== 'all') ? String(options.ban).trim() : '';
+    const studentIds = Array.isArray(options.studentIds)
+      ? Array.from(new Set(options.studentIds.map(id => String(id || '').trim()).filter(Boolean)))
+      : [];
     const statusMode = options.statusMode || 'all';
     const secretToken = getRollbookSecretToken() || null;
 
-    let hasAuthSession = false;
-    if (banFilter || statusMode === 'experience') {
-      try {
-        const { data: sessionData } = await supabase.auth.getSession();
-        hasAuthSession = !!(sessionData && sessionData.session);
-      } catch {
-        hasAuthSession = false;
-      }
-    }
+    const quoteOrVal = (v) => `"${String(v).replace(/"/g, '')}"`;
+    const runRpcQuery = async (applyFilter) => {
+      const rows = [];
+      const PAGE_SIZE = 1000;
+      let offset = 0;
 
-    const allRows = [];
-    const PAGE_SIZE = 1000;
-    let offset = 0;
-
-    if (hasAuthSession && (banFilter || statusMode === 'experience')) {
       while (true) {
         let query = supabase
-          .from('rollbook_records')
-          .select('record_key, record_date, period, student_id, ban, num, name, room, status, reason, doc_submitted, updated_at')
-          .gte('record_date', sDate)
-          .lte('record_date', eDate);
+          .rpc('get_rollbook_records', {
+            p_start_date: sDate,
+            p_end_date: eDate,
+            p_secret_token: secretToken
+          });
 
-        if (banFilter) {
-          query = query.eq('ban', banFilter);
+        if (applyFilter) {
+          if (banFilter) {
+            const banVariants = [banFilter, `${banFilter}반`];
+            const parts = [`ban.in.(${banVariants.map(quoteOrVal).join(',')})`];
+            if (studentIds.length > 0) {
+              parts.push(`student_id.in.(${studentIds.map(quoteOrVal).join(',')})`);
+            }
+            query = query.or(parts.join(','));
+          } else if (statusMode === 'experience') {
+            query = query.or('status.ilike.*체험*,status.eq.체,period.eq.사유');
+          }
         }
-        if (statusMode === 'experience') {
-          query = query.or('status.eq.인(체험),status.eq.인/체험,status.eq.체험,status.eq.체,status.ilike.%체험%');
-        }
 
-        const { data, error } = await query
-          .order('record_date', { ascending: true })
-          .order('record_key', { ascending: true })
-          .range(offset, offset + PAGE_SIZE - 1);
-
+        const { data, error } = await query.range(offset, offset + PAGE_SIZE - 1);
         if (error) {
-          throw new Error(`출결기록 조회 실패: ${error.message || '권한 또는 네트워크 오류'}`);
+          const err = new Error(`출결기록 조회 실패: ${error.message || '권한 또는 네트워크 오류'}`);
+          err.code = error.code;
+          throw err;
         }
 
         const batch = Array.isArray(data) ? data : [];
-        allRows.push(...batch);
+        rows.push(...batch);
         if (batch.length < PAGE_SIZE) break;
         offset += PAGE_SIZE;
       }
-      return allRows;
-    }
 
-    while (true) {
-      const { data, error } = await supabase
-        .rpc('get_rollbook_records', {
-          p_start_date: sDate,
-          p_end_date: eDate,
-          p_secret_token: secretToken
-        })
-        .range(offset, offset + PAGE_SIZE - 1);
+      return rows;
+    };
 
-      if (error) {
-        throw new Error(`출결기록 조회 실패: ${error.message || '권한 또는 네트워크 오류'}`);
+    const filterRowsInJs = (rows) => {
+      if (!banFilter) return rows;
+      const idSet = new Set(studentIds);
+      const targetBanNum = Number(banFilter);
+      return rows.filter((r) => {
+        const sid = String(r.student_id || '').trim();
+        if (sid && idSet.has(sid)) return true;
+        const rawBan = String(r.ban || '').trim();
+        if (rawBan === banFilter || rawBan === `${banFilter}반`) return true;
+        const parsedBan = parseInt(rawBan, 10);
+        if (!isNaN(parsedBan) && !isNaN(targetBanNum) && parsedBan === targetBanNum) return true;
+        const keyParts = String(r.record_key || '').split('_');
+        if (keyParts.length >= 3 && idSet.has(keyParts.slice(2).join('_'))) return true;
+        return false;
+      });
+    };
+
+    const hasServerFilter = !!(banFilter || statusMode === 'experience');
+    if (hasServerFilter) {
+      try {
+        return await runRpcQuery(true);
+      } catch (err) {
+        if (err && (err.code === '42501' || String(err.message || '').includes('rollbook_unauthorized'))) {
+          throw err;
+        }
+        console.warn('Filtered RPC query failed, falling back to full RPC + JS filter:', err);
       }
-
-      const batch = Array.isArray(data) ? data : [];
-      allRows.push(...batch);
-      if (batch.length < PAGE_SIZE) break;
-      offset += PAGE_SIZE;
     }
 
-    if (banFilter) {
-      return allRows.filter(r => String(r.ban || '').trim() === banFilter);
-    }
-    return allRows;
+    const allRows = await runRpcQuery(false);
+    return filterRowsInJs(allRows);
   },
 
   /**
