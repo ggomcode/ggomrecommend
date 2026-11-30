@@ -1902,5 +1902,242 @@ export const RollbookModel = {
       studentsData: studentsSummary,
       totals
     };
+  },
+
+  /**
+   * 학생 객체에서 학년 추출 (학번 앞자리 1~3, 없으면 '3')
+   */
+  getStudentGrade(student) {
+    const sid = String(student?.studentId || '').trim();
+    const m = sid.match(/^([1-3])\d{4}$/);
+    if (m) return m[1];
+    return String(student?.grade || AcademicConfig.targetGrade || 3);
+  },
+
+  /**
+   * 교외체험학습 상태 여부 판정 ('인(체험)', '인/체험', '체험' 등)
+   */
+  isExperienceAttendanceStatus(rawStatus) {
+    const s = String(rawStatus || '').replace(/\s+/g, '').trim();
+    return s === '인(체험)' || s === '인/체험' || s === '체험' || s === '체' || s === '체험학습' || s === '교외체험학습';
+  },
+
+  /**
+   * 학교장허가 교외체험학습 일수·현황 통계 계산
+   * - 오전 반일(0.5일): 조·1~4교시 중 1시간 이상 '인(체험)'/'체험'
+   * - 오후 반일(0.5일): 5~7교시·종례 중 1시간 이상 '인(체험)'/'체험'
+   * - 전일(1일): 오전 + 오후 모두 해당
+   * - 공휴일·휴업일·토·일요일 및 학적 비재적일은 자동 제외
+   */
+  calculateExperienceLearningStats(allStudents, holidaysMap, overridesMap, registryMap = null, options = {}) {
+    const gradeFilter = String(options.grade || 'all');
+    const banFilter = String(options.ban || 'all');
+    const startDate = String(options.startDate || '').trim() || '2026-03-01';
+    const endDate = String(options.endDate || '').trim() || '2027-02-28';
+    const limitDays = (Number(options.limitDays) > 0) ? Number(options.limitDays) : 20;
+    const todayStr = String(options.todayStr || this.getTodayInfo().dateStr || '').trim();
+
+    const availableGradesSet = new Set();
+    (allStudents || []).forEach(st => {
+      availableGradesSet.add(this.getStudentGrade(st));
+    });
+    const availableGrades = Array.from(availableGradesSet).sort();
+
+    // 대상 학년/학급 및 조회 기간 내 재적 이력이 있는 학생 필터
+    const filteredStudents = (allStudents || []).filter(st => {
+      if (gradeFilter !== 'all' && this.getStudentGrade(st) !== gradeFilter) return false;
+      if (banFilter !== 'all' && Number(st.ban) !== Number(banFilter)) return false;
+
+      const enrolledInRange =
+        this.isStudentEnrolledOnDate(st, startDate) ||
+        this.isStudentEnrolledOnDate(st, endDate) ||
+        (st.enrollmentChangeDate && st.enrollmentChangeDate >= startDate && st.enrollmentChangeDate <= endDate);
+      return enrolledInRange;
+    }).sort((a, b) => (a.ban - b.ban) || (a.num - b.num));
+
+    // 학생별 교외체험학습 후보 날짜 수집 (overridesMap, registryMap)
+    const candidateDatesByStudent = new Map();
+    const addCandidate = (studentId, dateStr) => {
+      if (!studentId || !dateStr || dateStr < startDate || dateStr > endDate) return;
+      if (!candidateDatesByStudent.has(studentId)) {
+        candidateDatesByStudent.set(studentId, new Set());
+      }
+      candidateDatesByStudent.get(studentId).add(dateStr);
+    };
+
+    if (overridesMap instanceof Map) {
+      overridesMap.forEach((rec) => {
+        if (!rec || !rec.date || !this.isExperienceAttendanceStatus(rec.status)) return;
+        const stId = String(rec.studentId || String(rec.key || '').split('_')[2] || '').trim();
+        addCandidate(stId, String(rec.date).trim());
+      });
+    }
+
+    if (registryMap instanceof Map) {
+      registryMap.forEach((regRec) => {
+        if (!regRec || !regRec.dateStr || !this.isExperienceAttendanceStatus(regRec.rawStatus)) return;
+        addCandidate(String(regRec.studentId || '').trim(), String(regRec.dateStr).trim());
+      });
+    }
+
+    // 고정 주간 체험학습이 시트에 있는 경우 해당 요일 날짜들도 후보에 포함
+    const studentsWithWeeklyExp = filteredStudents.filter(st =>
+      st.weeklyAtt && Object.values(st.weeklyAtt).some(w => w && w.type && w.type.includes('체험'))
+    );
+    if (studentsWithWeeklyExp.length > 0 && startDate <= endDate) {
+      const dayNames = ['일', '월', '화', '수', '목', '금', '토'];
+      const cur = new Date(`${startDate}T00:00:00`);
+      const end = new Date(`${endDate}T00:00:00`);
+      if (!isNaN(cur.getTime()) && !isNaN(end.getTime())) {
+        while (cur <= end) {
+          const dow = dayNames[cur.getDay()];
+          if (dow !== '일' && dow !== '토') {
+            const yyyy = cur.getFullYear();
+            const mm = String(cur.getMonth() + 1).padStart(2, '0');
+            const dd = String(cur.getDate()).padStart(2, '0');
+            const dStr = `${yyyy}-${mm}-${dd}`;
+            studentsWithWeeklyExp.forEach(st => {
+              if (st.weeklyAtt[dow]?.type?.includes('체험')) {
+                addCandidate(st.studentId, dStr);
+              }
+            });
+          }
+          cur.setDate(cur.getDate() + 1);
+        }
+      }
+    }
+
+    const dayNames = ['일', '월', '화', '수', '목', '금', '토'];
+    const roundHalf = (n) => Math.round(n * 10) / 10;
+
+    let applicantCount = 0;
+    let overLimitCount = 0;
+    let nearLimitCount = 0;
+    let totalDaysSum = 0;
+    let totalConfirmedDaysSum = 0;
+    let totalScheduledDaysSum = 0;
+
+    const rows = filteredStudents.map(st => {
+      const dateSet = candidateDatesByStudent.get(st.studentId);
+      const sortedDates = dateSet ? Array.from(dateSet).sort() : [];
+
+      let confirmedDays = 0;
+      let scheduledDays = 0;
+      let amHalfCount = 0;
+      let pmHalfCount = 0;
+      let fullDayCount = 0;
+      const details = [];
+
+      sortedDates.forEach(dateStr => {
+        const dObj = new Date(`${dateStr}T00:00:00`);
+        if (isNaN(dObj.getTime())) return;
+        const dowIdx = dObj.getDay();
+        if (dowIdx === 0 || dowIdx === 6) return; // 주말 제외
+        if (holidaysMap && holidaysMap.fullDayEvents && holidaysMap.fullDayEvents[dateStr]) return; // 공휴일·휴업일 제외
+        if (!this.isStudentEnrolledOnDate(st, dateStr)) return; // 비재적일 제외
+
+        const dayOfWeek = dayNames[dowIdx];
+        const maxPeriod = AcademicConfig.periodsPerDay[dayOfWeek] || 6;
+        const amSlots = ['조', 1, 2, 3, 4];
+        const pmSlots = [5, 6, 7].filter(p => p <= maxPeriod).concat(['종']);
+
+        const amMatched = [];
+        amSlots.forEach(p => {
+          const eff = this.getEffectiveStudentPeriodStatus(st, dayOfWeek, p, dateStr, false, overridesMap, registryMap);
+          if (this.isExperienceAttendanceStatus(eff.rawStatus || eff.text)) {
+            amMatched.push(p);
+          }
+        });
+
+        const pmMatched = [];
+        pmSlots.forEach(p => {
+          const eff = this.getEffectiveStudentPeriodStatus(st, dayOfWeek, p, dateStr, false, overridesMap, registryMap);
+          if (this.isExperienceAttendanceStatus(eff.rawStatus || eff.text)) {
+            pmMatched.push(p);
+          }
+        });
+
+        const hasAm = amMatched.length > 0;
+        const hasPm = pmMatched.length > 0;
+        if (!hasAm && !hasPm) return;
+
+        const units = (hasAm ? 0.5 : 0) + (hasPm ? 0.5 : 0);
+        const type = (hasAm && hasPm) ? '전일' : (hasAm ? '오전반일' : '오후반일');
+        const isFuture = !!(todayStr && dateStr > todayStr);
+
+        if (isFuture) scheduledDays = roundHalf(scheduledDays + units);
+        else confirmedDays = roundHalf(confirmedDays + units);
+
+        if (hasAm && hasPm) fullDayCount += 1;
+        else if (hasAm) amHalfCount += 1;
+        else pmHalfCount += 1;
+
+        const allMatched = [...amMatched, ...pmMatched].map(p => (p === '조' || p === '종') ? p : `${p}`);
+        const reason = this.getDailyReason(st.studentId, dateStr, overridesMap, registryMap) || '교외체험학습';
+
+        details.push({
+          dateStr,
+          dayOfWeek,
+          type,
+          units,
+          periodsLabel: allMatched.join(','),
+          reason,
+          isFuture
+        });
+      });
+
+      const totalDays = roundHalf(confirmedDays + scheduledDays);
+      const remainingDays = roundHalf(limitDays - totalDays);
+
+      let statusFlag = 'none';
+      if (totalDays > limitDays) statusFlag = 'over';
+      else if (totalDays >= Math.max(0, limitDays - 3)) statusFlag = 'near';
+      else if (totalDays > 0) statusFlag = 'normal';
+
+      if (totalDays > 0) applicantCount += 1;
+      if (statusFlag === 'over') overLimitCount += 1;
+      else if (statusFlag === 'near') nearLimitCount += 1;
+
+      totalDaysSum = roundHalf(totalDaysSum + totalDays);
+      totalConfirmedDaysSum = roundHalf(totalConfirmedDaysSum + confirmedDays);
+      totalScheduledDaysSum = roundHalf(totalScheduledDaysSum + scheduledDays);
+
+      return {
+        student: st,
+        grade: this.getStudentGrade(st),
+        ban: st.ban,
+        num: st.num,
+        studentId: st.studentId,
+        name: st.name,
+        pRemark: st.pRemark || '',
+        confirmedDays,
+        scheduledDays,
+        totalDays,
+        remainingDays,
+        amHalfCount,
+        pmHalfCount,
+        fullDayCount,
+        statusFlag,
+        details
+      };
+    });
+
+    return {
+      availableGrades,
+      limitDays,
+      startDate,
+      endDate,
+      todayStr,
+      summary: {
+        totalStudentsCount: rows.length,
+        applicantCount,
+        overLimitCount,
+        nearLimitCount,
+        totalDaysSum,
+        totalConfirmedDaysSum,
+        totalScheduledDaysSum
+      },
+      rows
+    };
   }
 };

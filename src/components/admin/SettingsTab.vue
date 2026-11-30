@@ -649,6 +649,36 @@
                 </button>
               </div>
             </div>
+
+            <!-- 연간 학교장허가 교외체험학습 허용일수 설정 -->
+            <div class="pt-3 border-t border-slate-200/60 dark:border-slate-800 space-y-1.5">
+              <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
+                <span class="text-[11px] font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1">
+                  <span>🎒</span>
+                  <span>연간 교외체험학습 허용일수 (출석 통계 기준)</span>
+                </span>
+                <span class="text-[10px] text-slate-400">학교 규정에 맞게 0.5일 단위로 지정 가능 (기본값: 20일)</span>
+              </div>
+              <div class="flex items-center gap-2">
+                <input
+                  v-model="experienceLimitDaysInput"
+                  type="number"
+                  min="1"
+                  max="365"
+                  step="0.5"
+                  class="w-28 text-xs font-bold font-mono bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg p-2 focus:outline-none focus:ring-2 focus:ring-indigo-400 text-slate-800 dark:text-white text-right"
+                />
+                <span class="text-xs font-semibold text-slate-600 dark:text-slate-300">일 / 학년도</span>
+                <button
+                  type="button"
+                  @click="saveRollbookExperienceLimitDays"
+                  :disabled="experienceLimitLoading"
+                  class="text-xs font-bold text-white bg-teal-600 hover:bg-teal-700 disabled:opacity-50 border-none rounded-lg px-3.5 py-2 cursor-pointer transition-colors whitespace-nowrap ml-auto"
+                >
+                  {{ experienceLimitLoading ? '저장 중…' : '허용일수 저장' }}
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       </div>
@@ -1688,6 +1718,9 @@ const hasGoogleSheetRollbookGasUrl = ref(false)
 const googleSheetRollbookGasLoading = ref(false)
 const showRollbookGasUrl = ref(false)
 
+const experienceLimitDaysInput = ref('20')
+const experienceLimitLoading = ref(false)
+
 const allowAreaEdit = ref(false)
 const areaEditLoading = ref(false)
 
@@ -2470,6 +2503,10 @@ async function loadConfig() {
     hasGoogleSheetRollbookGasUrl.value = !!dbRollbookGasUrl
     googleSheetRollbookGasUrl.value = dbRollbookGasUrl ? maskGasUrl(dbRollbookGasUrl) : ''
 
+    const dbExpLimit = configMap['rollbook_experience_limit_days'] || localStorage.getItem('pcm_rollbook_experience_limit_days') || '20'
+    experienceLimitDaysInput.value = String(Number(dbExpLimit) > 0 ? Number(dbExpLimit) : 20)
+    localStorage.setItem('pcm_rollbook_experience_limit_days', experienceLimitDaysInput.value)
+
     if (configMap['allow_area_edit']) {
       allowAreaEdit.value = configMap['allow_area_edit'] === 'true'
       localStorage.setItem('pcm_allow_area_edit', configMap['allow_area_edit'])
@@ -2794,6 +2831,31 @@ async function saveGoogleSheetRollbookId() {
     alert('출석관리 구글 시트 ID 저장 중 오류가 발생했습니다: ' + e.message)
   } finally {
     googleSheetRollbookLoading.value = false
+  }
+}
+
+async function saveRollbookExperienceLimitDays() {
+  experienceLimitLoading.value = true
+  try {
+    const val = Number(experienceLimitDaysInput.value)
+    if (isNaN(val) || val < 1 || val > 365) {
+      alert('연간 허용일수는 1일 이상 365일 이하의 숫자로 입력해 주세요. (0.5일 단위 가능)')
+      experienceLimitLoading.value = false
+      return
+    }
+    const strVal = String(val)
+    if (supabase) {
+      const { error } = await supabase.from('config').upsert({ key: 'rollbook_experience_limit_days', value: strVal }, { onConflict: 'key' })
+      if (error) throw error
+    }
+    localStorage.setItem('pcm_rollbook_experience_limit_days', strVal)
+    experienceLimitDaysInput.value = strVal
+    alert(`연간 교외체험학습 허용일수가 ${strVal}일로 저장되었습니다.`)
+  } catch (e) {
+    console.error(e)
+    alert('교외체험학습 허용일수 저장 중 오류가 발생했습니다: ' + e.message)
+  } finally {
+    experienceLimitLoading.value = false
   }
 }
 

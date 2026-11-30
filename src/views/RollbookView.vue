@@ -716,6 +716,7 @@ const viewLabelMap = {
   homeroom: '원적학급 주간 출석부 데이터를 불러오는 중입니다...',
   moving: '선택과목 교실별 출석부를 불러오는 중입니다...',
   today: '오늘의 실시간 출결 현황을 집계하는 중입니다...',
+  stats: '출석 통계 데이터를 집계하는 중입니다...',
   absence: '결석계 접수 대장 데이터를 조회하는 중입니다...',
   lunch: '급식 식단표 데이터를 불러오는 중입니다...',
   finder: '학생 시간표 검색 인덱스를 구성하는 중입니다...'
@@ -730,6 +731,7 @@ const rollbookMenus = [
 ]
 
 const serviceMenus = [
+  { key: 'stats', id: 'navStatsBtn', label: '출석 통계', sub: '체험학습', highlight: false, icon: '📈', desc: '학년·학급·기간별 교외체험학습 사용일수 및 출석 통계 분석' },
   { key: 'absence', id: 'navAbsenceBtn', label: '결석계 관리', sub: '대장·인쇄', highlight: true, icon: '📑', desc: '온라인 결석계 접수 대장 조회 및 A4 공식서식 인쇄' },
   { key: 'lunch', id: 'navLunchBtn', label: '급식 캘린더', sub: '', icon: '🍱', desc: '월간 급식 식단표 및 영양 정보' },
   { key: 'finder', id: 'navFinderBtn', label: '학생 검색', sub: '', icon: '🔍', desc: '학생 선택과목 반 및 시간표 빠른 검색' },

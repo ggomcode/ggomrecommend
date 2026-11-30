@@ -10,6 +10,7 @@ import { LunchCalendarView } from './views/lunchCalendar.js';
 import { StudentFinderView } from './views/studentFinder.js';
 import { TodayDashboardView } from './views/todayDashboard.js';
 import { AbsenceRegistryView } from './views/absenceRegistry.js';
+import { AttendanceStatsView } from './views/attendanceStats.js';
 
 class App {
   constructor() {
@@ -46,6 +47,15 @@ class App {
       selectedLunchYear: autoMonth.year,
       selectedLunchMonth: autoMonth.month,
       showSpecialStudents: false, // 디폴트: 특수학생 표시하지 않음
+      experienceLimitDays: 20,
+      statsSubTab: 'experience',
+      statsAcademicYear: autoAcademicYear,
+      statsGrade: 'all',
+      statsBan: 'all',
+      statsStartDate: `${autoAcademicYear}-03-01`,
+      statsEndDate: `${autoAcademicYear + 1}-02-28`,
+      statsStatusFilter: 'all',
+      expandedStatsStudentIds: new Set(),
       attendanceOverrides: new Map(), // key -> override record
       finderQuery: '',
       isLive: false,
@@ -83,13 +93,16 @@ class App {
     this.showLoading(true);
     try {
       const targetYear = this.state.selectedAcademicYear;
-      const { attendanceCsv, holidaysCsv, attendanceRecords, registryCsv, isLive, timestamp } = await SheetAPI.loadAllData(targetYear);
+      const { attendanceCsv, holidaysCsv, attendanceRecords, experienceLimitDays, registryCsv, isLive, timestamp } = await SheetAPI.loadAllData(targetYear);
       const attRows = SheetAPI.parseCsv(attendanceCsv);
       const holRows = SheetAPI.parseCsv(holidaysCsv);
 
       this.state.allStudents = RollbookModel.parseAttendanceData(attRows);
       this.state.holidaysMap = RollbookModel.parseHolidaysData(holRows);
       this.state.attendanceOverrides = RollbookModel.parseSupabaseRecords(attendanceRecords || []);
+      if (Number(experienceLimitDays) > 0) {
+        this.state.experienceLimitDays = Number(experienceLimitDays);
+      }
       this.loadedAcademicYears.add(targetYear);
       if (registryCsv) {
         this.state.absenceRegistryRecords = AbsenceRegistryView.parseRegistryCsv(registryCsv);
@@ -313,7 +326,7 @@ class App {
     try {
       const params = new URLSearchParams(hash);
       const view = params.get('v');
-      if (view && ['moving', 'homeroom', 'lunch', 'finder', 'today'].includes(view)) {
+      if (view && ['moving', 'homeroom', 'lunch', 'finder', 'today', 'absence', 'stats'].includes(view)) {
         this.state.view = view;
         document.querySelectorAll('.nav-btn').forEach(b => {
           b.classList.toggle('active', b.dataset.view === view);
@@ -2151,6 +2164,39 @@ class App {
         </div>
         ${specialToggleHtml}
       `;
+    } else if (view === 'stats') {
+      const { statsAcademicYear, statsGrade, statsBan, statsStartDate, statsEndDate, allStudents } = this.state;
+      const detectedGrades = Array.from(new Set((allStudents || []).map(st => RollbookModel.getStudentGrade(st)))).sort();
+      const gradeList = detectedGrades.length > 0 ? detectedGrades : ['3'];
+
+      const ayOptions = [2026, 2027, 2028].map(y =>
+        `<option value="${y}" ${y === statsAcademicYear ? 'selected' : ''}>${y}학년도</option>`
+      ).join('');
+      const gradeOptions = `<option value="all" ${statsGrade === 'all' ? 'selected' : ''}>전체 학년</option>` +
+        gradeList.map(g => `<option value="${g}" ${String(statsGrade) === String(g) ? 'selected' : ''}>${g}학년</option>`).join('');
+      const banOptions = `<option value="all" ${statsBan === 'all' ? 'selected' : ''}>전체 학급</option>` +
+        this.allBans.map(b => `<option value="${b}" ${String(statsBan) === String(b) ? 'selected' : ''}>${b}반</option>`).join('');
+
+      html = `
+        <div class="control-group">
+          <label class="control-label">대상 선택:</label>
+          <div class="week-select-container" style="flex-wrap: wrap; gap: 6px;">
+            <select id="statsAcademicYearSelect" class="styled-select" title="학년도 선택">${ayOptions}</select>
+            <select id="statsGradeSelect" class="styled-select" title="학년 선택">${gradeOptions}</select>
+            <select id="statsBanSelect" class="styled-select" title="학급 선택">${banOptions}</select>
+          </div>
+        </div>
+        <div class="control-group">
+          <label class="control-label">조회 기간 (미래 포함):</label>
+          <div class="week-select-container" style="flex-wrap: wrap; gap: 6px;">
+            <input type="date" id="statsStartDateInput" class="styled-input" value="${escapeHtml(statsStartDate)}" style="width: auto; font-size: 12px; padding: 4px 8px;" />
+            <span style="color:#64748b; font-weight:700;">~</span>
+            <input type="date" id="statsEndDateInput" class="styled-input" value="${escapeHtml(statsEndDate)}" style="width: auto; font-size: 12px; padding: 4px 8px;" />
+            <button type="button" id="statsPresetFullYearBtn" class="pill-btn" title="사전등록된 미래 날짜까지 포함한 전체 학년도 조회">학년도 전체(예정포함)</button>
+            <button type="button" id="statsPresetUntilTodayBtn" class="pill-btn" title="학년도 시작부터 오늘(${this.todayInfo.dateStr})까지 조회">오늘까지</button>
+          </div>
+        </div>
+      `;
     }
 
     container.innerHTML = html;
@@ -2315,6 +2361,69 @@ class App {
         this.renderContent();
       }, { signal });
     }
+
+    // Attendance Stats controls
+    document.getElementById('statsAcademicYearSelect')?.addEventListener('change', (e) => {
+      const ay = parseInt(e.target.value, 10) || this.autoAcademicYear;
+      this.state.statsAcademicYear = ay;
+      this.state.statsStartDate = `${ay}-03-01`;
+      const isLeap = ((ay + 1) % 4 === 0 && ((ay + 1) % 100 !== 0 || (ay + 1) % 400 === 0));
+      this.state.statsEndDate = `${ay + 1}-02-${isLeap ? '29' : '28'}`;
+      this.renderControls();
+      this.renderContent();
+      this.ensureAcademicYearRecordsLoaded(ay);
+    }, { signal });
+
+    document.getElementById('statsGradeSelect')?.addEventListener('change', (e) => {
+      this.state.statsGrade = e.target.value;
+      this.renderContent();
+    }, { signal });
+
+    document.getElementById('statsBanSelect')?.addEventListener('change', (e) => {
+      this.state.statsBan = e.target.value;
+      this.renderContent();
+    }, { signal });
+
+    document.getElementById('statsStartDateInput')?.addEventListener('change', (e) => {
+      if (!e.target.value) return;
+      this.state.statsStartDate = e.target.value;
+      if (this.state.statsStartDate > this.state.statsEndDate) {
+        this.state.statsEndDate = this.state.statsStartDate;
+      }
+      const yr = RollbookModel.getAcademicYearForDate(new Date(`${this.state.statsStartDate}T00:00:00`));
+      this.renderControls();
+      this.renderContent();
+      this.ensureAcademicYearRecordsLoaded(yr);
+    }, { signal });
+
+    document.getElementById('statsEndDateInput')?.addEventListener('change', (e) => {
+      if (!e.target.value) return;
+      this.state.statsEndDate = e.target.value;
+      if (this.state.statsEndDate < this.state.statsStartDate) {
+        this.state.statsStartDate = this.state.statsEndDate;
+      }
+      const yr = RollbookModel.getAcademicYearForDate(new Date(`${this.state.statsEndDate}T00:00:00`));
+      this.renderControls();
+      this.renderContent();
+      this.ensureAcademicYearRecordsLoaded(yr);
+    }, { signal });
+
+    document.getElementById('statsPresetFullYearBtn')?.addEventListener('click', () => {
+      const ay = this.state.statsAcademicYear;
+      const isLeap = ((ay + 1) % 4 === 0 && ((ay + 1) % 100 !== 0 || (ay + 1) % 400 === 0));
+      this.state.statsStartDate = `${ay}-03-01`;
+      this.state.statsEndDate = `${ay + 1}-02-${isLeap ? '29' : '28'}`;
+      this.renderControls();
+      this.renderContent();
+    }, { signal });
+
+    document.getElementById('statsPresetUntilTodayBtn')?.addEventListener('click', () => {
+      const ay = this.state.statsAcademicYear;
+      this.state.statsStartDate = `${ay}-03-01`;
+      this.state.statsEndDate = this.todayInfo.dateStr;
+      this.renderControls();
+      this.renderContent();
+    }, { signal });
   }
 
   renderContent() {
@@ -2352,6 +2461,26 @@ class App {
       });
     } else if (view === 'absence') {
       html = AbsenceRegistryView.render(this.state.absenceRegistryRecords || [], this.state.absenceFilters || {});
+    } else if (view === 'stats') {
+      this._latestStatsResult = RollbookModel.calculateExperienceLearningStats(
+        allStudents,
+        holidaysMap,
+        this.state.attendanceOverrides,
+        this.state.registryMap,
+        {
+          grade: this.state.statsGrade,
+          ban: this.state.statsBan,
+          startDate: this.state.statsStartDate,
+          endDate: this.state.statsEndDate,
+          limitDays: this.state.experienceLimitDays,
+          todayStr: this.todayInfo.dateStr
+        }
+      );
+      html = AttendanceStatsView.render(this._latestStatsResult, {
+        subTab: this.state.statsSubTab,
+        statusFilter: this.state.statsStatusFilter,
+        expandedStudentIds: this.state.expandedStatsStudentIds
+      });
     }
 
     container.innerHTML = html;
@@ -2370,7 +2499,50 @@ class App {
       }
     } else if (view === 'absence') {
       this.setupAbsenceRegistryEvents();
+    } else if (view === 'stats') {
+      this.setupAttendanceStatsEvents();
     }
+  }
+
+  setupAttendanceStatsEvents() {
+    const container = document.getElementById('appOutput') || document.getElementById('contentContainer');
+    if (!container) return;
+
+    container.querySelectorAll('[data-stats-filter]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        this.state.statsStatusFilter = btn.dataset.statsFilter || 'all';
+        this.renderContent();
+      });
+    });
+
+    container.querySelectorAll('tr[data-action="toggle-stats-detail"]').forEach(row => {
+      row.addEventListener('click', () => {
+        const stId = row.dataset.studentId;
+        if (!stId) return;
+        const statsRow = (this._latestStatsResult?.rows || []).find(r => r.studentId === stId);
+        if (!statsRow || statsRow.details.length === 0) return;
+        if (this.state.expandedStatsStudentIds.has(stId)) {
+          this.state.expandedStatsStudentIds.delete(stId);
+        } else {
+          this.state.expandedStatsStudentIds.add(stId);
+        }
+        this.renderContent();
+      });
+    });
+
+    document.getElementById('exportStatsCsvBtn')?.addEventListener('click', () => {
+      if (!this._latestStatsResult) return;
+      const csv = AttendanceStatsView.toCsv(this._latestStatsResult);
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `교외체험학습_통계_${this.state.statsStartDate}_${this.state.statsEndDate}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    });
   }
 
   showLoading(show) {

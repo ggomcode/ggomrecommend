@@ -147,12 +147,39 @@ export const SheetAPI = {
   },
 
   /**
+   * Fetch annual field-trip (교외체험학습) allowed limit days from Supabase config (default 20)
+   */
+  async fetchExperienceLimitDays() {
+    try {
+      if (supabase) {
+        const { data, error } = await supabase
+          .from('config')
+          .select('value')
+          .eq('key', 'rollbook_experience_limit_days')
+          .maybeSingle();
+        if (!error && data && data.value !== undefined && data.value !== null) {
+          const n = Number(data.value);
+          if (!isNaN(n) && n > 0) {
+            localStorage.setItem('pcm_rollbook_experience_limit_days', String(n));
+            return n;
+          }
+        }
+      }
+    } catch (e) {
+      console.warn('Failed to fetch experience limit days from config:', e);
+    }
+    const cached = Number(localStorage.getItem('pcm_rollbook_experience_limit_days'));
+    return (!isNaN(cached) && cached > 0) ? cached : 20;
+  },
+
+  /**
    * Fetch sheet data (출결사항, 행사및휴일) from Google Sheets + 출결기록 from Supabase
    */
   async loadAllData(academicYear = null) {
     let attendanceCsv = '';
     let holidaysCsv = '';
     let attendanceRecords = [];
+    let experienceLimitDays = 20;
     let isLive = false;
 
     const targetYear = Number(academicYear) || (() => {
@@ -161,14 +188,16 @@ export const SheetAPI = {
     })();
 
     try {
-      const [attData, holData, supaRecords] = await Promise.all([
+      const [attData, holData, supaRecords, expLimit] = await Promise.all([
         this.fetchSheetCsv(this.gidAttendance),
         this.fetchSheetCsv(this.gidHolidays),
-        this.fetchAttendanceRecordsByYear(targetYear)
+        this.fetchAttendanceRecordsByYear(targetYear),
+        this.fetchExperienceLimitDays()
       ]);
       attendanceCsv = attData;
       holidaysCsv = holData;
       attendanceRecords = supaRecords;
+      experienceLimitDays = expLimit;
       isLive = true;
     } catch (err) {
       console.error('Data load failed:', err);
@@ -179,6 +208,7 @@ export const SheetAPI = {
       attendanceCsv,
       holidaysCsv,
       attendanceRecords,
+      experienceLimitDays,
       isLive,
       timestamp: new Date()
     };
