@@ -246,70 +246,135 @@ export const SheetAPI = {
       return Array.from(byKey.values());
     };
 
+    const extractCandidateIds = (rows, seedIds = [], rowFilter = null) => {
+      const idSet = new Set(seedIds);
+      rows.forEach((r) => {
+        if (!r || (typeof rowFilter === 'function' && !rowFilter(r))) return;
+        const sid = String(r.student_id || '').trim();
+        if (sid) {
+          idSet.add(sid);
+          return;
+        }
+        const keyParts = String(r.record_key || '').split('_');
+        if (keyParts.length >= 3) {
+          const parsedId = keyParts.slice(2).join('_').trim();
+          if (parsedId) idSet.add(parsedId);
+        }
+      });
+      return Array.from(idSet);
+    };
+
+    const applyBanOrFilter = banFilter
+      ? (query) => {
+          const banVariants = [banFilter, `${banFilter}반`];
+          const parts = [`ban.in.(${banVariants.map(quoteOrVal).join(',')})`];
+          if (studentIds.length > 0) {
+            parts.push(`student_id.in.(${studentIds.map(quoteOrVal).join(',')})`);
+          }
+          return query.or(parts.join(','));
+        }
+      : null;
+
+    const combineFilters = (extraFilter) => {
+      if (!applyBanOrFilter && !extraFilter) return null;
+      return (query) => {
+        let q = applyBanOrFilter ? applyBanOrFilter(query) : query;
+        if (extraFilter) q = extraFilter(q);
+        return q;
+      };
+    };
+
+    const fetchStudentChunks = async (ids) => {
+      const ID_CHUNK_SIZE = 40;
+      const idChunks = [];
+      for (let i = 0; i < ids.length; i += ID_CHUNK_SIZE) {
+        idChunks.push(ids.slice(i, i + ID_CHUNK_SIZE));
+      }
+      return runWithConcurrency(
+        idChunks,
+        4,
+        (chunk) => runRpcQuery(sDate, eDate, (query) => query.in('student_id', chunk))
+      );
+    };
+
+    const fetchTwoStepCandidates = async (step1Filter, seedIds = [], step1RowKeep = null) => {
+      const combinedStep1 = combineFilters(step1Filter);
+      const step1Rows = banFilter
+        ? await runRpcQuery(sDate, eDate, combinedStep1)
+        : await fetchRangeByMonthChunks(combinedStep1);
+
+      const candidateIds = extractCandidateIds(step1Rows, seedIds, step1RowKeep);
+      if (candidateIds.length === 0) return [];
+
+      if (candidateIds.length > 120) {
+        const allRows = banFilter
+          ? await runRpcQuery(sDate, eDate, applyBanOrFilter)
+          : await fetchRangeByMonthChunks(null);
+        return filterRowsInJs(allRows);
+      }
+
+      const studentRows = await fetchStudentChunks(candidateIds);
+      return dedupeRows([...step1Rows, ...studentRows]);
+    };
+
     if (!banFilter && statusMode === 'unexcused') {
       try {
         // 1단계: 미인정('미', '미인정', '무단') 출결이 1건이라도 있는 학생 ID만 전체 기간에서 추출
-        const unexcusedRows = await fetchRangeByMonthChunks(
-          (query) => query.or('status.eq.미,status.ilike.*미인정*,status.ilike.*무단*')
-        );
-
-        const candidateIdSet = new Set(studentIds);
-        unexcusedRows.forEach((r) => {
-          const sid = String(r.student_id || '').trim();
-          if (sid) {
-            candidateIdSet.add(sid);
-            return;
-          }
-          const keyParts = String(r.record_key || '').split('_');
-          if (keyParts.length >= 3) {
-            const parsedId = keyParts.slice(2).join('_').trim();
-            if (parsedId) candidateIdSet.add(parsedId);
-          }
-        });
-
-        const candidateIds = Array.from(candidateIdSet);
-        if (candidateIds.length === 0) return [];
-
-        // 후보 학생 수가 많으면 월별 병렬 전체 스캔이 더 효율적임
-        if (candidateIds.length > 120) {
-          return await fetchRangeByMonthChunks(null);
-        }
-
         // 2단계: 같은 날짜 내 다른 사유(병·인·기 등)와 합산 판정하기 위해 해당 학생들의 전체 출결만 조회
-        const ID_CHUNK_SIZE = 40;
-        const idChunks = [];
-        for (let i = 0; i < candidateIds.length; i += ID_CHUNK_SIZE) {
-          idChunks.push(candidateIds.slice(i, i + ID_CHUNK_SIZE));
-        }
-
-        const studentRows = await runWithConcurrency(
-          idChunks,
-          4,
-          (chunk) => runRpcQuery(sDate, eDate, (query) => query.in('student_id', chunk))
+        return await fetchTwoStepCandidates(
+          (query) => query.or('status.eq.미,status.ilike.*미인정*,status.ilike.*무단*'),
+          studentIds
         );
-        return dedupeRows([...unexcusedRows, ...studentRows]);
       } catch (err) {
         if (isAuthError(err)) throw err;
         console.warn('Unexcused 2-step RPC query failed, falling back to full RPC:', err);
       }
     }
 
-    const buildServerFilter = () => {
-      if (banFilter) {
-        const banVariants = [banFilter, `${banFilter}반`];
-        const parts = [`ban.in.(${banVariants.map(quoteOrVal).join(',')})`];
-        if (studentIds.length > 0) {
-          parts.push(`student_id.in.(${studentIds.map(quoteOrVal).join(',')})`);
-        }
-        return (query) => query.or(parts.join(','));
+    if (statusMode === 'audit_missing_reason') {
+      try {
+        // 1단계: 구분은 체크되어 있는데('' / '출석' 아님) 사유가 비어 있는 후보 행만 서버 필터링
+        // 2단계: 같은 날짜 다른 교시('조' 등)에 사유가 있는지 확인하기 위해 후보 학생 기록만 재조회
+        return await fetchTwoStepCandidates(
+          (query) => query
+            .or(`reason.is.null,reason.eq.${quoteOrVal('')},reason.eq.${quoteOrVal('-')}`)
+            .neq('status', '')
+            .neq('status', '출석')
+            .neq('status', '미(미입력)')
+            .neq('status', '미입력'),
+          [],
+          (r) => {
+            const st = String(r.status || '').replace(/\s+/g, '').trim();
+            return st !== '미(미입력)' && st !== '미입력' && !/^(창|자|동|봉|진|현)$/.test(st);
+          }
+        );
+      } catch (err) {
+        if (isAuthError(err)) throw err;
+        console.warn('Audit missing-reason 2-step RPC query failed, falling back to full RPC:', err);
       }
-      if (statusMode === 'experience') {
-        return (query) => query.or('status.ilike.*체험*,status.eq.체,period.eq.사유');
+    }
+
+    if (statusMode === 'audit_withdrawn_after') {
+      if (studentIds.length === 0) return [];
+      try {
+        return await fetchStudentChunks(studentIds);
+      } catch (err) {
+        if (isAuthError(err)) throw err;
+        console.warn('Audit withdrawn-after RPC query failed, falling back to full RPC:', err);
       }
-      return null;
+    }
+
+    const singleStatusFilterMap = {
+      experience: (query) => query.or('status.ilike.*체험*,status.eq.체,period.eq.사유'),
+      audit_pending_missing: (query) => query.or('status.ilike.*미입력*'),
+      audit_approved_review: (query) => query.or('status.ilike.*인(*,status.ilike.*체험*,status.ilike.*공결*,status.eq.체,status.eq.인')
     };
 
-    const serverFilter = buildServerFilter();
+    const targetStatusFilter = banFilter && statusMode === 'experience'
+      ? null
+      : (singleStatusFilterMap[statusMode] || null);
+    const serverFilter = combineFilters(targetStatusFilter);
+
     if (serverFilter) {
       try {
         return banFilter

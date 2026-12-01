@@ -3802,15 +3802,19 @@ export const RollbookModel = {
 
   /**
    * 출결기록 오류점검:
-   * 원적학급 출석부에서 교시별 출결이 체크되어 있으나 사유가 누락되었거나
-   * 출결구분·사유가 미입력('미(미입력)') 상태인 일자별 오류를 집계
+   * 선택한 단일 점검 타겟(options.target)에 맞춰 오류를 빠르게 집중 집계
+   * - 'missing_reason' (기본): 출결구분은 체크되어 있으나 사유가 누락된 건
+   * - 'pending_missing': 출결구분·사유가 모두 미입력('미(미입력)')된 건
+   * - 'approved_review': 인(체험)·인(공결) 세부 분류 오분류/사유 누락 의심 건
+   * - 'withdrawn_after': 자퇴·전출·유예 변동일 이후 출결 기록 잔존 건
    */
   calculateAttendanceAuditErrors(allStudents, holidaysMap, overridesMap, registryMap = null, options = {}) {
+    const target = String(options.target || 'missing_reason').trim();
     const startDate = String(options.startDate || '2026-03-01').trim();
     const endDate = String(options.endDate || '2027-02-28').trim();
     const monthFilter = String(options.month || 'all').trim();
     const todayStr = String(options.todayStr || this.getTodayInfo().dateStr || '').trim();
-    const includeWithdrawn = !!options.includeWithdrawn;
+    const includeWithdrawn = target === 'withdrawn_after' ? true : !!options.includeWithdrawn;
 
     const {
       availableGrades,
@@ -3827,7 +3831,13 @@ export const RollbookModel = {
       includeWithdrawn
     });
 
-    const studentById = new Map(filteredStudents.map(st => [String(st.studentId || '').trim(), st]));
+    const studentSource = target === 'withdrawn_after'
+      ? (allStudents || []).filter(st =>
+          (String(options.grade || 'all') === 'all' || this.getStudentGrade(st) === String(options.grade)) &&
+          (String(options.ban || 'all') === 'all' || Number(st.ban) === Number(options.ban))
+        )
+      : filteredStudents;
+    const studentById = new Map(studentSource.map(st => [String(st.studentId || '').trim(), st]));
     const periodOrder = ['조', 1, 2, 3, 4, 5, 6, 7, '종'];
     const dayNames = ['일', '월', '화', '수', '목', '금', '토'];
     const isChangcheMarker = (raw) => /^(창|자|동|봉|진)$/.test(String(raw || '').trim());
@@ -3847,7 +3857,13 @@ export const RollbookModel = {
         const studentId = String(rec.studentId || String(rec.key || '').split('_')[2] || '').trim();
         const st = studentById.get(studentId);
         if (!st) return;
-        if (!this.isStudentEnrolledOnDate(st, dateStr)) return;
+
+        const isEnrolled = this.isStudentEnrolledOnDate(st, dateStr);
+        if (target === 'withdrawn_after') {
+          if (isEnrolled) return;
+        } else if (!isEnrolled) {
+          return;
+        }
 
         const rawStatus = String(rec.status || '').trim();
         if (!rawStatus || rawStatus === '출석' || rawStatus === '현' || isChangcheMarker(rawStatus)) return;
@@ -3880,8 +3896,6 @@ export const RollbookModel = {
 
     const rows = [];
     const affectedStudentSet = new Set();
-    let missingReasonCount = 0;
-    let pendingMissingCount = 0;
 
     groupedByStudentDate.forEach((group) => {
       const { student, date, sessionsByPeriod } = group;
@@ -3894,21 +3908,57 @@ export const RollbookModel = {
       const dailyReason = this.getDailyReason(student.studentId, date, overridesMap, registryMap);
 
       let errorType = '';
+      let errorLabel = '';
       let errorDetail = '';
       let targetSessions = sessions;
 
-      if (markedSessions.length > 0 && !dailyReason) {
+      if (target === 'missing_reason') {
+        if (markedSessions.length === 0 || dailyReason) return;
         errorType = 'missing_reason';
-        errorDetail = pendingSessions.length > 0
-          ? '교시별 출결이 체크되어 있으나 사유가 누락되었습니다. (미입력 교시 포함)'
-          : '교시별 출결이 체크되어 있으나 사유가 입력되어 있지 않습니다.';
-        targetSessions = sessions;
-        missingReasonCount += 1;
-      } else if (pendingSessions.length > 0) {
+        errorLabel = '사유 누락';
+        errorDetail = '교시별 출결 구분은 체크되어 있으나 사유가 입력되어 있지 않습니다.';
+        targetSessions = markedSessions;
+      } else if (target === 'pending_missing') {
+        if (pendingSessions.length === 0) return;
         errorType = 'pending_missing';
+        errorLabel = '구분·사유 미입력';
         errorDetail = '결시교시만 체크되고 출결구분·사유가 모두 미입력 상태입니다. (통계 제외)';
         targetSessions = pendingSessions;
-        pendingMissingCount += 1;
+      } else if (target === 'approved_review') {
+        const approvedSessions = markedSessions.filter(s =>
+          s.rawStatus.startsWith('인') || s.rawStatus.includes('체험') || s.rawStatus.includes('공결') || s.rawStatus === '체'
+        );
+        if (approvedSessions.length === 0) return;
+
+        const hasExperience = approvedSessions.some(s =>
+          s.rawStatus === '인(체험)' || s.rawStatus === '체' || s.rawStatus.includes('체험')
+        );
+        const hasGenericApproved = approvedSessions.some(s =>
+          s.rawStatus === '인(기타)' || s.rawStatus === '인' || s.rawStatus === '출석인정'
+        );
+
+        if (hasExperience && dailyReason && this.isUnapprovedPrepReason(dailyReason, true)) {
+          errorLabel = '미인정 사유 의심';
+          errorDetail = `인(체험)에 미인정성 사유('${dailyReason}')가 포함되어 있습니다.`;
+        } else if (hasExperience && dailyReason && this.isNonExperienceReason(dailyReason, student)) {
+          errorLabel = '공결 오분류 의심';
+          errorDetail = `인(체험)에 공결성 사유('${dailyReason}')가 기록되어 있습니다.`;
+        } else if (hasExperience && !dailyReason) {
+          errorLabel = '체험 사유 공란';
+          errorDetail = '인(체험)으로 체크되어 있으나 사유가 비어 있습니다.';
+        } else if (hasGenericApproved) {
+          errorLabel = '세부 구분 미확정';
+          errorDetail = `출석인정 세부 5종(생리·체험·공결·전염병·경조사)이 확정되지 않았습니다.${dailyReason ? ` (사유: ${dailyReason})` : ''}`;
+        } else {
+          return;
+        }
+        errorType = 'approved_review';
+        targetSessions = approvedSessions;
+      } else if (target === 'withdrawn_after') {
+        errorType = 'withdrawn_after';
+        errorLabel = '변동일 이후 기록';
+        errorDetail = `학적 변동(${student.pRemark || '제적/전출/자퇴'}) 이후 날짜에 출결 기록이 남아 있습니다.`;
+        targetSessions = sessions;
       } else {
         return;
       }
@@ -3940,7 +3990,9 @@ export const RollbookModel = {
         periodsLabel: targetSessions.map(s => s.period).join(','),
         periodCount: targetSessions.length,
         statusLabel: statusLabels.join(', '),
+        reason: dailyReason || '',
         errorType,
+        errorLabel,
         errorDetail
       });
     });
@@ -3953,6 +4005,7 @@ export const RollbookModel = {
     );
 
     return {
+      target,
       availableGrades,
       startDate,
       endDate,
@@ -3961,8 +4014,6 @@ export const RollbookModel = {
       includeWithdrawn,
       summary: {
         totalErrors: rows.length,
-        missingReasonCount,
-        pendingMissingCount,
         affectedStudentCount: affectedStudentSet.size,
         currentEnrolledCount: currentEnrolledStudents.length,
         withdrawnCount: withdrawnStudents.length,
