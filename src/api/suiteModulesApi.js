@@ -999,9 +999,13 @@ function mergeModulesWithDefaults(savedList, defaults) {
   for (const def of defaults) {
     const saved = savedMap.get(def.id)
     if (saved) {
+      const resolvedName = (def.id === 'rollbook' && (!saved.name || saved.name === '선택교과 출석관리'))
+        ? def.name
+        : (saved.name || def.name)
       result.push({
         ...def,
         ...saved,
+        name: resolvedName,
         secretAccessEnabled: !!(saved?.secretAccessEnabled ?? saved?.extraConfig?.secretAccessEnabled ?? def.secretAccessEnabled ?? false),
         secretAccessDate: saved?.secretAccessDate || saved?.extraConfig?.secretAccessDate || '',
         secretAccessExpireDate: saved?.secretAccessExpireDate || saved?.extraConfig?.secretAccessExpireDate || getIsoDateFromTimestamp(saved?.secretAccessExpiresAt || saved?.extraConfig?.secretAccessExpiresAt) || '',

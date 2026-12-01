@@ -834,10 +834,10 @@ export const RollbookModel = {
       }
     }
     if (registryMap) {
-      if (typeof statusFilterFn === 'function' && registryMap instanceof Map) {
+      if (registryMap instanceof Map) {
         for (const p of periods) {
           const regRec = registryMap.get(`${dateStr}_${p}_${studentId}`);
-          if (regRec && statusFilterFn(regRec.rawStatus) && regRec.record?.reason && String(regRec.record.reason).trim()) {
+          if (regRec && (!statusFilterFn || statusFilterFn(regRec.rawStatus)) && regRec.record?.reason && String(regRec.record.reason).trim()) {
             return String(regRec.record.reason).trim();
           }
         }
@@ -1222,7 +1222,7 @@ export const RollbookModel = {
         }
       }
 
-      const reasonMissingWarning = isApprovedCat && !reason && !inferredSource;
+      const reasonMissingWarning = !pendingMissingWarning && !reason;
 
       entries.push({
         date: dateStr,
@@ -1283,11 +1283,14 @@ export const RollbookModel = {
         });
       }
       if (e.matched && e.reasonMissingWarning) {
+        const isApprovedCat = this.isApprovedCsvCategory(e.catText);
         items.push({
           severity: 'warning',
           who,
           when: `${e.date} (${periodsLabel})`,
-          detail: `원본 구분 '${e.catText}'의 사유가 비어 있어 공결/체험 세부 분류 확인이 필요합니다. (현재 '${e.status}')`
+          detail: (isApprovedCat && !e.inferredSource)
+            ? `원본 구분 '${e.catText}'의 사유가 비어 있어 공결/체험 세부 분류 확인이 필요합니다. (현재 '${e.status}')`
+            : `원본 구분 '${e.catText || '-'}'의 사유가 비어 있습니다. 필요 시 사유를 확인해 주세요.`
         });
       }
       if (e.pendingMissingWarning || this.isPendingMissingAttendanceStatus(e.status)) {
@@ -3791,6 +3794,179 @@ export const RollbookModel = {
         retentionCount,
         nearCount,
         totalAbsenceDaysSum,
+        loadedOverridesInPeriod
+      },
+      rows
+    };
+  },
+
+  /**
+   * 출결기록 오류점검:
+   * 원적학급 출석부에서 교시별 출결이 체크되어 있으나 사유가 누락되었거나
+   * 출결구분·사유가 미입력('미(미입력)') 상태인 일자별 오류를 집계
+   */
+  calculateAttendanceAuditErrors(allStudents, holidaysMap, overridesMap, registryMap = null, options = {}) {
+    const startDate = String(options.startDate || '2026-03-01').trim();
+    const endDate = String(options.endDate || '2027-02-28').trim();
+    const monthFilter = String(options.month || 'all').trim();
+    const todayStr = String(options.todayStr || this.getTodayInfo().dateStr || '').trim();
+    const includeWithdrawn = !!options.includeWithdrawn;
+
+    const {
+      availableGrades,
+      periodStudents,
+      currentEnrolledStudents,
+      withdrawnStudents,
+      filteredStudents
+    } = this.filterEnrolledStudents(allStudents, {
+      grade: options.grade,
+      ban: options.ban,
+      startDate,
+      endDate,
+      todayStr,
+      includeWithdrawn
+    });
+
+    const studentById = new Map(filteredStudents.map(st => [String(st.studentId || '').trim(), st]));
+    const periodOrder = ['조', 1, 2, 3, 4, 5, 6, 7, '종'];
+    const dayNames = ['일', '월', '화', '수', '목', '금', '토'];
+    const isChangcheMarker = (raw) => /^(창|자|동|봉|진)$/.test(String(raw || '').trim());
+
+    let loadedOverridesInPeriod = 0;
+    const groupedByStudentDate = new Map();
+
+    if (overridesMap instanceof Map) {
+      overridesMap.forEach((rec) => {
+        if (!rec || !rec.date) return;
+        const dateStr = String(rec.date).trim();
+        if (dateStr < startDate || dateStr > endDate) return;
+        if (monthFilter !== 'all' && !dateStr.startsWith(`${monthFilter}-`)) return;
+
+        loadedOverridesInPeriod += 1;
+
+        const studentId = String(rec.studentId || String(rec.key || '').split('_')[2] || '').trim();
+        const st = studentById.get(studentId);
+        if (!st) return;
+        if (!this.isStudentEnrolledOnDate(st, dateStr)) return;
+
+        const rawStatus = String(rec.status || '').trim();
+        if (!rawStatus || rawStatus === '출석' || rawStatus === '현' || isChangcheMarker(rawStatus)) return;
+
+        const periodVal = (rec.period === '조' || rec.period === '종')
+          ? rec.period
+          : parseInt(rec.period, 10);
+        if (!periodOrder.includes(periodVal)) return;
+
+        const stGrade = this.getStudentGrade(st);
+        if (holidaysMap && (this.isHoliday(holidaysMap, dateStr, stGrade) || this.isPeriodCancelled(holidaysMap, dateStr, periodVal, stGrade))) {
+          return;
+        }
+
+        const groupKey = `${studentId}|${dateStr}`;
+        if (!groupedByStudentDate.has(groupKey)) {
+          groupedByStudentDate.set(groupKey, {
+            student: st,
+            date: dateStr,
+            sessionsByPeriod: new Map()
+          });
+        }
+        groupedByStudentDate.get(groupKey).sessionsByPeriod.set(periodVal, {
+          period: periodVal,
+          rawStatus,
+          isPendingMissing: this.isPendingMissingAttendanceStatus(rawStatus)
+        });
+      });
+    }
+
+    const rows = [];
+    const affectedStudentSet = new Set();
+    let missingReasonCount = 0;
+    let pendingMissingCount = 0;
+
+    groupedByStudentDate.forEach((group) => {
+      const { student, date, sessionsByPeriod } = group;
+      const sessions = Array.from(sessionsByPeriod.values())
+        .sort((a, b) => periodOrder.indexOf(a.period) - periodOrder.indexOf(b.period));
+      if (sessions.length === 0) return;
+
+      const markedSessions = sessions.filter(s => !s.isPendingMissing);
+      const pendingSessions = sessions.filter(s => s.isPendingMissing);
+      const dailyReason = this.getDailyReason(student.studentId, date, overridesMap, registryMap);
+
+      let errorType = '';
+      let errorDetail = '';
+      let targetSessions = sessions;
+
+      if (markedSessions.length > 0 && !dailyReason) {
+        errorType = 'missing_reason';
+        errorDetail = pendingSessions.length > 0
+          ? '교시별 출결이 체크되어 있으나 사유가 누락되었습니다. (미입력 교시 포함)'
+          : '교시별 출결이 체크되어 있으나 사유가 입력되어 있지 않습니다.';
+        targetSessions = sessions;
+        missingReasonCount += 1;
+      } else if (pendingSessions.length > 0) {
+        errorType = 'pending_missing';
+        errorDetail = '결시교시만 체크되고 출결구분·사유가 모두 미입력 상태입니다. (통계 제외)';
+        targetSessions = pendingSessions;
+        pendingMissingCount += 1;
+      } else {
+        return;
+      }
+
+      const dObj = new Date(`${date}T00:00:00`);
+      const dayOfWeek = !isNaN(dObj.getTime()) ? dayNames[dObj.getDay()] : '';
+      const statusCounts = new Map();
+      targetSessions.forEach(s => {
+        const label = s.isPendingMissing ? '미(미입력)' : (this.getStatusDisplayText(s.rawStatus) || s.rawStatus);
+        statusCounts.set(label, (statusCounts.get(label) || 0) + 1);
+      });
+      const statusLabels = Array.from(statusCounts.entries())
+        .sort((a, b) => b[1] - a[1])
+        .map(([label]) => label);
+
+      affectedStudentSet.add(student.studentId);
+      rows.push({
+        studentId: student.studentId,
+        grade: this.getStudentGrade(student),
+        ban: student.ban,
+        num: student.num,
+        name: student.name,
+        pRemark: student.pRemark || '',
+        isWithdrawn: !this.isStudentEnrolledOnDate(student, todayStr),
+        date,
+        month: date.slice(0, 7),
+        dayOfWeek,
+        periods: targetSessions.map(s => s.period),
+        periodsLabel: targetSessions.map(s => s.period).join(','),
+        periodCount: targetSessions.length,
+        statusLabel: statusLabels.join(', '),
+        errorType,
+        errorDetail
+      });
+    });
+
+    rows.sort((a, b) =>
+      b.date.localeCompare(a.date) ||
+      (Number(a.grade) - Number(b.grade)) ||
+      (Number(a.ban) - Number(b.ban)) ||
+      (Number(a.num) - Number(b.num))
+    );
+
+    return {
+      availableGrades,
+      startDate,
+      endDate,
+      monthFilter,
+      todayStr,
+      includeWithdrawn,
+      summary: {
+        totalErrors: rows.length,
+        missingReasonCount,
+        pendingMissingCount,
+        affectedStudentCount: affectedStudentSet.size,
+        currentEnrolledCount: currentEnrolledStudents.length,
+        withdrawnCount: withdrawnStudents.length,
+        totalWithWithdrawnCount: periodStudents.length,
         loadedOverridesInPeriod
       },
       rows

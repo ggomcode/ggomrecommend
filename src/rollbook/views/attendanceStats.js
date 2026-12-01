@@ -13,16 +13,20 @@ function formatDays(val) {
 /**
  * 출결 DB 조회 중 모달 또는 오류 배너 렌더링
  */
-function renderLoadingModalOrError(isLoading, loadError, startDate, endDate, description) {
+function renderLoadingModalOrError(isLoading, loadError, startDate, endDate, description, ban = 'all') {
   if (isLoading) {
+    const waitNotice = String(ban || 'all') === 'all'
+      ? '전체 학생 조회 시 데이터 양에 따라 시간이 오래 걸릴 수 있습니다. 완료될 때까지 화면을 닫지 말고 기다려 주세요.'
+      : '출결 데이터를 불러오는 동안 완료될 때까지 잠시만 기다려 주세요.';
     return `
       <div id="statsLoadingModal" class="no-print" role="dialog" aria-modal="true" aria-label="출결 DB 불러오는 중" style="position:fixed;inset:0;background:rgba(15,23,42,0.45);backdrop-filter:blur(2px);display:flex;align-items:center;justify-content:center;z-index:9999;padding:16px;">
-        <div style="background:#ffffff;border-radius:16px;padding:28px 34px;box-shadow:0 20px 45px rgba(15,23,42,0.25);border:1px solid #e2e8f0;max-width:380px;width:100%;display:flex;flex-direction:column;align-items:center;gap:14px;text-align:center;">
+        <div style="background:#ffffff;border-radius:16px;padding:28px 34px;box-shadow:0 20px 45px rgba(15,23,42,0.25);border:1px solid #e2e8f0;max-width:400px;width:100%;display:flex;flex-direction:column;align-items:center;gap:14px;text-align:center;">
           <div style="width:48px;height:48px;border:4px solid #e2e8f0;border-top-color:#0d9488;border-radius:50%;animation:spin 0.8s linear infinite;"></div>
           <div>
             <div style="font-size:15px;font-weight:800;color:#0f172a;margin-bottom:4px;">출결 DB를 불러오는 중입니다...</div>
             <div style="font-size:12.5px;color:#475569;font-weight:600;">${escapeHtml(startDate)} ~ ${escapeHtml(endDate)}</div>
             <div style="font-size:12px;color:#64748b;margin-top:4px;">${escapeHtml(description)}</div>
+            <div style="margin-top:10px;padding:8px 10px;border-radius:8px;background:#fffbeb;border:1px solid #fde68a;color:#92400e;font-size:11.5px;line-height:1.45;font-weight:600;">⏳ ${escapeHtml(waitNotice)}</div>
           </div>
         </div>
       </div>
@@ -66,7 +70,8 @@ export const AttendanceStatsView = {
       loadError,
       startDate,
       endDate,
-      '선택한 학급의 교외체험학습 내역을 집계하고 있습니다.'
+      '선택한 학급의 교외체험학습 내역을 집계하고 있습니다.',
+      options.ban
     );
 
     if (!hasQueried && !isLoading) {
@@ -337,7 +342,8 @@ export const AttendanceStatsView = {
       loadError,
       startDate,
       endDate,
-      '선택한 학급의 미인정 출결 내역을 집계하고 있습니다.'
+      '선택한 학급의 미인정 출결 내역을 집계하고 있습니다.',
+      options.ban
     );
 
     if (!hasQueried && !isLoading) {
@@ -585,6 +591,231 @@ export const AttendanceStatsView = {
         r.earlyLeaveCount,
         r.classSkippedCount,
         detailStr
+      ].map(esc).join(','));
+    });
+
+    return '\uFEFF' + lines.join('\r\n');
+  },
+
+  /**
+   * 출결기록 오류점검 화면 렌더링
+   * (교시별 출결 체크 후 사유 누락 / 구분·사유 미입력 기록 점검)
+   */
+  renderAudit(auditResult, options = {}) {
+    const statusFilter = options.statusFilter || 'all';
+    const isLoading = !!options.isLoading;
+    const loadError = String(options.loadError || '').trim();
+    const hasQueried = options.hasQueried !== false;
+
+    const { startDate, endDate, monthFilter, includeWithdrawn, summary, rows } = auditResult;
+    const periodLabel = monthFilter && monthFilter !== 'all'
+      ? `${monthFilter.replace('-', '년 ')}월 (${startDate} ~ ${endDate})`
+      : `전체 월 (${startDate} ~ ${endDate})`;
+
+    const visibleRows = (rows || []).filter(r => {
+      if (statusFilter === 'missing_reason') return r.errorType === 'missing_reason';
+      if (statusFilter === 'pending_missing') return r.errorType === 'pending_missing';
+      return true;
+    });
+
+    const loadingOrErrorHtml = renderLoadingModalOrError(
+      isLoading,
+      loadError,
+      startDate,
+      endDate,
+      '교시별 출결 기록과 사유 입력 여부를 점검하고 있습니다.',
+      options.ban
+    );
+
+    if (!hasQueried && !isLoading) {
+      return `
+        <div class="print-page a4-landscape stats-page">
+          <div class="page-header">
+            <div class="page-title-group">
+              <h2 class="page-title">🔎 출결기록 오류점검</h2>
+              <span class="page-period-tag">${escapeHtml(periodLabel)}</span>
+            </div>
+          </div>
+          ${loadingOrErrorHtml}
+          <div style="padding: 48px 20px; text-align: center; background: #f8fafc; border: 1px dashed #cbd5e1; border-radius: 12px; color: #475569;">
+            <div style="font-size: 28px; margin-bottom: 8px;">🔍</div>
+            <div style="font-size: 14px; font-weight: 700; color: #1e293b; margin-bottom: 4px;">학년·학급·조회 월을 선택한 뒤 <strong>[조회]</strong> 버튼을 눌러주세요.</div>
+            <div style="font-size: 12.5px; color: #64748b;">원적학급 출석부에 교시별 출결은 체크되어 있으나 사유가 누락된 기록을 찾아줍니다.</div>
+          </div>
+        </div>
+      `;
+    }
+
+    const headerNoticeHtml = `
+      <div class="stats-subtabs no-print">
+        <span class="stats-subtab-hint">
+          💡 원적학급 출석부 기준 <strong>교시별 출결 체크 후 사유가 비어 있는 기록</strong> 및 <strong>구분·사유 미입력(‘미’) 상태</strong>를 점검합니다. 각 행의 <strong>[사유 입력]</strong> 버튼으로 바로 보완할 수 있습니다.
+        </span>
+      </div>
+    `;
+
+    const kpiHtml = `
+      <div class="stats-kpi-grid">
+        <div class="kpi-card stats-kpi-card">
+          <div class="kpi-label">점검 결과 (전체 오류 ${summary.totalErrors}건)</div>
+          <div class="kpi-value" style="color:${summary.totalErrors > 0 ? '#b91c1c' : '#15803d'};">${summary.totalErrors} <span class="kpi-unit">건</span></div>
+          <div class="kpi-sub">해당 학생 <strong>${summary.affectedStudentCount}명</strong> · 조회 대상 ${summary.currentEnrolledCount}명${includeWithdrawn && summary.withdrawnCount > 0 ? ` (+제적 ${summary.withdrawnCount}명)` : ''} · DB ${(summary.loadedOverridesInPeriod || 0).toLocaleString()}건</div>
+        </div>
+        <div class="kpi-card stats-kpi-card ${summary.missingReasonCount > 0 ? 'kpi-alert kpi-absence' : ''} ${statusFilter === 'missing_reason' ? 'kpi-card-filter-active' : ''}">
+          <div class="kpi-label">사유 누락 오류 (교시 체크됨 · 사유 공란)</div>
+          <div class="stats-over-action-row">
+            <button
+              type="button"
+              class="stats-over-filter-btn ${statusFilter === 'missing_reason' ? 'active' : ''}"
+              data-stats-filter="missing_reason"
+              title="사유 누락 오류만 보기"
+            >
+              <span>사유 누락 ${summary.missingReasonCount}건</span>
+              <span class="stats-over-btn-tag">${statusFilter === 'missing_reason' ? '전체 보기 ✕' : '해당 오류만 ▸'}</span>
+            </button>
+          </div>
+          <div class="kpi-sub">구분·사유 모두 미입력(‘미’ 임시표시): <strong>${summary.pendingMissingCount}건</strong></div>
+        </div>
+      </div>
+    `;
+
+    const filterBarHtml = `
+      <div class="stats-table-toolbar no-print">
+        <div class="stats-filter-pills">
+          <button type="button" class="pill-btn stats-filter-btn ${statusFilter === 'all' ? 'active' : ''}" data-stats-filter="all">
+            전체 오류 (${summary.totalErrors}건)
+          </button>
+          <button type="button" class="pill-btn stats-filter-btn stats-filter-over ${statusFilter === 'missing_reason' ? 'active' : ''}" data-stats-filter="missing_reason">
+            사유 누락 (${summary.missingReasonCount}건)
+          </button>
+          <button type="button" class="pill-btn stats-filter-btn stats-filter-near ${statusFilter === 'pending_missing' ? 'active' : ''}" data-stats-filter="pending_missing">
+            구분·사유 미입력 (${summary.pendingMissingCount}건)
+          </button>
+        </div>
+        <div class="stats-toolbar-actions">
+          <label class="stats-withdrawn-toggle" title="자퇴·전출·유예 학생을 점검 대상에 포함합니다">
+            <input type="checkbox" id="statsIncludeWithdrawnChk" ${includeWithdrawn ? 'checked' : ''} />
+            <span>제적생 포함하기 (${summary.withdrawnCount}명)</span>
+          </label>
+          <button type="button" id="exportStatsCsvBtn" class="btn btn-secondary stats-export-btn">
+            📥 CSV 다운로드
+          </button>
+        </div>
+      </div>
+    `;
+
+    const bodyRowsHtml = visibleRows.length === 0
+      ? `<tr><td colspan="9" style="padding: 36px; color: ${summary.totalErrors === 0 ? '#15803d' : '#94a3b8'}; font-weight: 700;">${
+          summary.totalErrors === 0
+            ? '✅ 선택한 조건에서 교시별 출결 체크 후 사유가 누락되거나 미입력된 오류가 없습니다.'
+            : '선택한 오류 유형에 해당하는 항목이 없습니다.'
+        }</td></tr>`
+      : visibleRows.map((r, idx) => {
+          const isPending = r.errorType === 'pending_missing';
+          const typeBadge = isPending
+            ? '<span class="stats-badge stats-badge-near">⚠️ 구분·사유 미입력</span>'
+            : '<span class="stats-badge stats-badge-over">🚨 사유 누락</span>';
+          const withdrawnBadge = r.isWithdrawn ? '<span class="stats-withdrawn-badge" style="margin-left:4px;">제적</span>' : '';
+
+          return `
+            <tr class="${isPending ? 'row-near' : 'row-over'}">
+              <td>${idx + 1}</td>
+              <td>${escapeHtml(`${r.grade}학년 ${r.ban}반`)}</td>
+              <td class="col-id-num">${r.num}번 <span style="color:#64748b;font-size:11px;">(${escapeHtml(r.studentId)})</span></td>
+              <td class="col-name"><strong>${escapeHtml(r.name)}</strong>${withdrawnBadge}</td>
+              <td>${escapeHtml(r.date)}${r.dayOfWeek ? ` <span style="color:#64748b;">(${escapeHtml(r.dayOfWeek)})</span>` : ''}</td>
+              <td><strong>${escapeHtml(r.periodsLabel)}</strong> <span style="color:#64748b;font-size:11px;">(${r.periodCount}교시)</span></td>
+              <td><span class="stats-detail-status">${escapeHtml(r.statusLabel)}</span></td>
+              <td title="${escapeHtml(r.errorDetail)}">${typeBadge}</td>
+              <td class="no-print" style="white-space:nowrap;">
+                <button type="button"
+                  class="btn btn-secondary"
+                  data-action="audit-edit-reason"
+                  data-student-id="${escapeHtml(r.studentId)}"
+                  data-ban="${escapeHtml(String(r.ban))}"
+                  data-num="${escapeHtml(String(r.num))}"
+                  data-name="${escapeHtml(r.name)}"
+                  data-date="${escapeHtml(r.date)}"
+                  style="padding: 3px 8px; font-size: 11px; margin-right: 4px;"
+                  title="해당 일자 사유 입력 모달 열기">✏️ 사유 입력</button>
+                <button type="button"
+                  class="btn btn-secondary"
+                  data-action="audit-goto-homeroom"
+                  data-ban="${escapeHtml(String(r.ban))}"
+                  data-date="${escapeHtml(r.date)}"
+                  style="padding: 3px 8px; font-size: 11px;"
+                  title="해당 반·주차 원적학급 출석부로 이동">🏫 출석부</button>
+              </td>
+            </tr>
+          `;
+        }).join('');
+
+    return `
+      <div class="print-page a4-landscape stats-page">
+        <div class="page-header">
+          <div class="page-title-group">
+            <h2 class="page-title">🔎 출석 통계 · 출결기록 오류점검</h2>
+            <span class="page-period-tag">${escapeHtml(periodLabel)}</span>
+          </div>
+          <div class="page-meta">
+            <span class="meta-item">오류 <strong>${summary.totalErrors}건</strong> (${summary.affectedStudentCount}명)</span>
+            <span class="meta-item print-timestamp"></span>
+          </div>
+        </div>
+
+        ${loadingOrErrorHtml}
+        ${headerNoticeHtml}
+        ${kpiHtml}
+        ${filterBarHtml}
+
+        <div class="stats-table-wrap">
+          <table class="stats-table">
+            <thead>
+              <tr>
+                <th>연번</th>
+                <th>학년·학급</th>
+                <th>번호·학번</th>
+                <th>성명</th>
+                <th>일자</th>
+                <th>체크 교시</th>
+                <th>출결 상태</th>
+                <th>오류 유형</th>
+                <th class="no-print">조치</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${bodyRowsHtml}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `;
+  },
+
+  /**
+   * 출결기록 오류점검 결과를 엑셀 호환 CSV 문자열로 변환
+   */
+  toAuditCsv(auditResult) {
+    const headers = ['연번', '학년', '반', '번호', '학번', '성명', '일자', '요일', '체크교시', '교시수', '출결상태', '오류유형', '오류설명'];
+    const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const lines = [headers.map(esc).join(',')];
+
+    (auditResult?.rows || []).forEach((r, idx) => {
+      const typeLabel = r.errorType === 'pending_missing' ? '구분·사유 미입력' : '사유 누락';
+      lines.push([
+        idx + 1,
+        r.grade,
+        r.ban,
+        r.num,
+        r.studentId,
+        r.name,
+        r.date,
+        r.dayOfWeek,
+        r.periodsLabel,
+        r.periodCount,
+        r.statusLabel,
+        typeLabel,
+        r.errorDetail
       ].map(esc).join(','));
     });
 
