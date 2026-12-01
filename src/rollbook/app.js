@@ -45,7 +45,15 @@ class App {
       absenceRegistryRecords: [],
       registryMap: new Map(),
       allStudents: [],
-      holidaysMap: { fullDayEvents: {}, periodOverrides: {} },
+      holidaysMap: {
+        fullDayEvents: {},
+        schoolEvents: {},
+        nonSchoolHolidays: {},
+        fullDayClassRules: {},
+        lunchOverrides: {},
+        periodOverrides: {},
+        hasExplicitHolidayCol: false
+      },
       calendarEvents: initialCalendarEvents,
       selectedAcademicYear: autoAcademicYear,
       selectedSemester: this.autoSemester,
@@ -141,7 +149,9 @@ class App {
       const holRows = SheetAPI.parseCsv(holidaysCsv);
 
       this.state.allStudents = RollbookModel.parseAttendanceData(attRows);
-      this.state.holidaysMap = RollbookModel.parseHolidaysData(holRows);
+      const detectedGrades = Array.from(new Set((this.state.allStudents || []).map(st => RollbookModel.getStudentGrade(st))));
+      const activeGrade = detectedGrades.length === 1 ? detectedGrades[0] : '3';
+      this.state.holidaysMap = RollbookModel.parseHolidaysData(holRows, activeGrade);
       this.syncWeeksWithHolidays();
       this.state.attendanceOverrides = RollbookModel.parseSupabaseRecords(attendanceRecords || []);
       if (Number(experienceLimitDays) > 0) {
@@ -163,7 +173,9 @@ class App {
             this._lastAttendanceCsv = fresh.attendanceCsv;
             this._lastHolidaysCsv = fresh.holidaysCsv;
             this.state.allStudents = RollbookModel.parseAttendanceData(SheetAPI.parseCsv(fresh.attendanceCsv));
-            this.state.holidaysMap = RollbookModel.parseHolidaysData(SheetAPI.parseCsv(fresh.holidaysCsv));
+            const bgGrades = Array.from(new Set((this.state.allStudents || []).map(st => RollbookModel.getStudentGrade(st))));
+            const bgActiveGrade = bgGrades.length === 1 ? bgGrades[0] : '3';
+            this.state.holidaysMap = RollbookModel.parseHolidaysData(SheetAPI.parseCsv(fresh.holidaysCsv), bgActiveGrade);
             this.syncWeeksWithHolidays();
             this.updateStatusIndicator();
             this.renderControls();

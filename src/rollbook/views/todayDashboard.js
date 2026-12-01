@@ -19,7 +19,10 @@ export const TodayDashboardView = {
     const showSpecialStudents = !!options.showSpecialStudents;
 
     // Check full day holiday / event
-    const fullDayEvent = holidaysMap.fullDayEvents[dateStr];
+    const fullDayEvent = (holidaysMap.nonSchoolHolidays && holidaysMap.nonSchoolHolidays[dateStr])
+      || (holidaysMap.schoolEvents && holidaysMap.schoolEvents[dateStr])
+      || (holidaysMap.fullDayEvents && holidaysMap.fullDayEvents[dateStr])
+      || '';
 
     const enrolledStudents = allStudents.filter(st => RollbookModel.isStudentEnrolledOnDate(st, dateStr));
     const totalStudents = enrolledStudents.length;

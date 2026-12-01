@@ -67,7 +67,10 @@ export const LunchCalendarView = {
       const dateStr = `${yyyy}-${mm}-${dd}`;
 
       const isWeekend = (dayOfWeekIdx === 0 || dayOfWeekIdx === 6);
-      const holidayEvent = holidaysMap.fullDayEvents[dateStr] || '';
+      const holidayEvent = (holidaysMap.nonSchoolHolidays && holidaysMap.nonSchoolHolidays[dateStr])
+        || (holidaysMap.schoolEvents && holidaysMap.schoolEvents[dateStr])
+        || (holidaysMap.fullDayEvents && holidaysMap.fullDayEvents[dateStr])
+        || '';
       const isGraduation = (dateStr === AcademicConfig.graduationDate);
 
       let lunchCount = 0;
@@ -75,8 +78,14 @@ export const LunchCalendarView = {
       let isNoLunch = isWeekend;
 
       if (!isWeekend) {
-        // Check if this event means no lunch
-        if (holidayEvent && this._isNoLunchEvent(holidayEvent)) {
+        // 1. E열(비등교 공휴일·휴업일)은 무조건 급식 제외
+        if (RollbookModel.isNonSchoolHoliday(holidaysMap, dateStr)) {
+          isNoLunch = true;
+        } else if (holidaysMap.lunchOverrides && typeof holidaysMap.lunchOverrides[dateStr] === 'boolean') {
+          // 2. F열(급식 O/X)이 명시된 경우 우선 적용
+          isNoLunch = !holidaysMap.lunchOverrides[dateStr];
+        } else if (holidayEvent && this._isNoLunchEvent(holidayEvent)) {
+          // 3. F열 미입력 시 기존 키워드 기준 보조 판정 (정기시험 등)
           isNoLunch = true;
         }
 

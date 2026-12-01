@@ -121,10 +121,15 @@ export const MovingRollbookView = {
    * Render a single period column (단)
    */
   renderPeriodColumn(roster, dayInfo, options = {}) {
-    const isWednesdayChangche = (dayInfo.dayOfWeek === '수' && (roster.periodNum === 5 || roster.periodNum === 6));
+    const isWednesdayChangche = roster.scheduleKey
+      ? /^수[56]$/.test(roster.scheduleKey)
+      : (dayInfo.dayOfWeek === '수' && (roster.periodNum === 5 || roster.periodNum === 6));
     const isHoliday = roster.status === 'holiday';
+    const isEvent = roster.status === 'event';
     const isCancelled = roster.status === 'cancelled';
     const isActivity = roster.status === 'activity';
+    const isHomeroom = roster.status === 'homeroom';
+    const isExam = roster.status === 'exam';
     const showSpecialStudents = !!options.showSpecialStudents;
 
     // Header title
@@ -134,19 +139,55 @@ export const MovingRollbookView = {
     if (roster.isSwap) {
       headerTitle += ` [${escapeHtml(roster.scheduleKey || '')} 수업]`;
     }
-
-    if (isWednesdayChangche) {
-      subTitle = '창의적 체험활동 (원적학급)';
-    } else if (isHoliday) {
-      subTitle = `공휴일/행사: ${escapeHtml(roster.title || '')}`;
-    } else if (isCancelled) {
-      subTitle = escapeHtml(roster.title || '단축/휴강');
-    } else if (isActivity) {
-      subTitle = escapeHtml(roster.title || '행사');
+    if (roster.eventName && roster.status === 'normal') {
+      headerTitle += ` · ${escapeHtml(roster.eventName)}`;
     }
 
-    // If holiday or cancelled, display shaded notification banner
-    if (isHoliday || isCancelled) {
+    if (isHoliday) {
+      subTitle = `휴일: ${escapeHtml(roster.title || '')}`;
+    } else if (isEvent) {
+      subTitle = `교내 행사: ${escapeHtml(roster.title || '')}`;
+    } else if (isHomeroom) {
+      const hrLabel = roster.isExam
+        ? `원적학급(${escapeHtml(roster.title || '시험')})`
+        : (roster.changcheCategory
+          ? `원적학급(${escapeHtml(roster.changcheCategory)}활동)`
+          : (roster.isSwap && roster.scheduleKey
+            ? `원적학급 수업 (${escapeHtml(roster.scheduleKey)} 시간표)`
+            : '원적학급 수업'));
+      subTitle = roster.eventName
+        ? `${escapeHtml(roster.eventName)} · ${hrLabel}`
+        : hrLabel;
+    } else if (isExam) {
+      const examTitle = escapeHtml(roster.title || '시험');
+      subTitle = (roster.eventName && roster.eventName !== roster.title)
+        ? `${escapeHtml(roster.eventName)} · ${examTitle}`
+        : examTitle;
+    } else if (isCancelled) {
+      subTitle = (roster.eventName && roster.eventName !== roster.title)
+        ? `${escapeHtml(roster.eventName)} · ${escapeHtml(roster.title || '수업 없음')}`
+        : escapeHtml(roster.title || '단축/휴강');
+    } else if (isActivity) {
+      const actTitle = escapeHtml(roster.title || '행사');
+      subTitle = (roster.eventName && roster.eventName !== roster.title)
+        ? `${escapeHtml(roster.eventName)} · ${actTitle}`
+        : actTitle;
+    } else if (isWednesdayChangche) {
+      subTitle = '창의적 체험활동 (원적학급)';
+    }
+
+    // If holiday, full-day non-moving event, activity, homeroom, exam, or cancelled, display shaded notification banner
+    if (isHoliday || isCancelled || isEvent || isActivity || isHomeroom || isExam) {
+      const specialIcon = isHoliday
+        ? TAEGEUKGI_SVG
+        : (isCancelled ? '⏱️' : (isHomeroom ? '🏫' : (isExam ? '📝' : '📌')));
+      const subText = isHomeroom
+        ? (roster.isExam
+          ? '원적학급에서 시험이 진행됩니다. (이동수업 없음)'
+          : '원적학급에서 수업을 진행합니다. (이동수업 없음)')
+        : (isExam
+          ? '정규 교과 이동수업 없이 시험이 진행됩니다.'
+          : '출석 체크 대상 수업이 없습니다.');
       return `
         <div class="period-column special-column">
           <div class="period-col-header">
@@ -154,9 +195,9 @@ export const MovingRollbookView = {
             <div class="period-col-sub">${subTitle}</div>
           </div>
           <div class="special-period-message">
-            <div class="special-icon">${isHoliday ? TAEGEUKGI_SVG : '⏱️'}</div>
+            <div class="special-icon">${specialIcon}</div>
             <div class="special-text">${subTitle}</div>
-            <div class="special-subtext">출석 체크 대상 수업이 없습니다.</div>
+            <div class="special-subtext">${subText}</div>
           </div>
         </div>
       `;

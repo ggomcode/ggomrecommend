@@ -90,11 +90,31 @@ export const HomeroomRollbookView = {
     daySpecs.forEach((spec, dIdx) => {
       const isLastDay = (dIdx === daySpecs.length - 1);
       const dayEndClass = isLastDay ? 'col-day-end' : '';
-      const fullDayEvent = (holidaysMap && holidaysMap.fullDayEvents && holidaysMap.fullDayEvents[spec.dateStr])
+      const holidayLabel = (holidaysMap?.nonSchoolHolidays && holidaysMap.nonSchoolHolidays[spec.dateStr])
+        ? String(holidaysMap.nonSchoolHolidays[spec.dateStr]).trim()
+        : '';
+      const schoolEventLabel = (holidaysMap?.schoolEvents && holidaysMap.schoolEvents[spec.dateStr])
+        ? String(holidaysMap.schoolEvents[spec.dateStr]).trim()
+        : '';
+      const legacyLabel = (holidaysMap?.fullDayEvents && holidaysMap.fullDayEvents[spec.dateStr])
         ? String(holidaysMap.fullDayEvents[spec.dateStr]).trim()
         : '';
-      const eventBadgeHtml = fullDayEvent
-        ? ` <span style="font-size:10px;font-weight:700;color:${RollbookModel.isNonSchoolHoliday(holidaysMap, spec.dateStr) ? '#b91c1c' : '#0f766e'};">(${escapeHtml(fullDayEvent)})</span>`
+      let periodEventLabel = '';
+      if (!holidayLabel && !schoolEventLabel && !legacyLabel && holidaysMap?.periodOverrides) {
+        const prefix = `${spec.dateStr}.`;
+        for (const [k, ov] of Object.entries(holidaysMap.periodOverrides)) {
+          if (k.startsWith(prefix) && ov && ov.eventName) {
+            periodEventLabel = String(ov.eventName).trim();
+            break;
+          }
+        }
+      }
+      const hasHomeroomRule = (holidaysMap?.fullDayClassRules?.[spec.dateStr]?.mode === 'homeroom')
+        || Object.entries(holidaysMap?.periodOverrides || {}).some(([k, ov]) => k.startsWith(`${spec.dateStr}.`) && ov?.type === 'homeroom');
+      const displayEvent = holidayLabel || schoolEventLabel || legacyLabel || periodEventLabel || (hasHomeroomRule ? '원적학급 수업' : '');
+      const isNonSchool = RollbookModel.isNonSchoolHoliday(holidaysMap, spec.dateStr);
+      const eventBadgeHtml = displayEvent
+        ? ` <span style="font-size:10px;font-weight:700;color:${isNonSchool ? '#b91c1c' : '#0f766e'};">(${escapeHtml(displayEvent)})</span>`
         : '';
 
       headerTopRow += `
@@ -145,6 +165,15 @@ export const HomeroomRollbookView = {
 
           let status = null;
 
+          const pOverride = (typeof p === 'number' && holidaysMap?.periodOverrides)
+            ? holidaysMap.periodOverrides[`${dayInfo.dateStr}.${p}교시`]
+            : null;
+          const fdRule = holidaysMap?.fullDayClassRules ? holidaysMap.fullDayClassRules[dayInfo.dateStr] : null;
+          const isWedChangcheOverridden = spec.day === '수' && (p === 5 || p === 6) && (
+            (pOverride && (pOverride.type === 'swap' || pOverride.type === 'normal' || (pOverride.type === 'homeroom' && pOverride.scheduleKey && !/^수[56]$/.test(pOverride.scheduleKey))))
+            || (!pOverride && fdRule && (fdRule.mode === 'swap_day' || (fdRule.mode === 'homeroom' && fdRule.swapDay && fdRule.swapDay !== '수')))
+          );
+
           if (isHoliday) {
             cellText = '-';
           } else if (p === '조' || p === '종') {
@@ -158,7 +187,7 @@ export const HomeroomRollbookView = {
             isOverridden = status.isOverridden;
             overrideCat = status.category || '';
             if (status.docSubmitted) isDocSubmitted = 'doc-submitted';
-          } else if (spec.day === '수' && (p === 5 || p === 6)) {
+          } else if (spec.day === '수' && (p === 5 || p === 6) && !isWedChangcheOverridden) {
             const origStatus = RollbookModel.getStudentPeriodStatus(st, spec.day, p, dayInfo.dateStr, showSpecialStudents);
             status = RollbookModel.getEffectiveStudentPeriodStatus(st, spec.day, p, dayInfo.dateStr, showSpecialStudents, overridesMap, registryMap);
 

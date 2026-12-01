@@ -185,66 +185,453 @@ export const RollbookModel = {
 
   /**
    * '행사및휴일' 중 실제 비등교 공휴일·휴업일 여부 판정
-   * (전국연합학력평가·앨범촬영·정기시험 등 교과수업만 없는 등교 행사일은 false)
+   * - 휴일 컬럼 분리 시트(hasExplicitHolidayCol): nonSchoolHolidays[dateStr] 존재 여부로 정확 판정
+   * - 구형 2컬럼 시트 호환: fullDayEvents 키워드 기반 판정
+   * - grade 지정 시 byGrade[grade] 우선 참조
    */
-  isNonSchoolHoliday(holidaysMap, dateStr) {
-    const ev = holidaysMap && holidaysMap.fullDayEvents ? String(holidaysMap.fullDayEvents[dateStr] || '').trim() : '';
+  isNonSchoolHoliday(holidaysMap, dateStr, grade = null) {
+    if (!holidaysMap || !dateStr) return false;
+    const gStr = grade ? String(grade).trim() : '';
+    const bucket = (gStr && holidaysMap.byGrade && holidaysMap.byGrade[gStr]) ? holidaysMap.byGrade[gStr] : holidaysMap;
+    if (holidaysMap.hasExplicitHolidayCol) {
+      return Boolean(bucket.nonSchoolHolidays && String(bucket.nonSchoolHolidays[dateStr] || '').trim());
+    }
+    if (bucket.nonSchoolHolidays && String(bucket.nonSchoolHolidays[dateStr] || '').trim()) {
+      return true;
+    }
+    const ev = bucket.fullDayEvents ? String(bucket.fullDayEvents[dateStr] || '').trim() : '';
     if (!ev) return false;
     const norm = ev.replace(/\s+/g, '');
     return AcademicConfig.nonSchoolHolidayKeywords.some(kw => norm.includes(kw));
   },
 
   /**
-   * Parse '행사및휴일' sheet CSV
+   * C열 학년 문자열 파싱 ('', '전체', '전학년', '3', '1,2', '1·2', '1~3' 등)
    */
-  parseHolidaysData(csvRows) {
-    const fullDayEvents = {};   // 'YYYY-MM-DD' -> event name (e.g. '추석연휴')
-    const periodOverrides = {}; // 'YYYY-MM-DD.N교시' -> { type: 'cancelled'|'swap'|'activity', value: '...' }
+  _parseHolidayGrades(rawGrade) {
+    const s = String(rawGrade || '').replace(/\s+/g, '').trim();
+    if (!s || /^(전체|전학년|모두|all)$/i.test(s)) return ['1', '2', '3'];
+    const grades = new Set();
+    const rangeMatch = s.match(/^([1-3])(?:학년)?[~-]([1-3])(?:학년)?$/);
+    if (rangeMatch) {
+      const lo = Math.min(Number(rangeMatch[1]), Number(rangeMatch[2]));
+      const hi = Math.max(Number(rangeMatch[1]), Number(rangeMatch[2]));
+      for (let g = lo; g <= hi; g++) grades.add(String(g));
+    } else {
+      const matches = s.match(/[1-3]/g);
+      if (matches) matches.forEach(g => grades.add(g));
+    }
+    return grades.size > 0 ? Array.from(grades) : ['1', '2', '3'];
+  },
+
+  /**
+   * 날짜 문자열 정규화 (Google gviz Date(y,m,d) 및 YYYY.M.D / YYYY-MM-DD 지원)
+   */
+  _normalizeHolidayDateStr(raw) {
+    const s = String(raw || '').trim();
+    if (!s) return '';
+    // Google Visualization API date cell: Date(2026,9,20) -> month is 0-indexed!
+    const gvizMatch = s.match(/^Date\(\s*(\d{4})\s*,\s*(\d{1,2})\s*,\s*(\d{1,2})/i);
+    if (gvizMatch) {
+      const y = gvizMatch[1];
+      const m = String(parseInt(gvizMatch[2], 10) + 1).padStart(2, '0');
+      const d = String(parseInt(gvizMatch[3], 10)).padStart(2, '0');
+      return `${y}-${m}-${d}`;
+    }
+    const dateMatch = s.match(/^(\d{4})\s*[./-]\s*(\d{1,2})\s*[./-]\s*(\d{1,2})\.?$/);
+    if (dateMatch) {
+      return `${dateMatch[1]}-${dateMatch[2].padStart(2, '0')}-${dateMatch[3].padStart(2, '0')}`;
+    }
+    return '';
+  },
+
+  /**
+   * B열 교시 문자열 파싱 ('', '1', '1교시', '1~4', '5-7교시', '1,2' 등)
+   */
+  _parseHolidayPeriods(raw) {
+    const s = String(raw || '').replace(/\s+/g, '').trim();
+    if (!s || s === '종일' || s === '전일') return null;
+
+    const periods = [];
+    const tokens = s.split(',').filter(Boolean);
+    for (const tok of tokens) {
+      const rangeMatch = tok.match(/^(\d)(?:교시)?[~-](\d)(?:교시)?$/);
+      if (rangeMatch) {
+        const start = parseInt(rangeMatch[1], 10);
+        const end = parseInt(rangeMatch[2], 10);
+        const lo = Math.min(start, end);
+        const hi = Math.max(start, end);
+        for (let p = lo; p <= hi; p++) {
+          if (p >= 1 && p <= 7 && !periods.includes(p)) periods.push(p);
+        }
+        continue;
+      }
+      const singleMatch = tok.match(/^(\d)(?:교시)?$/);
+      if (singleMatch) {
+        const p = parseInt(singleMatch[1], 10);
+        if (p >= 1 && p <= 7 && !periods.includes(p)) periods.push(p);
+      }
+    }
+    return periods.length > 0 ? periods : null;
+  },
+
+  /**
+   * Parse '행사및휴일' sheet CSV
+   * - 8컬럼(표준): A(날짜) | B(요일) | C(학년) | D(교시) | E(행사) | F(창체/변경수업) | G(휴일) | H(급식)
+   * - 7컬럼(학년 없음): A(날짜) | B(요일) | C(교시) | D(행사) | E(창체/변경수업) | F(휴일) | G(급식)
+   * - 6컬럼(요일·학년 없음): A(날짜) | B(교시) | C(행사) | D(창체/변경수업) | E(휴일) | F(급식)
+   * - 구형 2컬럼 호환: A(날짜 또는 날짜.N교시) | B(행사/휴일 또는 금1/자율)
+   */
+  parseHolidaysData(csvRows, targetGrade = '3') {
+    const activeGrade = ['1', '2', '3'].includes(String(targetGrade || '')) ? String(targetGrade) : '3';
+    const createEmptyBucket = () => ({
+      fullDayEvents: {},      // 'YYYY-MM-DD' -> 표시용 명칭(휴일 또는 종일 행사명)
+      schoolEvents: {},       // 'YYYY-MM-DD' -> 종일 행사명 (등교일)
+      nonSchoolHolidays: {},  // 'YYYY-MM-DD' -> 휴일명 (비등교 휴업일·공휴일)
+      fullDayClassRules: {},  // 'YYYY-MM-DD' -> { mode: 'normal'|'cancelled'|'swap_day'|'activity', value, eventName, changcheCategory }
+      lunchOverrides: {},     // 'YYYY-MM-DD' -> boolean (급식 O/X 명시 시)
+      periodOverrides: {}     // 'YYYY-MM-DD.N교시' -> { type: 'cancelled'|'swap'|'activity'|'normal', value, eventName, changcheCategory }
+    });
+
+    const byGrade = {
+      '1': createEmptyBucket(),
+      '2': createEmptyBucket(),
+      '3': createEmptyBucket()
+    };
 
     if (!csvRows || csvRows.length < 2) {
-      return { fullDayEvents, periodOverrides };
+      return {
+        ...createEmptyBucket(),
+        targetGrade: activeGrade,
+        byGrade,
+        hasExplicitHolidayCol: false
+      };
     }
 
-    // Row 1 onwards (skip header row 0)
+    const headerCells = (csvRows[0] || []).map(h => String(h || '').replace(/\s+/g, '').trim());
+    const hasDayOfWeekHeader = !!(headerCells[1] && headerCells[1].includes('요일'));
+    const hasGradeHeader = headerCells.some((h, idx) => idx >= 1 && idx <= 3 && (h === '학년' || h.includes('대상학년') || h.includes('학년')));
+    const hasHeaderPeriodCol = headerCells.some((h, idx) => idx >= 1 && idx <= 3 && (h === '교시' || h.startsWith('교시') || h.includes('대상교시')));
+    const hasPlacementHeader = headerCells.some((h, idx) => idx >= 3 && (h.includes('원적') || h.includes('선택') || h.includes('구분') || h.includes('수업방식') || h.includes('운영방식') || h.includes('학급구분')));
+    const hasMultiColHeader = hasDayOfWeekHeader
+      || hasGradeHeader
+      || hasHeaderPeriodCol
+      || hasPlacementHeader
+      || headerCells.some((h, idx) => idx >= 2 && (h.includes('교시') || h.includes('행사') || h.includes('창체') || h.includes('수업') || h.includes('휴일') || h.includes('급식')));
+
+    let hasMultiColData = false;
+    let hasDayOfWeekData = false;
+    let hasGradeData = false;
+    let hasPlacementData = false;
+    for (let r = 1; r < csvRows.length; r++) {
+      const row = csvRows[r] || [];
+      if (row.slice(2).some(cell => String(cell || '').trim() !== '')) {
+        hasMultiColData = true;
+      }
+      if (row.slice(7).some(cell => String(cell || '').trim() !== '')) {
+        hasGradeData = true;
+      }
+      if (row.slice(8).some(cell => String(cell || '').trim() !== '')) {
+        hasPlacementData = true;
+      }
+      const colB = String(row[1] || '').trim();
+      if (colB && /^[일월화수목금토](?:요일)?$/.test(colB) && this._normalizeHolidayDateStr(row[0])) {
+        hasDayOfWeekData = true;
+        hasMultiColData = true;
+      }
+      if (colB && (/^(\d)(?:교시)?(?:[~-](\d)(?:교시)?)?$/.test(colB) || colB === '종일' || colB === '전일')) {
+        if (this._normalizeHolidayDateStr(row[0])) {
+          hasMultiColData = true;
+        }
+      }
+      const colC = String(row[2] || '').replace(/\s+/g, '').trim();
+      if (colC && (/^(?:전학년|전체|[1-3](?:[,·/][1-3])+|[1-3]학년|[1-3][~-][1-3])$/.test(colC)) && this._normalizeHolidayDateStr(row[0])) {
+        hasGradeData = true;
+      }
+      if (row.some((cell, idx) => idx >= 4 && /^(?:원적|원적학급|담임|담임반|선택|선택학급|선택과목)$/.test(String(cell || '').replace(/\s+/g, '').trim()))) {
+        hasPlacementData = true;
+      }
+    }
+
+    const isMultiCol = hasMultiColHeader || hasMultiColData;
+    const isCancelledMark = (v) => /^(없음|수업없음|휴강|단축|X|×|✕|✖|Ｘ)$/i.test(String(v || '').replace(/\s+/g, '').trim());
+
+    if (!isMultiCol) {
+      // 구형 2컬럼 포맷 호환 처리
+      const legacyBucket = createEmptyBucket();
+      for (let r = 1; r < csvRows.length; r++) {
+        const row = csvRows[r];
+        if (!row || row.length < 1) continue;
+
+        const a = String(row[0] || '').trim();
+        const b = String(row[1] || '').trim();
+        if (!a) continue;
+
+        const periodMatch = a.match(/^(\d{4})[./-](\d{1,2})[./-](\d{1,2})\.(\d)교시$/);
+        if (periodMatch) {
+          const dateKey = `${periodMatch[1]}-${periodMatch[2].padStart(2, '0')}-${periodMatch[3].padStart(2, '0')}`;
+          const periodNum = parseInt(periodMatch[4], 10);
+          const key = `${dateKey}.${periodNum}교시`;
+
+          if (!b || isCancelledMark(b)) {
+            legacyBucket.periodOverrides[key] = { type: 'cancelled', value: '수업 없음', eventName: '' };
+          } else if (/^[월화수목금][1-7]$/.test(b)) {
+            legacyBucket.periodOverrides[key] = { type: 'swap', value: b, eventName: '' };
+          } else {
+            legacyBucket.periodOverrides[key] = { type: 'activity', value: b, eventName: b };
+          }
+          continue;
+        }
+
+        const dateKey = this._normalizeHolidayDateStr(a);
+        if (dateKey && b) {
+          legacyBucket.fullDayEvents[dateKey] = b;
+          const norm = b.replace(/\s+/g, '');
+          if (AcademicConfig.nonSchoolHolidayKeywords.some(kw => norm.includes(kw))) {
+            legacyBucket.nonSchoolHolidays[dateKey] = b;
+          } else {
+            legacyBucket.schoolEvents[dateKey] = b;
+          }
+        }
+      }
+
+      ['1', '2', '3'].forEach(g => {
+        byGrade[g] = {
+          fullDayEvents: { ...legacyBucket.fullDayEvents },
+          schoolEvents: { ...legacyBucket.schoolEvents },
+          nonSchoolHolidays: { ...legacyBucket.nonSchoolHolidays },
+          fullDayClassRules: { ...legacyBucket.fullDayClassRules },
+          lunchOverrides: { ...legacyBucket.lunchOverrides },
+          periodOverrides: { ...legacyBucket.periodOverrides }
+        };
+      });
+
+      return {
+        ...legacyBucket,
+        targetGrade: activeGrade,
+        byGrade,
+        hasExplicitHolidayCol: false
+      };
+    }
+
+    // 신형 다중컬럼 인덱스 매핑
+    // - 9컬럼(요일+학년+원적/선택): A(날짜=0), B(요일=1), C(학년=2), D(교시=3), E(행사=4), F(창체/변경수업=5), G(원적/선택=6), H(휴일=7), I(급식=8)
+    // - 8컬럼(요일+학년):           A(날짜=0), B(요일=1), C(학년=2), D(교시=3), E(행사=4), F(창체/변경수업=5), G(휴일=6), H(급식=7)
+    // - 7컬럼(요일만):              A(날짜=0), B(요일=1), C(교시=2), D(행사=3), E(창체/변경수업=4), F(휴일=5), G(급식=6)
+    // - 6컬럼(요일·학년X):          A(날짜=0), B(교시=1), C(행사=2), D(창체/변경수업=3), E(휴일=4), F(급식=5)
+    const dowOffset = (hasDayOfWeekHeader || hasDayOfWeekData) ? 1 : 0;
+    const hasGradeCol = hasGradeHeader || hasGradeData;
+    const gradeOffset = hasGradeCol ? 1 : 0;
+    const baseOffset = dowOffset + gradeOffset;
+    const hasPlacementCol = hasPlacementHeader || hasPlacementData;
+    const placementOffset = hasPlacementCol ? 1 : 0;
+
+    let dateIdx = 0;
+    let gradeIdx = hasGradeCol ? (1 + dowOffset) : -1;
+    let periodIdx = 1 + baseOffset;
+    let eventIdx = 2 + baseOffset;
+    let classOverrideIdx = 3 + baseOffset;
+    let classTypeIdx = hasPlacementCol ? (4 + baseOffset) : -1;
+    let holidayIdx = 4 + baseOffset + placementOffset;
+    let lunchIdx = 5 + baseOffset + placementOffset;
+
+    if (hasMultiColHeader) {
+      const findCol = (pred, fallback) => {
+        const idx = headerCells.findIndex(pred);
+        return idx !== -1 ? idx : fallback;
+      };
+      dateIdx = findCol(h => h.includes('날짜') || h.includes('일자'), 0);
+      if (hasGradeHeader) {
+        gradeIdx = findCol(h => h === '학년' || h.includes('대상학년') || h.includes('학년'), 1 + dowOffset);
+      }
+      periodIdx = findCol(h => h === '교시' || h.startsWith('교시') || h.includes('대상교시'), 1 + baseOffset);
+      eventIdx = findCol(h => h === '행사' || h === '행사명' || (h.includes('행사') && !h.includes('수업') && !h.includes('교시')), 2 + baseOffset);
+      classOverrideIdx = findCol(h => h.includes('창체') || h.includes('수업') || h.includes('운영교시'), 3 + baseOffset);
+      if (hasPlacementHeader) {
+        classTypeIdx = findCol(h => h.includes('원적') || h.includes('선택') || h.includes('구분') || h.includes('수업방식') || h.includes('운영방식') || h.includes('학급구분'), 4 + baseOffset);
+      }
+      holidayIdx = findCol(h => h.includes('휴일') || h.includes('휴업'), 4 + baseOffset + placementOffset);
+      lunchIdx = findCol(h => h.includes('급식'), 5 + baseOffset + placementOffset);
+    }
+
+    const normalizeChangche = (val) => {
+      const clean = String(val || '').replace(/\s+/g, '').trim();
+      if (!clean) return '';
+      if (clean === '자율' || clean === '자율활동' || clean === '자치' || clean === '자치활동') return '자율';
+      if (clean === '동아리' || clean === '동아리활동') return '동아리';
+      if (clean === '봉사' || clean === '봉사활동') return '봉사';
+      if (clean === '진로' || clean === '진로활동') return '진로';
+      return '';
+    };
+
+    const isHomeroomPlacement = (val) => /^(?:원적|원적학급|담임|담임반)$/.test(String(val || '').replace(/\s+/g, '').trim());
+    const isMovingPlacement = (val) => /^(?:선택|선택학급|선택과목|이동)$/.test(String(val || '').replace(/\s+/g, '').trim());
+    const isExamMark = (val) => /^(?:시험|정기시험|지필|지필평가|지필고사|중간고사|기말고사|모의고사|학력평가|평가)$/.test(String(val || '').replace(/\s+/g, '').trim());
+
+    const applyPeriodOverride = (bucket, dateKey, pNum, eventVal, classVal, placementVal = '') => {
+      const key = `${dateKey}.${pNum}교시`;
+      const dClean = String(classVal || '').replace(/\s+/g, '').trim();
+      const evClean = String(eventVal || '').trim();
+      const fChangche = normalizeChangche(dClean);
+      const changcheCategory = fChangche || normalizeChangche(evClean);
+      const isExam = isExamMark(dClean);
+      const isDefaultHomeroomChangche = !!(fChangche && !isMovingPlacement(placementVal));
+
+      if (isCancelledMark(dClean)) {
+        bucket.periodOverrides[key] = { type: 'cancelled', value: evClean || '수업 없음', eventName: evClean, changcheCategory: '', isExam: false };
+      } else if (isHomeroomPlacement(placementVal) || isDefaultHomeroomChangche) {
+        const isSwapSlot = /^[월화수목금][1-7]$/.test(dClean);
+        bucket.periodOverrides[key] = {
+          type: 'homeroom',
+          value: isSwapSlot ? dClean : (isExam ? dClean : (changcheCategory || dClean || evClean || '원적학급 수업')),
+          eventName: evClean,
+          changcheCategory,
+          isExam,
+          scheduleKey: isSwapSlot ? dClean : '',
+          isSwap: isSwapSlot
+        };
+      } else if (isExam) {
+        bucket.periodOverrides[key] = {
+          type: 'exam',
+          value: dClean || '시험',
+          eventName: evClean,
+          changcheCategory: '',
+          isExam: true
+        };
+      } else if (/^[월화수목금][1-7]$/.test(dClean)) {
+        bucket.periodOverrides[key] = { type: 'swap', value: dClean, eventName: evClean, changcheCategory: '' };
+      } else if (dClean === '정상' || dClean === '정상수업' || dClean === '이동수업' || dClean === '수업') {
+        bucket.periodOverrides[key] = { type: 'normal', value: '정상수업', eventName: evClean, changcheCategory: '' };
+      } else if (dClean) {
+        bucket.periodOverrides[key] = {
+          type: 'activity',
+          value: changcheCategory || dClean,
+          eventName: evClean || dClean,
+          changcheCategory
+        };
+      } else if (evClean) {
+        bucket.periodOverrides[key] = {
+          type: 'activity',
+          value: changcheCategory || evClean,
+          eventName: evClean,
+          changcheCategory
+        };
+      } else if (isMovingPlacement(placementVal)) {
+        bucket.periodOverrides[key] = { type: 'normal', value: '정상수업', eventName: '', changcheCategory: '' };
+      } else {
+        bucket.periodOverrides[key] = { type: 'cancelled', value: '수업 없음', eventName: '', changcheCategory: '' };
+      }
+    };
+
     for (let r = 1; r < csvRows.length; r++) {
       const row = csvRows[r];
       if (!row || row.length < 1) continue;
 
-      let a = (row[0] || '').trim();
-      let b = (row[1] || '').trim();
-      if (!a) continue;
+      const rawA = String(row[dateIdx] || '').trim();
+      if (!rawA) continue;
 
-      // Check if A ends with "교시" e.g. "2026.09.22.1교시" or "2026.09.24.6교시"
-      const periodMatch = a.match(/^(\d{4})[./-](\d{2})[./-](\d{2})\.(\d)교시$/);
-      if (periodMatch) {
-        const dateKey = `${periodMatch[1]}-${periodMatch[2]}-${periodMatch[3]}`;
-        const periodNum = parseInt(periodMatch[4], 10);
-        const key = `${dateKey}.${periodNum}교시`;
+      const rawGrade = gradeIdx >= 0 ? String(row[gradeIdx] || '').trim() : '';
+      const targetGrades = this._parseHolidayGrades(rawGrade);
 
-        if (!b) {
-          // Cancelled / shortened period
-          periodOverrides[key] = { type: 'cancelled', value: '수업 없음' };
-        } else if (/^[월화수목금][1-7]$/.test(b)) {
-          // Timetable swap (e.g. "금1", "화1")
-          periodOverrides[key] = { type: 'swap', value: b };
-        } else {
-          // Special activity (e.g. "봉사", "자율")
-          periodOverrides[key] = { type: 'activity', value: b };
-        }
+      // 혹시 신형 시트에 구형 'YYYY.MM.DD.N교시'가 섞여 있을 경우도 안전하게 처리
+      const legacyPMatch = rawA.match(/^(\d{4})[./-](\d{1,2})[./-](\d{1,2})\.(\d)교시$/);
+      if (legacyPMatch) {
+        const dk = `${legacyPMatch[1]}-${legacyPMatch[2].padStart(2, '0')}-${legacyPMatch[3].padStart(2, '0')}`;
+        const pNum = parseInt(legacyPMatch[4], 10);
+        const legPlacement = classTypeIdx >= 0 ? row[classTypeIdx] : '';
+        targetGrades.forEach(g => applyPeriodOverride(byGrade[g], dk, pNum, row[eventIdx], row[classOverrideIdx], legPlacement));
         continue;
       }
 
-      // Check if A is a full date e.g. "2026.09.24." or "2026-09-24"
-      const dateMatch = a.match(/^(\d{4})[./-](\d{2})[./-](\d{2})\.?$/);
-      if (dateMatch) {
-        const dateKey = `${dateMatch[1]}-${dateMatch[2]}-${dateMatch[3]}`;
-        if (b) {
-          fullDayEvents[dateKey] = b;
+      const dateKey = this._normalizeHolidayDateStr(rawA);
+      if (!dateKey) continue;
+
+      const bPeriod = String(row[periodIdx] || '').trim();
+      const cEvent = String(row[eventIdx] || '').trim();
+      const dClass = String(row[classOverrideIdx] || '').trim();
+      const gPlacement = classTypeIdx >= 0 ? String(row[classTypeIdx] || '').trim() : '';
+      const eHoliday = String(row[holidayIdx] || '').trim();
+      const fLunch = String(row[lunchIdx] || '').replace(/\s+/g, '').trim();
+
+      const periodsList = this._parseHolidayPeriods(bPeriod);
+
+      targetGrades.forEach(g => {
+        const bucket = byGrade[g];
+        if (!bucket) return;
+
+        // 급식 여부 명시
+        if (fLunch) {
+          if (/^(O|○|Y|YES|1|운영|급식)$/i.test(fLunch)) {
+            bucket.lunchOverrides[dateKey] = true;
+          } else if (/^(X|×|✕|✖|N|NO|0|미운영|없음|급식없음)$/i.test(fLunch)) {
+            bucket.lunchOverrides[dateKey] = false;
+          }
         }
-      }
+
+        // 휴일(비등교 공휴일·휴업일)
+        if (eHoliday) {
+          bucket.nonSchoolHolidays[dateKey] = eHoliday;
+          bucket.fullDayEvents[dateKey] = eHoliday;
+        }
+
+        if (periodsList && periodsList.length > 0) {
+          // 교시 지정 행: 해당 교시들만 periodOverrides 등록
+          for (const pNum of periodsList) {
+            applyPeriodOverride(bucket, dateKey, pNum, cEvent, dClass, gPlacement);
+          }
+        } else {
+          // 교시 비어있음 -> 종일 행사 또는 종일 규칙
+          if (cEvent) {
+            bucket.schoolEvents[dateKey] = cEvent;
+            if (!bucket.fullDayEvents[dateKey]) {
+              bucket.fullDayEvents[dateKey] = cEvent;
+            }
+          }
+
+          const dClean = dClass.replace(/\s+/g, '');
+          const fullDayFChangche = normalizeChangche(dClean);
+          const fullDayChangche = fullDayFChangche || normalizeChangche(cEvent);
+          const isFullDayExam = isExamMark(dClean);
+          const isDefaultFullDayHomeroomChangche = !!(fullDayFChangche && !isMovingPlacement(gPlacement));
+          if (isCancelledMark(dClean)) {
+            bucket.fullDayClassRules[dateKey] = { mode: 'cancelled', value: cEvent || '수업 없음', eventName: cEvent, changcheCategory: '', isExam: false };
+          } else if (isHomeroomPlacement(gPlacement) || isDefaultFullDayHomeroomChangche) {
+            const swapDayMatch = dClean.match(/^([월화수목금])(?:요일)?$/);
+            bucket.fullDayClassRules[dateKey] = {
+              mode: 'homeroom',
+              value: swapDayMatch ? `${swapDayMatch[1]}요일 시간표` : (isFullDayExam ? dClean : (fullDayChangche || dClass || cEvent || '원적학급 수업')),
+              eventName: cEvent,
+              changcheCategory: fullDayChangche,
+              isExam: isFullDayExam,
+              swapDay: swapDayMatch ? swapDayMatch[1] : '',
+              isSwap: !!swapDayMatch
+            };
+          } else if (isFullDayExam) {
+            bucket.fullDayClassRules[dateKey] = { mode: 'exam', value: dClean || '시험', eventName: cEvent, changcheCategory: '', isExam: true };
+          } else if (dClean === '정상' || dClean === '정상수업' || dClean === '전교시' || dClean === 'O' || dClean === 'o') {
+            bucket.fullDayClassRules[dateKey] = { mode: 'normal', value: dClass, eventName: cEvent, changcheCategory: '' };
+          } else if (/^([월화수목금])(?:요일)?$/.test(dClean)) {
+            bucket.fullDayClassRules[dateKey] = { mode: 'swap_day', value: dClean[0], eventName: cEvent, changcheCategory: '' };
+          } else if (/^[월화수목금][1-7]$/.test(dClean)) {
+            bucket.fullDayClassRules[dateKey] = { mode: 'activity', value: dClean, eventName: cEvent, changcheCategory: '' };
+          } else if (fullDayChangche && dClean) {
+            bucket.fullDayClassRules[dateKey] = { mode: 'activity', value: fullDayChangche, eventName: cEvent || dClass, changcheCategory: fullDayChangche };
+          } else if (dClean) {
+            bucket.fullDayClassRules[dateKey] = { mode: 'cancelled', value: dClass, eventName: cEvent || dClass, changcheCategory: fullDayChangche };
+          } else if (cEvent) {
+            // 종일 행사 + F(창체/변경수업) 빈칸 + G(원적/선택) 빈칸 또는 '선택' -> 행사는 표시하되 정상수업 배치!
+            bucket.fullDayClassRules[dateKey] = { mode: 'normal', value: '정상수업', eventName: cEvent, changcheCategory: '' };
+          }
+        }
+      });
     }
 
-    return { fullDayEvents, periodOverrides };
+    return {
+      ...byGrade[activeGrade],
+      targetGrade: activeGrade,
+      byGrade,
+      hasExplicitHolidayCol: true
+    };
   },
 
   /**
@@ -667,6 +1054,8 @@ export const RollbookModel = {
   resolveSemesterBounds(academicYear = 2026, holidaysMap = null, calendarEvents = null) {
     const y = Number(academicYear) || 2026;
     const events = (holidaysMap && holidaysMap.fullDayEvents) ? holidaysMap.fullDayEvents : {};
+    const schoolEvents = (holidaysMap && holidaysMap.schoolEvents) ? holidaysMap.schoolEvents : {};
+    const nonSchoolHolidays = (holidaysMap && holidaysMap.nonSchoolHolidays) ? holidaysMap.nonSchoolHolidays : {};
 
     const toDateObj = (str) => new Date(`${str}T00:00:00`);
     const toDateStr = (d) => {
@@ -689,23 +1078,36 @@ export const RollbookModel = {
     };
 
     const mergedByDate = new Map();
+    const appendMerged = (dStr, txt) => {
+      if (!dStr || dStr < `${y}-03-01` || dStr > `${y + 1}-02-28` || !txt) return;
+      const cleanTxt = String(txt).trim();
+      if (!cleanTxt) return;
+      const prev = mergedByDate.get(dStr) || '';
+      if (!prev) {
+        mergedByDate.set(dStr, cleanTxt);
+      } else if (!prev.split('\n').includes(cleanTxt)) {
+        mergedByDate.set(dStr, `${prev}\n${cleanTxt}`);
+      }
+    };
+
     if (Array.isArray(calendarEvents)) {
       calendarEvents.forEach(ev => {
         if (!ev || !ev.dateStr) return;
         const dStr = String(ev.dateStr).trim();
-        if (dStr < `${y}-03-01` || dStr > `${y + 1}-02-28`) return;
         if (ev.schoolYear && Number(ev.schoolYear) !== y) return;
-        const txt = String(ev.content || ev.title || '').trim();
-        if (!txt) return;
-        const prev = mergedByDate.get(dStr) || '';
-        mergedByDate.set(dStr, prev ? `${prev}\n${txt}` : txt);
+        appendMerged(dStr, ev.content || ev.title);
       });
     }
-    Object.entries(events).forEach(([dStr, name]) => {
-      if (dStr < `${y}-03-01` || dStr > `${y + 1}-02-28` || !name) return;
-      const prev = mergedByDate.get(dStr) || '';
-      mergedByDate.set(dStr, prev ? `${prev}\n${name}` : String(name));
-    });
+    Object.entries(events).forEach(([dStr, name]) => appendMerged(dStr, name));
+    Object.entries(schoolEvents).forEach(([dStr, name]) => appendMerged(dStr, name));
+    Object.entries(nonSchoolHolidays).forEach(([dStr, name]) => appendMerged(dStr, name));
+    if (holidaysMap && holidaysMap.periodOverrides) {
+      Object.entries(holidaysMap.periodOverrides).forEach(([k, ov]) => {
+        if (!ov || !ov.eventName) return;
+        const dStr = String(k).split('.')[0];
+        appendMerged(dStr, ov.eventName);
+      });
+    }
 
     const sortedEvents = Array.from(mergedByDate.entries()).sort((a, b) => a[0].localeCompare(b[0]));
 
@@ -1615,8 +2017,9 @@ export const RollbookModel = {
       return day === 0 || day === 6;
     };
 
+    const stGrade = this.getStudentGrade(student);
     const isHoliday = (dStr) => {
-      return this.isNonSchoolHoliday(holidaysMap, dStr);
+      return this.isNonSchoolHoliday(holidaysMap, dStr, stGrade);
     };
 
     const shiftDate = (dStr, deltaDays) => {
@@ -1999,51 +2402,161 @@ export const RollbookModel = {
 
   /**
    * Resolve period details for a classroom on a specific date:
-   * Returns { subj, teacher, room, status: 'normal'|'cancelled'|'swap'|'activity'|'holiday', activityTitle, students }
+   * Returns { subj, teacher, room, status: 'normal'|'cancelled'|'swap'|'activity'|'event'|'holiday', activityTitle, eventName, students }
    */
   getRoomPeriodRoster(allStudents, roomName, dateStr, dayOfWeek, periodNum, holidaysMap, overridesMap = null) {
-    const fullDayEvent = holidaysMap.fullDayEvents[dateStr];
-    if (fullDayEvent) {
+    const roomGradeMatch = String(roomName || '').match(/^([1-3])-/);
+    const roomGrade = roomGradeMatch ? roomGradeMatch[1] : null;
+    const gradeCal = (roomGrade && holidaysMap?.byGrade && holidaysMap.byGrade[roomGrade]) ? holidaysMap.byGrade[roomGrade] : holidaysMap;
+
+    // 1. 비등교 공휴일·휴업일 (휴일 컬럼 또는 구형 시트 공휴일)
+    if (this.isNonSchoolHoliday(holidaysMap, dateStr, roomGrade)) {
+      const holTitle = (gradeCal?.nonSchoolHolidays && gradeCal.nonSchoolHolidays[dateStr])
+        || (gradeCal?.fullDayEvents && gradeCal.fullDayEvents[dateStr])
+        || '휴일';
       return {
         room: roomName,
         periodNum,
         status: 'holiday',
-        title: fullDayEvent,
+        title: holTitle,
         students: []
       };
     }
 
+    // 2. 교시별 규칙 (periodOverrides 우선: 교시 교체/특별활동/단축/정상수업)
     const overrideKey = `${dateStr}.${periodNum}교시`;
-    const override = holidaysMap.periodOverrides[overrideKey];
+    const override = gradeCal && gradeCal.periodOverrides ? gradeCal.periodOverrides[overrideKey] : null;
 
-    // Cancelled period
     if (override && override.type === 'cancelled') {
       return {
         room: roomName,
         periodNum,
         status: 'cancelled',
-        title: '수업 없음 (단축)',
+        title: override.value || '수업 없음 (단축)',
+        eventName: override.eventName || '',
         students: []
       };
     }
 
-    // Special activity period (e.g. '봉사', '자율')
+    if (override && override.type === 'homeroom') {
+      return {
+        room: roomName,
+        periodNum,
+        status: 'homeroom',
+        title: override.value || '원적학급 수업',
+        eventName: override.eventName || '',
+        changcheCategory: override.changcheCategory || '',
+        isExam: !!override.isExam,
+        scheduleKey: override.scheduleKey || '',
+        isSwap: !!override.isSwap,
+        students: []
+      };
+    }
+
+    if (override && override.type === 'exam') {
+      return {
+        room: roomName,
+        periodNum,
+        status: 'exam',
+        title: override.value || '시험',
+        eventName: override.eventName || '',
+        changcheCategory: '',
+        isExam: true,
+        students: []
+      };
+    }
+
     if (override && override.type === 'activity') {
+      const val = String(override.value || '').trim();
+      const title = (val.endsWith('활동') || val.includes('행사')) ? val : `${val}활동`;
       return {
         room: roomName,
         periodNum,
         status: 'activity',
-        title: `${override.value}활동`,
+        title,
+        eventName: override.eventName || '',
+        changcheCategory: override.changcheCategory || '',
         students: []
       };
     }
 
-    // Determine target schedule key: default is `${dayOfWeek}${periodNum}` (e.g. '월1')
+    // 3. 종일 등교 행사 확인 (교시별 오버라이드가 없을 때 적용)
+    const schoolEventName = (gradeCal?.schoolEvents && gradeCal.schoolEvents[dateStr])
+      || (gradeCal?.fullDayEvents && gradeCal.fullDayEvents[dateStr])
+      || '';
+    const fullDayRule = gradeCal?.fullDayClassRules ? gradeCal.fullDayClassRules[dateStr] : null;
+
     let scheduleKey = `${dayOfWeek}${periodNum}`;
     let isSwap = false;
+    let eventName = (override && override.eventName) || schoolEventName || '';
+
     if (override && override.type === 'swap') {
       scheduleKey = override.value; // e.g. '금1'
       isSwap = true;
+    } else if (override && override.type === 'normal') {
+      // 명시적 정상수업 교시: 종일 행사 차단 무시
+      scheduleKey = `${dayOfWeek}${periodNum}`;
+    } else if (fullDayRule) {
+      if (fullDayRule.mode === 'normal') {
+        scheduleKey = `${dayOfWeek}${periodNum}`;
+      } else if (fullDayRule.mode === 'swap_day' && fullDayRule.value) {
+        scheduleKey = `${fullDayRule.value}${periodNum}`;
+        isSwap = true;
+      } else if (fullDayRule.mode === 'homeroom') {
+        const swappedScheduleKey = fullDayRule.swapDay ? `${fullDayRule.swapDay}${periodNum}` : '';
+        return {
+          room: roomName,
+          periodNum,
+          status: 'homeroom',
+          title: fullDayRule.value || '원적학급 수업',
+          eventName: fullDayRule.eventName || schoolEventName || '',
+          changcheCategory: fullDayRule.changcheCategory || '',
+          isExam: !!fullDayRule.isExam,
+          scheduleKey: swappedScheduleKey,
+          isSwap: !!fullDayRule.isSwap,
+          students: []
+        };
+      } else if (fullDayRule.mode === 'exam') {
+        return {
+          room: roomName,
+          periodNum,
+          status: 'exam',
+          title: fullDayRule.value || '시험',
+          eventName: fullDayRule.eventName || schoolEventName || '',
+          changcheCategory: '',
+          isExam: true,
+          students: []
+        };
+      } else if (fullDayRule.mode === 'activity') {
+        const val = String(fullDayRule.value || '').trim();
+        const title = (val.endsWith('활동') || val.includes('행사')) ? val : `${val}활동`;
+        return {
+          room: roomName,
+          periodNum,
+          status: 'activity',
+          title,
+          eventName: fullDayRule.eventName || schoolEventName || '',
+          changcheCategory: fullDayRule.changcheCategory || '',
+          students: []
+        };
+      } else {
+        return {
+          room: roomName,
+          periodNum,
+          status: 'event',
+          title: fullDayRule.eventName || schoolEventName || fullDayRule.value || '교내 행사',
+          changcheCategory: fullDayRule.changcheCategory || '',
+          students: []
+        };
+      }
+    } else if (schoolEventName) {
+      return {
+        room: roomName,
+        periodNum,
+        status: 'event',
+        title: schoolEventName,
+        students: []
+      };
     }
 
     // Find all students whose timetable has this room at this schedule key
@@ -2089,7 +2602,8 @@ export const RollbookModel = {
       periodNum,
       scheduleKey,
       isSwap,
-      subject: subject || (dayOfWeek === '수' && (periodNum === 5 || periodNum === 6) ? '창체' : '-'),
+      eventName,
+      subject: subject || (/^수[56]$/.test(scheduleKey) ? '창체' : '-'),
       teacher: teacher || '-',
       status: 'normal',
       students: assignedStudents,
@@ -2401,7 +2915,7 @@ export const RollbookModel = {
         if (isNaN(dObj.getTime())) return;
         const dowIdx = dObj.getDay();
         if (dowIdx === 0 || dowIdx === 6) return; // 주말 제외
-        if (this.isNonSchoolHoliday(holidaysMap, dateStr)) return; // 실제 공휴일·휴업일만 제외
+        if (this.isNonSchoolHoliday(holidaysMap, dateStr, this.getStudentGrade(st))) return; // 실제 공휴일·휴업일만 제외
         if (!this.isStudentEnrolledOnDate(st, dateStr)) return; // 비재적일 제외
 
         const dayOfWeek = dayNames[dowIdx];
@@ -2647,7 +3161,7 @@ export const RollbookModel = {
         if (isNaN(dObj.getTime())) return;
         const dowIdx = dObj.getDay();
         if (dowIdx === 0 || dowIdx === 6) return;
-        if (this.isNonSchoolHoliday(holidaysMap, dateStr)) return;
+        if (this.isNonSchoolHoliday(holidaysMap, dateStr, this.getStudentGrade(st))) return;
         if (!this.isStudentEnrolledOnDate(st, dateStr)) return;
 
         const dayOfWeek = dayNames[dowIdx];
