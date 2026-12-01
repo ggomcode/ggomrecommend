@@ -3504,124 +3504,182 @@ class App {
     if (closeBtn) closeBtn.disabled = isBusy;
   }
 
+  _renderCsvParsingLoading(message, subtext = '') {
+    const summary = document.getElementById('csvPreviewSummary');
+    const body = document.getElementById('csvPreviewBody');
+    const applyBtn = document.getElementById('applyCsvUploadBtn');
+    if (applyBtn) applyBtn.disabled = true;
+    if (summary) {
+      summary.innerHTML = `
+        <div style="display:flex;align-items:center;gap:8px;color:#0369a1;font-weight:700;">
+          <span style="display:inline-block;width:14px;height:14px;border:2px solid #bae6fd;border-top-color:#0284c7;border-radius:50%;animation:spin 0.8s linear infinite;flex-shrink:0;"></span>
+          <span>${escapeHtml(message)}</span>
+        </div>
+      `;
+    }
+    if (body) {
+      body.innerHTML = `
+        <tr>
+          <td colspan="6" style="padding: 36px 20px; text-align: center;">
+            <div style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;">
+              <div style="width:36px;height:36px;border:3px solid #e2e8f0;border-top-color:#0d9488;border-radius:50%;animation:spin 0.8s linear infinite;"></div>
+              <div style="font-size:13px;font-weight:700;color:#0f172a;">${escapeHtml(message)}</div>
+              ${subtext ? `<div style="font-size:11.5px;color:#64748b;">${escapeHtml(subtext)}</div>` : ''}
+            </div>
+          </td>
+        </tr>
+      `;
+    }
+  }
+
   async handleCsvFilesSelected(fileList) {
     if (!fileList || fileList.length === 0) return;
     const files = Array.from(fileList);
     this._selectedCsvFiles = files;
+    const parseSeq = (this._csvParseSeq = (this._csvParseSeq || 0) + 1);
 
     const fileNamesEl = document.getElementById('csvDropFileNames');
     if (fileNamesEl) {
       fileNamesEl.textContent = `선택된 파일 (${files.length}개): ${files.map(f => f.name).join(', ')}`;
     }
 
+    this._setCsvModalSaveUi('idle', '', true);
+    this._renderCsvParsingLoading(
+      `선택한 파일 (${files.length}개) 읽고 파싱하는 중...`,
+      '엑셀·CSV 데이터를 분석하고 있습니다.'
+    );
+    // 로딩 스피너가 화면에 먼저 그려지도록 1프레임 양보
+    await new Promise(resolve => setTimeout(resolve, 0));
+    if (this._csvParseSeq !== parseSeq) return;
+
     const banSel = document.getElementById('csvTargetBanSelect');
     const targetBan = parseInt(banSel?.value || '1', 10);
 
-    const parsedSources = [];
-    const fileReadIssues = [];
-    const hasExcelFile = files.some(f => /\.(xlsx|xls)$/i.test(f.name));
-    let xlsxModule = null;
-    if (hasExcelFile) {
-      xlsxModule = await import('xlsx');
-    }
+    try {
+      const parsedSources = [];
+      const fileReadIssues = [];
+      const hasExcelFile = files.some(f => /\.(xlsx|xls)$/i.test(f.name));
+      let xlsxModule = null;
+      if (hasExcelFile) {
+        xlsxModule = await import('xlsx');
+      }
 
-    for (const file of files) {
-      try {
-        if (/\.(xlsx|xls)$/i.test(file.name)) {
-          const XLSX = xlsxModule?.default || xlsxModule;
-          const buf = await file.arrayBuffer();
-          const wb = XLSX.read(buf, { type: 'array', cellDates: true });
-          let pushedSheet = false;
-          for (const sheetName of wb.SheetNames || []) {
-            const ws = wb.Sheets[sheetName];
-            if (!ws) continue;
-            const sheetRows = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: '' });
-            if (Array.isArray(sheetRows) && sheetRows.some(r => Array.isArray(r) && r.some(c => String(c || '').trim()))) {
-              parsedSources.push({ fileName: file.name, sheetName, rows: sheetRows });
-              pushedSheet = true;
+      for (const file of files) {
+        try {
+          if (/\.(xlsx|xls)$/i.test(file.name)) {
+            const XLSX = xlsxModule?.default || xlsxModule;
+            const buf = await file.arrayBuffer();
+            const wb = XLSX.read(buf, { type: 'array', cellDates: true });
+            let pushedSheet = false;
+            for (const sheetName of wb.SheetNames || []) {
+              const ws = wb.Sheets[sheetName];
+              if (!ws) continue;
+              const sheetRows = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: '' });
+              if (Array.isArray(sheetRows) && sheetRows.some(r => Array.isArray(r) && r.some(c => String(c || '').trim()))) {
+                parsedSources.push({ fileName: file.name, sheetName, rows: sheetRows });
+                pushedSheet = true;
+              }
             }
+            if (!pushedSheet) {
+              fileReadIssues.push({
+                severity: 'error',
+                who: file.name,
+                when: '-',
+                message: '엑셀 파일에 읽을 수 있는 데이터 시트가 비어 있습니다.',
+                source: file.name
+              });
+            }
+          } else {
+            const text = await file.text();
+            parsedSources.push({ fileName: file.name, sheetName: '', rows: SheetAPI.parseCsv(text) });
           }
-          if (!pushedSheet) {
-            fileReadIssues.push({
-              severity: 'error',
-              who: file.name,
-              when: '-',
-              message: '엑셀 파일에 읽을 수 있는 데이터 시트가 비어 있습니다.',
-              source: file.name
-            });
-          }
-        } else {
-          const text = await file.text();
-          parsedSources.push({ fileName: file.name, sheetName: '', rows: SheetAPI.parseCsv(text) });
+        } catch (err) {
+          fileReadIssues.push({
+            severity: 'error',
+            who: file.name,
+            when: '-',
+            message: `파일을 읽는 중 오류가 발생했습니다: ${err?.message || '알 수 없는 오류'}`,
+            source: file.name
+          });
         }
-      } catch (err) {
-        fileReadIssues.push({
-          severity: 'error',
-          who: file.name,
-          when: '-',
-          message: `파일을 읽는 중 오류가 발생했습니다: ${err?.message || '알 수 없는 오류'}`,
-          source: file.name
+      }
+      if (this._csvParseSeq !== parseSeq) return;
+
+      // 1차 파싱으로 CSV 날짜 범위를 파악하고 해당 기간 기존 출석부 DB 기록을 동기화
+      const rawEntries = [];
+      for (const src of parsedSources) {
+        rawEntries.push(...RollbookModel.parseHomeroomCsv(src.rows, targetBan, this.state.allStudents));
+      }
+      // 해당 파일에 포함된 모든 월의 1일~말일 전체 범위 DB 기록을 동기화 (월말 누락/삭제 비교 포함)
+      const rawMonths = Array.from(new Set(rawEntries.map(e => e.month).filter(Boolean))).sort();
+      for (let mIdx = 0; mIdx < rawMonths.length; mIdx++) {
+        const ym = rawMonths[mIdx];
+        this._renderCsvParsingLoading(
+          `기존 출결 기록과 대조하는 중... (${mIdx + 1}/${rawMonths.length}개월 · ${ym})`,
+          '기존 사유·결석계 및 재업로드 삭제 대상을 확인하고 있습니다.'
+        );
+        const [yStr, mStr] = ym.split('-');
+        const lastDay = new Date(Number(yStr), Number(mStr), 0).getDate();
+        await this.ensureDateRangeLoaded(`${ym}-01`, `${ym}-${String(lastDay).padStart(2, '0')}`);
+        if (this._csvParseSeq !== parseSeq) return;
+      }
+
+      // 2차 파싱: 기존 출석부(attendanceOverrides)·결석계(registryMap) 사유와 자동 대조 + 상세 오류 수집
+      const parseIssues = [...fileReadIssues];
+      const allEntries = [];
+      for (const src of parsedSources) {
+        allEntries.push(...RollbookModel.parseHomeroomCsv(src.rows, targetBan, this.state.allStudents, {
+          overridesMap: this.state.attendanceOverrides,
+          registryMap: this.state.registryMap,
+          parseIssues,
+          fileName: src.fileName,
+          sheetName: src.sheetName
+        }));
+      }
+
+      // 동일 학생·날짜·교시 중복 행 탐지
+      const seenPeriodEntryMap = new Map();
+      allEntries.forEach(entry => {
+        if (!entry.studentId) return;
+        const dupSet = new Set();
+        (entry.periods || []).forEach(p => {
+          const k = `${entry.date}_${p}_${entry.studentId}`;
+          const prev = seenPeriodEntryMap.get(k);
+          if (prev) {
+            prev.duplicatePeriodWarning = true;
+            if (!prev.duplicatePeriods.includes(p)) prev.duplicatePeriods.push(p);
+            entry.duplicatePeriodWarning = true;
+            dupSet.add(p);
+          }
+          seenPeriodEntryMap.set(k, entry);
         });
-      }
-    }
-
-    // 1차 파싱으로 CSV 날짜 범위를 파악하고 해당 기간 기존 출석부 DB 기록을 동기화
-    const rawEntries = [];
-    for (const src of parsedSources) {
-      rawEntries.push(...RollbookModel.parseHomeroomCsv(src.rows, targetBan, this.state.allStudents));
-    }
-    // 해당 파일에 포함된 모든 월의 1일~말일 전체 범위 DB 기록을 동기화 (월말 누락/삭제 비교 포함)
-    const rawMonths = Array.from(new Set(rawEntries.map(e => e.month).filter(Boolean))).sort();
-    for (const ym of rawMonths) {
-      const [yStr, mStr] = ym.split('-');
-      const lastDay = new Date(Number(yStr), Number(mStr), 0).getDate();
-      await this.ensureDateRangeLoaded(`${ym}-01`, `${ym}-${String(lastDay).padStart(2, '0')}`);
-    }
-
-    // 2차 파싱: 기존 출석부(attendanceOverrides)·결석계(registryMap) 사유와 자동 대조 + 상세 오류 수집
-    const parseIssues = [...fileReadIssues];
-    const allEntries = [];
-    for (const src of parsedSources) {
-      allEntries.push(...RollbookModel.parseHomeroomCsv(src.rows, targetBan, this.state.allStudents, {
-        overridesMap: this.state.attendanceOverrides,
-        registryMap: this.state.registryMap,
-        parseIssues,
-        fileName: src.fileName,
-        sheetName: src.sheetName
-      }));
-    }
-
-    // 동일 학생·날짜·교시 중복 행 탐지
-    const seenPeriodEntryMap = new Map();
-    allEntries.forEach(entry => {
-      if (!entry.studentId) return;
-      const dupSet = new Set();
-      (entry.periods || []).forEach(p => {
-        const k = `${entry.date}_${p}_${entry.studentId}`;
-        const prev = seenPeriodEntryMap.get(k);
-        if (prev) {
-          prev.duplicatePeriodWarning = true;
-          if (!prev.duplicatePeriods.includes(p)) prev.duplicatePeriods.push(p);
-          entry.duplicatePeriodWarning = true;
-          dupSet.add(p);
+        if (dupSet.size > 0) {
+          entry.duplicatePeriods = Array.from(dupSet);
         }
-        seenPeriodEntryMap.set(k, entry);
       });
-      if (dupSet.size > 0) {
-        entry.duplicatePeriods = Array.from(dupSet);
+
+      this._parsedCsvEntries = allEntries;
+      this._csvParseIssues = parseIssues;
+
+      const months = Array.from(new Set(allEntries.map(e => e.month).filter(Boolean))).sort();
+      const monthSel = document.getElementById('csvMonthFilterSelect');
+      if (monthSel) {
+        monthSel.innerHTML = `<option value="ALL">전체 월 일괄 반영 (${allEntries.length}건)</option>` +
+          months.map(m => `<option value="${m}">${m} (${allEntries.filter(e => e.month === m).length}건)</option>`).join('');
       }
-    });
-
-    this._parsedCsvEntries = allEntries;
-    this._csvParseIssues = parseIssues;
-
-    const months = Array.from(new Set(allEntries.map(e => e.month).filter(Boolean))).sort();
-    const monthSel = document.getElementById('csvMonthFilterSelect');
-    if (monthSel) {
-      monthSel.innerHTML = `<option value="ALL">전체 월 일괄 반영 (${allEntries.length}건)</option>` +
-        months.map(m => `<option value="${m}">${m} (${allEntries.filter(e => e.month === m).length}건)</option>`).join('');
+      this.renderCsvPreview();
+    } catch (err) {
+      if (this._csvParseSeq !== parseSeq) return;
+      console.error('Failed to parse uploaded files:', err);
+      const summary = document.getElementById('csvPreviewSummary');
+      const body = document.getElementById('csvPreviewBody');
+      if (summary) {
+        summary.innerHTML = `<div style="color:#b91c1c;font-weight:700;">⚠️ 파일 파싱/조회 중 오류가 발생했습니다: ${escapeHtml(err?.message || '알 수 없는 오류')}</div>`;
+      }
+      if (body) {
+        body.innerHTML = '<tr><td colspan="6" style="padding: 20px; text-align: center; color: #b91c1c;">파일을 처리하지 못했습니다. 다시 시도해 주세요.</td></tr>';
+      }
     }
-    this.renderCsvPreview();
   }
 
   _getCsvSyncDeletePreview(entries, monthFilter = 'ALL') {
