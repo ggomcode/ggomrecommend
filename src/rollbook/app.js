@@ -2096,18 +2096,23 @@ class App {
     const ban = String(this.state.statsBan || 'all');
     if (!startDate || !endDate) return;
 
+    // 잔여일수는 조회 기간이 1년 미만이어도 항상 해당 학년도 전체(03-01~익년 02-28/29) 기준으로 계산하므로 연간 범위를 로드
+    const { yearStart, yearEnd } = RollbookModel.getAcademicYearBounds(startDate);
+    const fetchStart = startDate < yearStart ? startDate : yearStart;
+    const fetchEnd = endDate > yearEnd ? endDate : yearEnd;
+
     const hasWeeklyExp = view === 'stats' && (this.state.allStudents || []).some(st =>
       st.weeklyAtt && Object.values(st.weeklyAtt).some(w => w && w.type && w.type.includes('체험'))
     );
     const statusMode = (view === 'stats' && !hasWeeklyExp) ? 'experience' : 'all';
 
     const queryKey = `${view}|${startDate}|${endDate}|${ban}`;
-    const fullCacheKey = `${startDate}|${endDate}|all|all`;
-    const banAllCacheKey = `${startDate}|${endDate}|${ban}|all`;
-    const allModeCacheKey = `${startDate}|${endDate}|all|${statusMode}`;
-    const modeCacheKey = `${startDate}|${endDate}|${ban}|${statusMode}`;
+    const fullCacheKey = `${fetchStart}|${fetchEnd}|all|all`;
+    const banAllCacheKey = `${fetchStart}|${fetchEnd}|${ban}|all`;
+    const allModeCacheKey = `${fetchStart}|${fetchEnd}|all|${statusMode}`;
+    const modeCacheKey = `${fetchStart}|${fetchEnd}|${ban}|${statusMode}`;
 
-    const alreadyLoaded = this.isDateRangeLoaded(startDate, endDate)
+    const alreadyLoaded = this.isDateRangeLoaded(fetchStart, fetchEnd)
       || this._loadedBanQueries.has(fullCacheKey)
       || this._loadedBanQueries.has(banAllCacheKey)
       || this._loadedBanQueries.has(allModeCacheKey)
@@ -2139,7 +2144,7 @@ class App {
 
     try {
       this.updateSaveIndicator('출결기록 불러오는 중... ☁️', true);
-      const rows = await SheetAPI.fetchAttendanceRecordsByRange(startDate, endDate, {
+      const rows = await SheetAPI.fetchAttendanceRecordsByRange(fetchStart, fetchEnd, {
         ban,
         studentIds: banStudentIds,
         statusMode
@@ -2150,7 +2155,7 @@ class App {
         this._loadedBanQueries.add(banAllCacheKey);
       }
       if (ban === 'all' && statusMode === 'all') {
-        this.recordLoadedDateRange(startDate, endDate);
+        this.recordLoadedDateRange(fetchStart, fetchEnd);
       }
       this._queriedStatsKeys.add(queryKey);
       this.updateSaveIndicator('불러오기 완료 ✅', false);
@@ -3870,7 +3875,8 @@ class App {
         if (RollbookModel.isApprovedCsvCategory(entry.catText)) {
           if (inp.value.trim()) {
             if (!entry.manualStatusEdited) {
-              entry.status = RollbookModel.classifyCsvAttendanceStatus(entry.catText, inp.value);
+              const matchedStudent = (this.state.allStudents || []).find(s => String(s.studentId) === String(entry.studentId));
+              entry.status = RollbookModel.classifyCsvAttendanceStatus(entry.catText, inp.value, matchedStudent);
             }
             const rowEl = inp.closest('tr');
             const statusSel = rowEl?.querySelector('.csv-row-status');

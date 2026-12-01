@@ -52,7 +52,7 @@ export const AttendanceStatsView = {
     const loadError = String(options.loadError || '').trim();
     const hasQueried = options.hasQueried !== false;
 
-    const { limitDays, startDate, endDate, includeWithdrawn, summary, rows } = statsResult;
+    const { limitDays, academicYear, yearStart, yearEnd, isPartialPeriod, startDate, endDate, includeWithdrawn, summary, rows } = statsResult;
 
     const visibleRows = (rows || []).filter(r => {
       if (statusFilter === 'over') return r.statusFlag === 'over';
@@ -158,7 +158,11 @@ export const AttendanceStatsView = {
             badgeHtml = `<span class="stats-badge stats-badge-normal">정상</span>`;
           }
 
-          const remClass = r.remainingDays < 0 ? 'text-over' : (r.remainingDays <= 3 && r.totalDays > 0 ? 'text-near' : '');
+          const totalLabel = (r.annualTotalDays !== undefined && r.annualTotalDays !== r.totalDays)
+            ? `${formatDays(r.totalDays)}<div style="font-size:10.5px;color:#64748b;font-weight:500;">(연간 ${formatDays(r.annualTotalDays)})</div>`
+            : formatDays(r.totalDays);
+
+          const remClass = r.remainingDays < 0 ? 'text-over' : (r.remainingDays <= 3 && (r.annualTotalDays ?? r.totalDays) > 0 ? 'text-near' : '');
           const mainRow = `
             <tr class="stats-student-row ${r.details.length > 0 ? 'has-details' : ''} ${r.statusFlag === 'over' ? 'row-over-limit' : ''}" data-action="toggle-stats-detail" data-student-id="${escapeHtml(r.studentId)}">
               <td>${r.ban}반</td>
@@ -171,7 +175,7 @@ export const AttendanceStatsView = {
               <td>${r.pmHalfCount > 0 ? `${r.pmHalfCount}회` : '-'}</td>
               <td>${r.confirmedDays > 0 ? formatDays(r.confirmedDays) : '-'}</td>
               <td class="${r.scheduledDays > 0 ? 'text-future' : ''}">${r.scheduledDays > 0 ? `+${formatDays(r.scheduledDays)}` : '-'}</td>
-              <td class="font-extrabold ${r.totalDays > 0 ? 'text-primary' : ''}">${formatDays(r.totalDays)}</td>
+              <td class="font-extrabold ${r.totalDays > 0 ? 'text-primary' : ''}">${totalLabel}</td>
               <td class="font-bold ${remClass}">${formatDays(r.remainingDays)}</td>
               <td>${badgeHtml}</td>
               <td class="no-print">
@@ -224,6 +228,10 @@ export const AttendanceStatsView = {
           return mainRow + detailRow;
         }).join('');
 
+    const partialBasisBanner = isPartialPeriod
+      ? `<div class="stats-subtabs no-print"><span class="stats-subtab-hint">📅 조회 기간은 ${escapeHtml(startDate)} ~ ${escapeHtml(endDate)}이나, <strong>잔여일수·초과/주의 판정</strong>은 ${academicYear}학년도 전체(${escapeHtml(yearStart)} ~ ${escapeHtml(yearEnd)}) 누적 기준으로 계산됩니다.</span></div>`
+      : '';
+
     return `
       <div class="print-page a4-landscape stats-page">
         <div class="page-header">
@@ -238,6 +246,7 @@ export const AttendanceStatsView = {
         </div>
 
         ${loadingOrErrorHtml}
+        ${partialBasisBanner}
         ${kpiHtml}
         ${filterBarHtml}
 
@@ -274,7 +283,7 @@ export const AttendanceStatsView = {
    * 현재 통계 결과를 엑셀 호환 CSV 문자열로 변환
    */
   toCsv(statsResult) {
-    const headers = ['반', '번호', '학번', '성명', '비고', '전일(1일)횟수', '오전반일(0.5)횟수', '오후반일(0.5)횟수', '확정일수', '사전예정(미래)일수', '총사용일수', '연간허용기준', '잔여일수', '상세일자내역'];
+    const headers = ['반', '번호', '학번', '성명', '비고', '전일(1일)횟수', '오전반일(0.5)횟수', '오후반일(0.5)횟수', '확정일수', '사전예정(미래)일수', '기간사용일수', '연간누적사용일수', '연간허용기준', '잔여일수', '상세일자내역'];
     const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
     const lines = [headers.map(esc).join(',')];
 
@@ -294,6 +303,7 @@ export const AttendanceStatsView = {
         r.confirmedDays,
         r.scheduledDays,
         r.totalDays,
+        r.annualTotalDays ?? r.totalDays,
         statsResult.limitDays,
         r.remainingDays,
         detailStr
@@ -313,7 +323,7 @@ export const AttendanceStatsView = {
     const loadError = String(options.loadError || '').trim();
     const hasQueried = options.hasQueried !== false;
 
-    const { academicDays, allowedDays, retentionDays, nearThreshold, startDate, endDate, includeWithdrawn, summary, rows } = statsResult;
+    const { academicDays, academicYear, yearStart, yearEnd, isPartialPeriod, allowedDays, retentionDays, nearThreshold, startDate, endDate, includeWithdrawn, summary, rows } = statsResult;
 
     const visibleRows = (rows || []).filter(r => {
       if (statusFilter === 'over') return r.statusFlag === 'over';
@@ -353,10 +363,13 @@ export const AttendanceStatsView = {
       ? `현 재적 ${summary.currentEnrolledCount}명 + 제적생 ${summary.withdrawnCount}명 (총 ${summary.totalWithWithdrawnCount}명)`
       : `현 재적 ${summary.currentEnrolledCount}명`;
 
+    const partialBasisSuffix = isPartialPeriod
+      ? ` · <strong>잔여일수·유급 판정</strong>은 ${academicYear}학년도 전체(${escapeHtml(yearStart)} ~ ${escapeHtml(yearEnd)}) 누적 기준`
+      : '';
     const headerNoticeHtml = `
       <div class="stats-subtabs no-print">
         <span class="stats-subtab-hint">
-          💡 유급 기준: 학사일정 ${academicDays}일 ÷ 3 = ${(academicDays / 3).toFixed(1)}일 → <strong>${allowedDays}일</strong>까지 허용, <strong>${retentionDays}일</strong>부터 유급 (지각·조퇴·결과는 참고 표시)
+          💡 유급 기준: 학사일정 ${academicDays}일 ÷ 3 = ${(academicDays / 3).toFixed(1)}일 → <strong>${allowedDays}일</strong>까지 허용, <strong>${retentionDays}일</strong>부터 유급 (지각·조퇴·결과는 참고 표시)${partialBasisSuffix}
         </span>
       </div>
     `;
@@ -427,7 +440,11 @@ export const AttendanceStatsView = {
             badgeHtml = `<span class="stats-badge stats-badge-normal">관리중</span>`;
           }
 
-          const remClass = r.remainingDays < 0 ? 'text-over' : (r.absenceDays >= nearThreshold ? 'text-near' : '');
+          const basisAbs = r.annualAbsenceDays ?? r.absenceDays;
+          const absLabel = (r.annualAbsenceDays !== undefined && r.annualAbsenceDays !== r.absenceDays)
+            ? `${r.absenceDays}일<div style="font-size:10.5px;color:#64748b;font-weight:500;">(연간 ${r.annualAbsenceDays}일)</div>`
+            : `${r.absenceDays}일`;
+          const remClass = r.remainingDays < 0 ? 'text-over' : (basisAbs >= nearThreshold ? 'text-near' : '');
           const remarkParts = [];
           if (r.isWithdrawn) remarkParts.push('<span class="stats-withdrawn-badge">제적</span>');
           if (r.pRemark) remarkParts.push(escapeHtml(r.pRemark));
@@ -440,7 +457,7 @@ export const AttendanceStatsView = {
               <td class="font-mono">${escapeHtml(r.studentId)}</td>
               <td class="font-bold">${escapeHtml(r.name)}</td>
               <td class="text-muted">${remarkHtml}</td>
-              <td class="font-extrabold ${r.absenceDays >= retentionDays ? 'text-over' : (r.absenceDays >= nearThreshold ? 'text-near' : (r.absenceDays > 0 ? 'text-primary' : ''))}">${r.absenceDays}일</td>
+              <td class="font-extrabold ${basisAbs >= retentionDays ? 'text-over' : (basisAbs >= nearThreshold ? 'text-near' : (r.absenceDays > 0 ? 'text-primary' : ''))}">${absLabel}</td>
               <td class="font-bold ${remClass}">${r.remainingDays >= 0 ? `${r.remainingDays}일` : `${Math.abs(r.remainingDays)}일 초과`}</td>
               <td>${r.lateCount > 0 ? `${r.lateCount}회` : '-'}</td>
               <td>${r.earlyLeaveCount > 0 ? `${r.earlyLeaveCount}회` : '-'}</td>
@@ -545,7 +562,7 @@ export const AttendanceStatsView = {
    * 미인정 결석 통계를 엑셀 호환 CSV 문자열로 변환
    */
   toUnexcusedCsv(statsResult) {
-    const headers = ['반', '번호', '학번', '성명', '비고', '미인정결석(일)', '허용한도(일)', '잔여(일)', '유급기준(일)', '미인정지각', '미인정조퇴', '미인정결과', '상세내역'];
+    const headers = ['반', '번호', '학번', '성명', '비고', '기간미인정결석(일)', '연간누적미인정결석(일)', '허용한도(일)', '잔여(일)', '유급기준(일)', '미인정지각', '미인정조퇴', '미인정결과', '상세내역'];
     const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
     const lines = [headers.map(esc).join(',')];
 
@@ -560,6 +577,7 @@ export const AttendanceStatsView = {
         r.name,
         r.pRemark,
         r.absenceDays,
+        r.annualAbsenceDays ?? r.absenceDays,
         statsResult.allowedDays,
         r.remainingDays,
         statsResult.retentionDays,

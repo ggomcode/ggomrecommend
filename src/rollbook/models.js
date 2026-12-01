@@ -920,24 +920,33 @@ export const RollbookModel = {
   },
 
   /**
-   * 출석인정 사유(CSV 사유/결석계 사유·세부유형)를 표준 상태코드로 분류 (띄어쓰기 무시)
-   * 1) 인정(체험): 학교장허가, 교외체험학습, 현장체험학습, 교외체험, 체험학습, 대학 탐방 등
-   * 2) 인정(공결 - 대학입시): (대입/대학/수시/정시)+(실기/논술/면접/실기고사/논술고사/면접고사/시험/전형)+(응시/참여/참석/참가) 또는 특정대학교+면접·실기·논술
-   * 3) 인정(공결 - 유사사례): 현장실습참여, 직업위탁교육, 자격고사응시, 산업체채용형현장실습, 사회봉사, 특별교육 등
-   * 4) 미인정: 자격증 시험, 자격증, 대입/입시/실기/면접 준비 등
+   * 특수교육대상 또는 순회학생 여부 판별 (P열 비고 기준)
    */
-  classifyApprovedReason(reasonText, subTypeText = '', fallbackStatus = '인(공결)') {
+  isSpecialOrItinerantStudent(student) {
+    const pRemark = String(student?.pRemark || '');
+    return /특수|순회/.test(pRemark);
+  },
+
+  /**
+   * 출석인정 사유(CSV 사유/결석계 사유·세부유형)를 표준 상태코드로 분류 (띄어쓰기 무시)
+   * 1) 인정(공결 - 대학입시): 대입 면접 등 대학입시 공식 일정
+   * 2) 직업위탁·현장실습: 특수·순회학생은 '인(공결)', 일반학생은 대체적으로 '인(체험)'
+   * 3) 인정(공결 - 기타 유사사례): 취업, 자격고사 응시, 사회봉사, 특별교육, 공결, 대회, 병원 등
+   * 4) 인정(체험): 학교장허가, 교외체험학습, 현장체험학습, 교외체험, 체험학습, 대학 탐방 등
+   * 5) 미인정: 자격증 시험, 자격증, 대입/입시/실기/면접 준비 등
+   */
+  classifyApprovedReason(reasonText, subTypeText = '', fallbackStatus = '인(공결)', student = null) {
     const combined = `${String(reasonText || '')} ${String(subTypeText || '')}`.replace(/\s+/g, '').trim();
     if (!combined || combined === '-') return fallbackStatus;
 
-    // 4) 입시 준비·자격증 등 출석인정 불가 사유는 미인정('미') 처리
+    // 5) 입시 준비·자격증 등 출석인정 불가 사유는 미인정('미') 처리
     if (this.isUnapprovedPrepReason(combined, true)) return '미';
 
     if (/생리|월경/.test(combined)) return '인(생리)';
     if (/전염|감염|법정|독감|코로나|인플루엔자|수두|결핵|홍역|유행성/.test(combined)) return '인(전염병)';
     if (/경조|장례|조부|조모|외조|부친|모친|조부모|결혼|상\(/.test(combined)) return '인(경조사)';
 
-    // 2) 대학입시 공식 일정 -> '인(공결)'
+    // 1) 대학입시 공식 일정(예: '대입 면접', '수시 논술' 등) -> '인(공결)'
     const hasAdmTrack = /(?:대입|대학|수시|정시|입시)/.test(combined);
     const hasAdmExam = /(?:실기고사|논술고사|면접고사|대학별고사|입학전형|적성고사|구술면접|실기|논술|면접|시험|전형)/.test(combined);
     const hasParticipate = /(?:응시|참여|참석|참가)/.test(combined);
@@ -947,19 +956,25 @@ export const RollbookModel = {
     if (
       (hasAdmTrack && hasAdmExam && hasParticipate) ||
       (hasSpecificUniv && hasUnivExamKeyword) ||
-      (/(?:대입|수시|정시)/.test(combined) && /(?:실기고사|논술고사|면접고사|대학별고사|입학전형|적성고사|구술|실기|논술|면접|전형)/.test(combined)) ||
+      (/(?:대입|수시|정시|입시)/.test(combined) && /(?:실기고사|논술고사|면접고사|대학별고사|입학전형|적성고사|구술|실기|논술|면접|전형)/.test(combined)) ||
       /(?:실기고사|논술고사|면접고사|대학별고사|입학전형)/.test(combined) ||
       /대학(?:실기|논술|면접)/.test(combined)
     ) {
       return '인(공결)';
     }
 
-    // 3) 인정(공결) 유사 사례 -> '인(공결)' (직업·특수교육·위탁·일자리·현장실습·취업·공결 등)
-    if (/현장실습실시|현장실습참여|현장실습참가|산업체채용형현장실습|현장실습|직업위탁교육|고교위탁|위탁교육|위탁|직업교육|직업훈련|직업(?!체험)|특수교육대상자|특수교육|일자리실습|일자리|취업희망기관면접참석|취업기관면접|취업교육|취업|자격고사응시|자격고사|사회봉사|특별교육|공결|대회|훈련|헌혈|예비군|병무|징병|병역|진료|병원|수련|선거|투표/.test(combined)) {
+    // 2) 직업위탁·현장실습: 특수·순회학생은 '인(공결)', 일반학생은 '인(체험)'
+    const isVocationalOrField = /현장실습실시|현장실습참여|현장실습참가|산업체채용형현장실습|현장실습|직업위탁교육|직업위탁|고교위탁|위탁교육|직업교육|직업훈련|직업(?!체험)|일자리실습|일자리/.test(combined);
+    if (isVocationalOrField) {
+      return this.isSpecialOrItinerantStudent(student) ? '인(공결)' : '인(체험)';
+    }
+
+    // 3) 그 외 인정(공결) 유사 사례 -> '인(공결)'
+    if (/특수교육대상자|특수교육|취업희망기관면접참석|취업기관면접|취업교육|취업|자격고사응시|자격고사|사회봉사|특별교육|공결|대회|훈련|헌혈|예비군|병무|징병|병역|진료|병원|수련|선거|투표/.test(combined)) {
       return '인(공결)';
     }
 
-    // 1) 인정(체험) 키워드 및 단순 대학 탐방·체험 -> '인(체험)'
+    // 4) 인정(체험) 키워드 및 단순 대학 탐방·체험 -> '인(체험)'
     if (/학교장허가|교외체험학습|현장체험학습|교외체험|체험학습|교외|체험|가족|대학탐방|캠퍼스투어|탐방|견학|투어|답사|여행/.test(combined)) {
       return '인(체험)';
     }
@@ -994,7 +1009,7 @@ export const RollbookModel = {
    * - 출결구분과 사유가 모두 공란인 경우 '미(미입력)'으로 분류 ('미' 표시, 통계 제외)
    * - 출석인정이 아닌 자격증 시험·자격고사 응시·입시 준비 행위는 '미'(미인정)
    */
-  classifyCsvAttendanceStatus(catText, reasonText) {
+  classifyCsvAttendanceStatus(catText, reasonText, student = null) {
     const cat = String(catText || '').replace(/\s+/g, '').trim();
     const reason = String(reasonText || '').trim();
 
@@ -1003,7 +1018,7 @@ export const RollbookModel = {
     if (cat.includes('기타')) return '기';
 
     if (this.isApprovedCsvCategory(cat)) {
-      return this.classifyApprovedReason(reasonText, '', '인(공결)');
+      return this.classifyApprovedReason(reasonText, '', '인(공결)', student);
     }
 
     if (!cat && !reason) {
@@ -1143,7 +1158,7 @@ export const RollbookModel = {
       }
 
       const studentId = matchedStudent ? matchedStudent.studentId : '';
-      let status = this.classifyCsvAttendanceStatus(catText, reason);
+      let status = this.classifyCsvAttendanceStatus(catText, reason, matchedStudent);
       let inferredSource = '';
       const cleanCat = catText.replace(/\s+/g, '').trim();
       const isApprovedCat = this.isApprovedCsvCategory(catText);
@@ -1188,8 +1203,12 @@ export const RollbookModel = {
           if (wType.includes('체험')) {
             existingStatus = '인(체험)';
             inferredSource = 'weekly';
-          } else if (/위탁|공결/.test(wType)) {
+          } else if (/공결/.test(wType)) {
             existingStatus = '인(공결)';
+            existingReason = wType;
+            inferredSource = 'weekly';
+          } else if (/위탁|현장실습/.test(wType)) {
+            existingStatus = this.classifyApprovedReason(wType, '', '인(공결)', matchedStudent);
             existingReason = wType;
             inferredSource = 'weekly';
           }
@@ -1197,7 +1216,7 @@ export const RollbookModel = {
 
         if (existingReason) {
           reason = existingReason;
-          status = this.classifyCsvAttendanceStatus(catText, reason);
+          status = this.classifyCsvAttendanceStatus(catText, reason, matchedStudent);
         } else if (existingStatus) {
           status = existingStatus;
         }
@@ -3172,12 +3191,12 @@ export const RollbookModel = {
   },
 
   /**
-   * 기존 DB에 '인(체험)'으로 잘못 들어간 대입·직업위탁·공결·입시준비 사유 안전장치
+   * 기존 DB에 '인(체험)'으로 잘못 들어간 대입 면접, 특수·순회학생 직업위탁/현장실습, 기타 공결 사유 판별
    */
-  isNonExperienceReason(reasonText) {
+  isNonExperienceReason(reasonText, student = null) {
     const r = String(reasonText || '').replace(/\s+/g, '').trim();
     if (!r) return false;
-    return this.classifyApprovedReason(r, '', '인(체험)') !== '인(체험)';
+    return this.classifyApprovedReason(r, '', '인(체험)', student) !== '인(체험)';
   },
 
   /**
@@ -3232,15 +3251,37 @@ export const RollbookModel = {
   },
 
   /**
+   * 날짜(또는 학년도) 기준 학년도 전체 기간(YYYY-03-01 ~ (YYYY+1)-02-28/29) 반환
+   */
+  getAcademicYearBounds(dateStrOrYear) {
+    const academicYear = typeof dateStrOrYear === 'number'
+      ? dateStrOrYear
+      : this.getAcademicYearForDate(dateStrOrYear);
+    const y = Number(academicYear) || 2026;
+    const isLeap = ((y + 1) % 4 === 0 && ((y + 1) % 100 !== 0 || (y + 1) % 400 === 0));
+    return {
+      academicYear: y,
+      yearStart: `${y}-03-01`,
+      yearEnd: `${y + 1}-02-${isLeap ? '29' : '28'}`
+    };
+  },
+
+  /**
    * 학교장허가 교외체험학습 일수·현황 통계 계산
    * - 오전 반일(0.5일): 1~4교시(또는 조 단독) 중 1시간 이상 '인(체험)'/'체험'
    * - 오후 반일(0.5일): 5~7교시(또는 종 단독) 중 1시간 이상 '인(체험)'/'체험'
    * - 전일(1일): 오전 + 오후 모두 해당
    * - 공휴일·휴업일·토·일요일 및 학적 비재적일은 자동 제외
+   * - 잔여일수 및 초과/주의 판정은 조회 기간이 1년 미만이어도 항상 해당 학년도 전체(03-01 ~ 익년 02-28/29) 누적 기준으로 계산
    */
   calculateExperienceLearningStats(allStudents, holidaysMap, overridesMap, registryMap = null, options = {}) {
     const startDate = String(options.startDate || '').trim() || '2026-03-01';
     const endDate = String(options.endDate || '').trim() || '2027-02-28';
+    const { academicYear, yearStart, yearEnd } = this.getAcademicYearBounds(startDate);
+    const calcStart = startDate < yearStart ? startDate : yearStart;
+    const calcEnd = endDate > yearEnd ? endDate : yearEnd;
+    const isPartialPeriod = startDate > yearStart || endDate < yearEnd;
+
     const limitDays = (Number(options.limitDays) > 0) ? Number(options.limitDays) : 20;
     const todayStr = String(options.todayStr || this.getTodayInfo().dateStr || '').trim();
     const includeWithdrawn = !!options.includeWithdrawn;
@@ -3270,10 +3311,10 @@ export const RollbookModel = {
       includeWithdrawn
     });
 
-    // 학생별 교외체험학습 후보 날짜 수집 (overridesMap, registryMap)
+    // 학생별 교외체험학습 후보 날짜 수집 (overridesMap, registryMap) — 학년도 전체 기준 포함
     const candidateDatesByStudent = new Map();
     const addCandidate = (studentId, dateStr) => {
-      if (!studentId || !dateStr || dateStr < startDate || dateStr > endDate) return;
+      if (!studentId || !dateStr || dateStr < calcStart || dateStr > calcEnd) return;
       if (!candidateDatesByStudent.has(studentId)) {
         candidateDatesByStudent.set(studentId, new Set());
       }
@@ -3299,10 +3340,10 @@ export const RollbookModel = {
     const studentsWithWeeklyExp = filteredStudents.filter(st =>
       st.weeklyAtt && Object.values(st.weeklyAtt).some(w => w && w.type && w.type.includes('체험'))
     );
-    if (studentsWithWeeklyExp.length > 0 && startDate <= endDate) {
+    if (studentsWithWeeklyExp.length > 0 && calcStart <= calcEnd) {
       const dayNames = ['일', '월', '화', '수', '목', '금', '토'];
-      const cur = new Date(`${startDate}T00:00:00`);
-      const end = new Date(`${endDate}T00:00:00`);
+      const cur = new Date(`${calcStart}T00:00:00`);
+      const end = new Date(`${calcEnd}T00:00:00`);
       if (!isNaN(cur.getTime()) && !isNaN(end.getTime())) {
         while (cur <= end) {
           const dow = dayNames[cur.getDay()];
@@ -3339,16 +3380,21 @@ export const RollbookModel = {
     const rows = filteredStudents.map(st => {
       const dateSet = candidateDatesByStudent.get(st.studentId);
       const sortedDates = dateSet ? Array.from(dateSet).sort() : [];
-      if (sortedDates.length > 0) candidateStudentCount += 1;
+      if (sortedDates.some(d => d >= startDate && d <= endDate)) candidateStudentCount += 1;
 
       let confirmedDays = 0;
       let scheduledDays = 0;
+      let annualTotalDays = 0;
       let amHalfCount = 0;
       let pmHalfCount = 0;
       let fullDayCount = 0;
       const details = [];
 
       sortedDates.forEach(dateStr => {
+        const inQueryPeriod = dateStr >= startDate && dateStr <= endDate;
+        const inAcademicYear = dateStr >= yearStart && dateStr <= yearEnd;
+        if (!inQueryPeriod && !inAcademicYear) return;
+
         const dObj = new Date(`${dateStr}T00:00:00`);
         if (isNaN(dObj.getTime())) return;
         const dowIdx = dObj.getDay();
@@ -3393,15 +3439,22 @@ export const RollbookModel = {
           registryMap,
           (raw) => this.isExperienceAttendanceStatus(raw)
         ) || '';
-        // 기존 DB 데이터 안전장치: 직업위탁·현장실습·대입공결 등 교외체험학습 외 사유가 적힌 날은 합산에서 제외
-        if (!ignoreReasonFilter && this.isNonExperienceReason(reason)) {
-          excludedByReasonDateCount += 1;
-          excludedByReasonStudents.add(st.studentId);
-          excludedReasonCounts.set(reason, (excludedReasonCounts.get(reason) || 0) + 1);
+        // 기존 DB 데이터 안전장치: 대입 면접·특수/순회학생 직업위탁·현장실습 등 공결 사유가 적힌 날은 합산에서 제외
+        if (!ignoreReasonFilter && this.isNonExperienceReason(reason, st)) {
+          if (inQueryPeriod) {
+            excludedByReasonDateCount += 1;
+            excludedByReasonStudents.add(st.studentId);
+            excludedReasonCounts.set(reason, (excludedReasonCounts.get(reason) || 0) + 1);
+          }
           return;
         }
 
         const units = (hasAm ? 0.5 : 0) + (hasPm ? 0.5 : 0);
+        if (inAcademicYear) {
+          annualTotalDays = roundHalf(annualTotalDays + units);
+        }
+        if (!inQueryPeriod) return;
+
         const type = (hasAm && hasPm) ? '전일' : (hasAm ? '오전반일' : '오후반일');
         const isFuture = !!(todayStr && dateStr > todayStr);
 
@@ -3426,12 +3479,14 @@ export const RollbookModel = {
       });
 
       const totalDays = roundHalf(confirmedDays + scheduledDays);
-      const remainingDays = roundHalf(limitDays - totalDays);
+      // 잔여일수·초과/주의 판정은 항상 해당 학년도 전체(03-01~익년 02-28/29) 누적 사용일수 기준
+      const basisDays = isPartialPeriod ? annualTotalDays : totalDays;
+      const remainingDays = roundHalf(limitDays - basisDays);
 
       let statusFlag = 'none';
-      if (totalDays > limitDays) statusFlag = 'over';
-      else if (totalDays >= Math.max(0, limitDays - 3)) statusFlag = 'near';
-      else if (totalDays > 0) statusFlag = 'normal';
+      if (basisDays > limitDays) statusFlag = 'over';
+      else if (basisDays >= Math.max(0, limitDays - 3)) statusFlag = 'near';
+      else if (totalDays > 0 || annualTotalDays > 0) statusFlag = 'normal';
 
       if (totalDays > 0) applicantCount += 1;
       if (statusFlag === 'over') overLimitCount += 1;
@@ -3453,6 +3508,7 @@ export const RollbookModel = {
         confirmedDays,
         scheduledDays,
         totalDays,
+        annualTotalDays: basisDays,
         remainingDays,
         amHalfCount,
         pmHalfCount,
@@ -3470,6 +3526,10 @@ export const RollbookModel = {
     return {
       availableGrades,
       limitDays,
+      academicYear,
+      yearStart,
+      yearEnd,
+      isPartialPeriod,
       startDate,
       endDate,
       todayStr,
@@ -3500,10 +3560,16 @@ export const RollbookModel = {
    * 미인정 결석 및 유급 기준 현황 집계
    * - 학사일정 일수(기본 190일) / 3 버림 -> 허용 최대 결석일수 (예: 63일), +1일부터 유급 (예: 64일↑)
    * - 미인정 결석(전일 불참) 일수 및 참고용 미인정 지각·조퇴·결과 횟수 집계
+   * - 유급까지 잔여일수 및 유급 위험 판정은 조회 기간이 1년 미만이어도 항상 해당 학년도 전체 누적 기준으로 계산
    */
   calculateUnexcusedAbsenceStats(allStudents, holidaysMap, overridesMap, options = {}) {
     const startDate = String(options.startDate || '').trim() || '2026-03-01';
     const endDate = String(options.endDate || '').trim() || '2027-02-28';
+    const { academicYear, yearStart, yearEnd } = this.getAcademicYearBounds(startDate);
+    const calcStart = startDate < yearStart ? startDate : yearStart;
+    const calcEnd = endDate > yearEnd ? endDate : yearEnd;
+    const isPartialPeriod = startDate > yearStart || endDate < yearEnd;
+
     const academicDays = (Number(options.academicDays) > 0) ? Math.round(Number(options.academicDays)) : 190;
     const allowedDays = Math.floor(academicDays / 3);
     const retentionDays = allowedDays + 1;
@@ -3514,7 +3580,7 @@ export const RollbookModel = {
     let loadedOverridesInPeriod = 0;
     const candidateDatesByStudent = new Map();
     const addCandidate = (studentId, dateStr) => {
-      if (!studentId || !dateStr || dateStr < startDate || dateStr > endDate) return;
+      if (!studentId || !dateStr || dateStr < calcStart || dateStr > calcEnd) return;
       if (!candidateDatesByStudent.has(studentId)) {
         candidateDatesByStudent.set(studentId, new Set());
       }
@@ -3527,10 +3593,10 @@ export const RollbookModel = {
         const dStr = String(rec.date).trim();
         if (dStr >= startDate && dStr <= endDate) {
           loadedOverridesInPeriod += 1;
-          if (this.isUnexcusedAttendanceStatus(rec.status)) {
-            const stId = String(rec.studentId || String(rec.key || '').split('_')[2] || '').trim();
-            addCandidate(stId, dStr);
-          }
+        }
+        if (dStr >= calcStart && dStr <= calcEnd && this.isUnexcusedAttendanceStatus(rec.status)) {
+          const stId = String(rec.studentId || String(rec.key || '').split('_')[2] || '').trim();
+          addCandidate(stId, dStr);
         }
       });
     }
@@ -3553,10 +3619,10 @@ export const RollbookModel = {
     const studentsWithWeeklyUnexcused = filteredStudents.filter(st =>
       st.weeklyAtt && Object.values(st.weeklyAtt).some(w => w && w.type && this.isUnexcusedAttendanceStatus(w.type))
     );
-    if (studentsWithWeeklyUnexcused.length > 0 && startDate <= endDate) {
+    if (studentsWithWeeklyUnexcused.length > 0 && calcStart <= calcEnd) {
       const dayNames = ['일', '월', '화', '수', '목', '금', '토'];
-      const cur = new Date(`${startDate}T00:00:00`);
-      const end = new Date(`${endDate}T00:00:00`);
+      const cur = new Date(`${calcStart}T00:00:00`);
+      const end = new Date(`${calcEnd}T00:00:00`);
       if (!isNaN(cur.getTime()) && !isNaN(end.getTime())) {
         while (cur <= end) {
           const dow = dayNames[cur.getDay()];
@@ -3587,6 +3653,7 @@ export const RollbookModel = {
       const sortedDates = dateSet ? Array.from(dateSet).sort() : [];
 
       let absenceDays = 0;
+      let annualAbsenceDays = 0;
       let confirmedDays = 0;
       let scheduledDays = 0;
       let lateCount = 0;
@@ -3595,6 +3662,10 @@ export const RollbookModel = {
       const details = [];
 
       sortedDates.forEach(dateStr => {
+        const inQueryPeriod = dateStr >= startDate && dateStr <= endDate;
+        const inAcademicYear = dateStr >= yearStart && dateStr <= yearEnd;
+        if (!inQueryPeriod && !inAcademicYear) return;
+
         const dObj = new Date(`${dateStr}T00:00:00`);
         if (isNaN(dObj.getTime())) return;
         const dowIdx = dObj.getDay();
@@ -3619,6 +3690,8 @@ export const RollbookModel = {
         ) || '';
 
         if (analysis.isAbsence && this.isUnexcusedAttendanceStatus(analysis.absenceReason)) {
+          if (inAcademicYear) annualAbsenceDays += 1;
+          if (!inQueryPeriod) return;
           absenceDays += 1;
           if (isFuture) scheduledDays += 1;
           else confirmedDays += 1;
@@ -3630,7 +3703,7 @@ export const RollbookModel = {
             reason: reason || '미인정 결석',
             isFuture
           });
-        } else {
+        } else if (inQueryPeriod) {
           const kinds = [];
           if (analysis.isLate && this.isUnexcusedAttendanceStatus(analysis.lateReason)) {
             lateCount += 1;
@@ -3657,11 +3730,12 @@ export const RollbookModel = {
         }
       });
 
-      const remainingDays = allowedDays - absenceDays;
+      const basisAbsenceDays = isPartialPeriod ? annualAbsenceDays : absenceDays;
+      const remainingDays = allowedDays - basisAbsenceDays;
       let statusFlag = 'none';
-      if (absenceDays >= retentionDays) statusFlag = 'over';
-      else if (absenceDays >= nearThreshold) statusFlag = 'near';
-      else if (absenceDays > 0 || lateCount + earlyLeaveCount + classSkippedCount > 0) statusFlag = 'normal';
+      if (basisAbsenceDays >= retentionDays) statusFlag = 'over';
+      else if (basisAbsenceDays >= nearThreshold) statusFlag = 'near';
+      else if (absenceDays > 0 || annualAbsenceDays > 0 || lateCount + earlyLeaveCount + classSkippedCount > 0) statusFlag = 'normal';
 
       if (absenceDays > 0) hasAbsenceCount += 1;
       if (statusFlag === 'over') retentionCount += 1;
@@ -3678,6 +3752,7 @@ export const RollbookModel = {
         pRemark: st.pRemark || '',
         isWithdrawn: !this.isStudentEnrolledOnDate(st, todayStr),
         absenceDays,
+        annualAbsenceDays: basisAbsenceDays,
         confirmedDays,
         scheduledDays,
         lateCount,
@@ -3696,6 +3771,10 @@ export const RollbookModel = {
     return {
       availableGrades,
       academicDays,
+      academicYear,
+      yearStart,
+      yearEnd,
+      isPartialPeriod,
       allowedDays,
       retentionDays,
       nearThreshold,
