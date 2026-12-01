@@ -3280,6 +3280,7 @@ class App {
         }
       });
       document.getElementById('csvMonthFilterSelect')?.addEventListener('change', () => this.renderCsvPreview());
+      document.getElementById('csvSyncDeleteCheckbox')?.addEventListener('change', () => this.renderCsvPreview());
       document.getElementById('applyCsvUploadBtn')?.addEventListener('click', () => this.applyCsvUpload());
     }
   }
@@ -3437,6 +3438,8 @@ class App {
     if (fileNamesEl) fileNamesEl.textContent = '여러 달의 .xlsx (또는 .xls/.csv) 파일을 한 번에 드롭하거나 클릭해 선택할 수 있습니다.';
     const monthSel = document.getElementById('csvMonthFilterSelect');
     if (monthSel) monthSel.innerHTML = '<option value="ALL">전체 월 일괄 반영</option>';
+    const syncDelChk = document.getElementById('csvSyncDeleteCheckbox');
+    if (syncDelChk) syncDelChk.checked = true;
     const summary = document.getElementById('csvPreviewSummary');
     if (summary) summary.textContent = 'xlsx 파일을 선택하면 출석인정 5종(생리·체험·공결·전염병·경조사) 자동 분류 결과를 미리 볼 수 있습니다.';
     const body = document.getElementById('csvPreviewBody');
@@ -3512,9 +3515,12 @@ class App {
     for (const src of parsedSources) {
       rawEntries.push(...RollbookModel.parseHomeroomCsv(src.rows, targetBan, this.state.allStudents));
     }
-    const validDates = rawEntries.map(e => e.date).filter(Boolean).sort();
-    if (validDates.length > 0) {
-      await this.ensureDateRangeLoaded(validDates[0], validDates[validDates.length - 1]);
+    // 해당 파일에 포함된 모든 월의 1일~말일 전체 범위 DB 기록을 동기화 (월말 누락/삭제 비교 포함)
+    const rawMonths = Array.from(new Set(rawEntries.map(e => e.month).filter(Boolean))).sort();
+    for (const ym of rawMonths) {
+      const [yStr, mStr] = ym.split('-');
+      const lastDay = new Date(Number(yStr), Number(mStr), 0).getDate();
+      await this.ensureDateRangeLoaded(`${ym}-01`, `${ym}-${String(lastDay).padStart(2, '0')}`);
     }
 
     // 2차 파싱: 기존 출석부(attendanceOverrides)·결석계(registryMap) 사유와 자동 대조 + 상세 오류 수집
@@ -3563,6 +3569,19 @@ class App {
     this.renderCsvPreview();
   }
 
+  _getCsvSyncDeletePreview(entries, monthFilter = 'ALL') {
+    const targetBan = parseInt(document.getElementById('csvTargetBanSelect')?.value || '1', 10);
+    const shouldSyncDelete = !!document.getElementById('csvSyncDeleteCheckbox')?.checked;
+    const diff = RollbookModel.findCsvSyncDeleteTargets(
+      entries,
+      this.state.attendanceOverrides,
+      targetBan,
+      this.state.allStudents,
+      monthFilter
+    );
+    return { targetBan, shouldSyncDelete, ...diff };
+  }
+
   _renderCsvPreviewSummary(entries, monthFilter = 'ALL') {
     const summary = document.getElementById('csvPreviewSummary');
     if (!summary) return;
@@ -3573,6 +3592,7 @@ class App {
     const issues = RollbookModel.collectCsvUploadIssues(entries, this._csvParseIssues || [], monthFilter);
     const errorCount = issues.filter(i => i.severity === 'error').length;
     const warningCount = issues.filter(i => i.severity === 'warning').length;
+    const { shouldSyncDelete, staleRecords, groupedSummary } = this._getCsvSyncDeletePreview(entries, monthFilter);
 
     let headline = entries.length > 0
       ? `총 ${entries.length}건 파싱 완료 (학생 매칭 성공: ${matchedCount}건 / 미매칭: ${unmatchedCount}건)`
@@ -3609,7 +3629,30 @@ class App {
       detailHtml = `<div style="margin-top: 4px; font-size: 11.5px; color: #15803d;">✅ 파싱 오류 및 확인 필요 항목 없음</div>`;
     }
 
-    summary.innerHTML = `<div>${escapeHtml(headline)}</div>${detailHtml}`;
+    let deleteHtml = '';
+    if (staleRecords.length > 0) {
+      if (shouldSyncDelete) {
+        const delItemsHtml = groupedSummary.map(g => {
+          const who = `${g.num ? `${g.num}번 ` : ''}${g.name || '(이름 없음)'}`;
+          const periodsLabel = g.periods.join(',');
+          return `<li style="margin: 2px 0; line-height: 1.4;">
+            <strong>${escapeHtml(who)}</strong>
+            <span style="color:#64748b;">[${escapeHtml(g.date)} (${escapeHtml(periodsLabel)})]</span>
+            — 기존 '${escapeHtml(g.status)}' 삭제 예정
+          </li>`;
+        }).join('');
+        deleteHtml = `
+          <div style="margin-top: 6px; padding: 8px 10px; border-radius: 8px; background: #fff1f2; border: 1px solid #fecdd3; color: #9f1239; font-size: 11.5px; font-weight: 500; max-height: 100px; overflow-y: auto;">
+            <div style="font-weight: 700; margin-bottom: 4px;">🗑️ 새 파일에 없어 삭제 예정인 기존 기록 ${groupedSummary.length}명·일 (${staleRecords.length}개 교시)</div>
+            <ul style="margin: 0; padding-left: 16px; list-style: disc;">${delItemsHtml}</ul>
+          </div>
+        `;
+      } else {
+        deleteHtml = `<div style="margin-top: 4px; font-size: 11.5px; color: #475569;">ℹ️ 새 파일에 없는 기존 기록 ${groupedSummary.length}건(${staleRecords.length}개 교시)이 유지됩니다.</div>`;
+      }
+    }
+
+    summary.innerHTML = `<div>${escapeHtml(headline)}</div>${detailHtml}${deleteHtml}`;
   }
 
   renderCsvPreview() {
@@ -3622,15 +3665,17 @@ class App {
     this._filteredCsvEntries = entries;
 
     this._renderCsvPreviewSummary(entries, monthFilter);
+    const { shouldSyncDelete, staleRecords } = this._getCsvSyncDeletePreview(entries, monthFilter);
+    const hasDeletions = shouldSyncDelete && staleRecords.length > 0;
 
     if (entries.length === 0) {
       body.innerHTML = '<tr><td colspan="6" style="padding: 20px; text-align: center; color: #94a3b8;">표시할 데이터가 없습니다.</td></tr>';
-      if (applyBtn) applyBtn.disabled = true;
+      if (applyBtn) applyBtn.disabled = !hasDeletions;
       return;
     }
 
     const matchedCount = entries.filter(e => e.matched).length;
-    if (applyBtn) applyBtn.disabled = matchedCount === 0;
+    if (applyBtn) applyBtn.disabled = matchedCount === 0 && !hasDeletions;
 
     const statusOptions = [
       { v: '병', l: '질병 (병)' },
@@ -3718,11 +3763,34 @@ class App {
   }
 
   async applyCsvUpload() {
-    const entries = (this._filteredCsvEntries || []).filter(e => e.matched && e.studentId);
-    if (entries.length === 0) return;
+    const filteredAll = this._filteredCsvEntries || [];
+    const entries = filteredAll.filter(e => e.matched && e.studentId);
+    const monthFilter = document.getElementById('csvMonthFilterSelect')?.value || 'ALL';
+    const { shouldSyncDelete, staleRecords } = this._getCsvSyncDeletePreview(filteredAll, monthFilter);
+
+    if (entries.length === 0 && (!shouldSyncDelete || staleRecords.length === 0)) return;
 
     const recordsToSave = [];
     const nowIso = new Date().toISOString();
+
+    if (shouldSyncDelete && staleRecords.length > 0) {
+      staleRecords.forEach(rec => {
+        this.state.attendanceOverrides.delete(rec.key);
+        recordsToSave.push({
+          key: rec.key,
+          date: rec.date,
+          period: rec.period,
+          studentId: rec.studentId,
+          ban: rec.ban,
+          num: rec.num,
+          name: rec.name,
+          room: rec.room,
+          status: '',
+          reason: '',
+          action: 'delete'
+        });
+      });
+    }
 
     entries.forEach(entry => {
       entry.periods.forEach(p => {

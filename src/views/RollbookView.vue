@@ -589,6 +589,12 @@
                     <input type="file" id="csvUploadFileInput" accept=".xlsx,.xls,.csv" multiple style="display: none;" />
                   </div>
                 </div>
+                <div style="width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 4px; border-top: 1px dashed #cbd5e1;">
+                  <label style="display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: #334155; cursor: pointer;">
+                    <input type="checkbox" id="csvSyncDeleteCheckbox" checked />
+                    <span>업로드 월 기존 기록 중 새 파일에 없는 내역 자동 삭제 (수정된 월별 파일 재업로드 시 오입력 건 정리)</span>
+                  </label>
+                </div>
               </div>
               <div id="csvPreviewSummary" style="font-size: 12px; color: #475569; font-weight: 600;">
                 xlsx 파일을 선택하면 출석인정 5종(생리·체험·공결·전염병·경조사) 자동 분류 결과를 미리 볼 수 있습니다.

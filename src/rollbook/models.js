@@ -1284,6 +1284,85 @@ export const RollbookModel = {
   },
 
   /**
+   * 재업로드 파일(entries)의 대상 반·월 기준으로 기존 출결기록(overridesMap) 중 파일에 없는 삭제 대상 산출
+   */
+  findCsvSyncDeleteTargets(entries = [], overridesMap = null, targetBan = 1, allStudents = [], monthFilter = 'ALL') {
+    const matchedEntries = (entries || []).filter(e =>
+      e.matched && e.studentId && (monthFilter === 'ALL' || e.month === monthFilter)
+    );
+    const targetMonths = monthFilter !== 'ALL'
+      ? new Set([monthFilter])
+      : new Set(matchedEntries.map(e => e.month).filter(Boolean));
+
+    if (!overridesMap || targetMonths.size === 0) {
+      return { staleRecords: [], groupedSummary: [] };
+    }
+
+    const uploadedKeySet = new Set();
+    matchedEntries.forEach(entry => {
+      (entry.periods || []).forEach(p => {
+        uploadedKeySet.add(`${entry.date}_${p}_${entry.studentId}`);
+      });
+    });
+
+    const banStudentMap = new Map();
+    (allStudents || []).forEach(s => {
+      if (Number(s.ban) === Number(targetBan) && s.studentId) {
+        banStudentMap.set(String(s.studentId), s);
+      }
+    });
+
+    const staleRecords = [];
+    for (const [key, rec] of overridesMap.entries()) {
+      if (!rec) continue;
+      const recDate = String(rec.date || '').trim();
+      const recMonth = recDate.slice(0, 7);
+      if (!targetMonths.has(recMonth)) continue;
+
+      const sid = String(rec.studentId || '').trim();
+      const st = banStudentMap.get(sid);
+      if (!st && Number(rec.ban) !== Number(targetBan)) continue;
+
+      const recStatus = String(rec.status || '').trim();
+      if (!recStatus || recStatus === '출석') continue;
+      if (uploadedKeySet.has(key)) continue;
+
+      staleRecords.push({
+        key,
+        date: recDate,
+        period: rec.period,
+        studentId: sid,
+        ban: String(st?.ban || rec.ban || targetBan),
+        num: String(st?.num ?? rec.num ?? ''),
+        name: String(st?.name || rec.name || ''),
+        room: rec.room || `${targetBan}반`,
+        status: recStatus
+      });
+    }
+
+    const periodOrder = (p) => (p === '조' ? 0 : (p === '종' ? 99 : (Number(p) || 50)));
+    const groupMap = new Map();
+    staleRecords.forEach(r => {
+      const gKey = `${r.date}_${r.studentId}_${r.status}`;
+      let g = groupMap.get(gKey);
+      if (!g) {
+        g = { date: r.date, num: r.num, name: r.name, status: r.status, periods: [] };
+        groupMap.set(gKey, g);
+      }
+      g.periods.push(r.period);
+    });
+
+    const groupedSummary = Array.from(groupMap.values())
+      .map(g => ({
+        ...g,
+        periods: g.periods.sort((a, b) => periodOrder(a) - periodOrder(b))
+      }))
+      .sort((a, b) => a.date.localeCompare(b.date) || (Number(a.num) || 0) - (Number(b.num) || 0));
+
+    return { staleRecords, groupedSummary };
+  },
+
+  /**
    * 날짜 기준 학년도 계산 (3월 ~ 익년 2월이 해당 학년도)
    */
   getAcademicYearForDate(customDate = null) {
