@@ -184,6 +184,15 @@ export const RollbookModel = {
   },
 
   /**
+   * 학년별 행사/휴일 버킷 조회 (없으면 루트 holidaysMap 반환)
+   */
+  _getGradeCalendarBucket(holidaysMap, grade = null) {
+    if (!holidaysMap) return null;
+    const gStr = grade ? String(grade).trim() : '';
+    return (gStr && holidaysMap.byGrade && holidaysMap.byGrade[gStr]) ? holidaysMap.byGrade[gStr] : holidaysMap;
+  },
+
+  /**
    * '행사및휴일' 중 실제 비등교 공휴일·휴업일 여부 판정
    * - 휴일 컬럼 분리 시트(hasExplicitHolidayCol): nonSchoolHolidays[dateStr] 존재 여부로 정확 판정
    * - 구형 2컬럼 시트 호환: fullDayEvents 키워드 기반 판정
@@ -191,8 +200,7 @@ export const RollbookModel = {
    */
   isNonSchoolHoliday(holidaysMap, dateStr, grade = null) {
     if (!holidaysMap || !dateStr) return false;
-    const gStr = grade ? String(grade).trim() : '';
-    const bucket = (gStr && holidaysMap.byGrade && holidaysMap.byGrade[gStr]) ? holidaysMap.byGrade[gStr] : holidaysMap;
+    const bucket = this._getGradeCalendarBucket(holidaysMap, grade);
     if (holidaysMap.hasExplicitHolidayCol) {
       return Boolean(bucket.nonSchoolHolidays && String(bucket.nonSchoolHolidays[dateStr] || '').trim());
     }
@@ -203,6 +211,65 @@ export const RollbookModel = {
     if (!ev) return false;
     const norm = ev.replace(/\s+/g, '');
     return AcademicConfig.nonSchoolHolidayKeywords.some(kw => norm.includes(kw));
+  },
+
+  /**
+   * 창체 영역명('자율'|'동아리'|'봉사'|'진로' 등)을 1글자 약어('자'|'동'|'봉'|'진')로 변환
+   */
+  getChangcheShortMark(text) {
+    const clean = String(text || '').replace(/\s+/g, '').trim();
+    if (!clean) return '';
+    if (/자율|자치/.test(clean)) return '자';
+    if (/동아리/.test(clean)) return '동';
+    if (/봉사/.test(clean)) return '봉';
+    if (/진로/.test(clean)) return '진';
+    return '';
+  },
+
+  /**
+   * 특정 날짜·교시의 행사/휴일/수업없음(X)/창체 규칙 조회
+   */
+  getPeriodClassRule(holidaysMap, dateStr, periodOrSession, grade = null) {
+    const isHoliday = this.isNonSchoolHoliday(holidaysMap, dateStr, grade);
+    const bucket = this._getGradeCalendarBucket(holidaysMap, grade);
+    const fdRule = (bucket?.fullDayClassRules && dateStr) ? (bucket.fullDayClassRules[dateStr] || null) : null;
+    const pNum = typeof periodOrSession === 'number'
+      ? periodOrSession
+      : (/^[1-7]$/.test(String(periodOrSession || '').trim()) ? parseInt(periodOrSession, 10) : null);
+    const pOverride = (pNum && bucket?.periodOverrides && dateStr)
+      ? (bucket.periodOverrides[`${dateStr}.${pNum}교시`] || null)
+      : null;
+
+    const isCancelled = isHoliday || !!(pNum && (
+      (pOverride && pOverride.type === 'cancelled') ||
+      (!pOverride && fdRule && fdRule.mode === 'cancelled')
+    ));
+
+    const cancelLabel = isHoliday
+      ? ((bucket?.nonSchoolHolidays?.[dateStr]) || (bucket?.fullDayEvents?.[dateStr]) || '휴일')
+      : (isCancelled ? (pOverride?.eventName || pOverride?.value || fdRule?.eventName || fdRule?.value || '수업 없음') : '');
+
+    const changcheCategory = isCancelled
+      ? ''
+      : ((pOverride ? pOverride.changcheCategory : fdRule?.changcheCategory) || '');
+
+    return {
+      isHoliday,
+      isCancelled,
+      cancelLabel,
+      pNum,
+      pOverride,
+      fdRule,
+      changcheCategory,
+      changcheMark: this.getChangcheShortMark(changcheCategory)
+    };
+  },
+
+  /**
+   * 특정 날짜·교시가 공휴일/휴업일 또는 F열 X(수업 없음)인지 판정
+   */
+  isPeriodCancelled(holidaysMap, dateStr, periodOrSession, grade = null) {
+    return this.getPeriodClassRule(holidaysMap, dateStr, periodOrSession, grade).isCancelled;
   },
 
   /**
@@ -457,10 +524,10 @@ export const RollbookModel = {
     const normalizeChangche = (val) => {
       const clean = String(val || '').replace(/\s+/g, '').trim();
       if (!clean) return '';
-      if (clean === '자율' || clean === '자율활동' || clean === '자치' || clean === '자치활동') return '자율';
-      if (clean === '동아리' || clean === '동아리활동') return '동아리';
-      if (clean === '봉사' || clean === '봉사활동') return '봉사';
-      if (clean === '진로' || clean === '진로활동') return '진로';
+      if (/^(?:창체)?\(?(?:자율|자율활동|자치|자치활동|자율·자치)\)?$/.test(clean)) return '자율';
+      if (/^(?:창체)?\(?(?:동아리|동아리활동)\)?$/.test(clean)) return '동아리';
+      if (/^(?:창체)?\(?(?:봉사|봉사활동)\)?$/.test(clean)) return '봉사';
+      if (/^(?:창체)?\(?(?:진로|진로활동)\)?$/.test(clean)) return '진로';
       return '';
     };
 
@@ -1781,11 +1848,24 @@ export const RollbookModel = {
     return { ...def, rawStatus: def.text, remarkText: '', isOverridden: false, isRegistryPriority: false, hasConflict: false, docSubmitted: false };
   },
 
-  analyzeDailyAttendance(student, dayOfWeek, dateStr, overridesMap = null, showSpecialStudent = false, registryMap = null) {
+  analyzeDailyAttendance(student, dayOfWeek, dateStr, overridesMap = null, showSpecialStudent = false, registryMap = null, holidaysMap = null) {
     if (!this.isStudentEnrolledOnDate(student, dateStr)) {
       return {
         isNormal: false,
         isExcluded: true,
+        isAbsence: false,
+        isLate: false,
+        isEarlyLeave: false,
+        isClassSkipped: false,
+        summary: '',
+        sessions: []
+      };
+    }
+    const stGrade = holidaysMap ? this.getStudentGrade(student) : null;
+    if (holidaysMap && this.isNonSchoolHoliday(holidaysMap, dateStr, stGrade)) {
+      return {
+        isNormal: true,
+        isHoliday: true,
         isAbsence: false,
         isLate: false,
         isEarlyLeave: false,
@@ -1799,7 +1879,24 @@ export const RollbookModel = {
     for (let p = 1; p <= maxPeriod; p++) periods.push(p);
     periods.push('종');
 
-    const sessionResults = periods.map(p => {
+    // F열 X(수업 없음) 등으로 취소된 교시는 일별 출결 집계 대상 교시에서 제외
+    const activePeriods = holidaysMap
+      ? periods.filter(p => !this.isPeriodCancelled(holidaysMap, dateStr, p, stGrade))
+      : periods;
+
+    if (activePeriods.length === 0) {
+      return {
+        isNormal: true,
+        isAbsence: false,
+        isLate: false,
+        isEarlyLeave: false,
+        isClassSkipped: false,
+        summary: '',
+        sessions: []
+      };
+    }
+
+    const sessionResults = activePeriods.map(p => {
       const st = this.getEffectiveStudentPeriodStatus(student, dayOfWeek, p, dateStr, showSpecialStudent, overridesMap, registryMap);
       return {
         period: p,
@@ -1919,8 +2016,8 @@ export const RollbookModel = {
   /**
    * Convert daily attendance analysis into an official Absence Report record object
    */
-  createAbsenceReportFromRollbook(student, dayOfWeek, dateStr, overridesMap = null) {
-    const analysis = this.analyzeDailyAttendance(student, dayOfWeek, dateStr, overridesMap);
+  createAbsenceReportFromRollbook(student, dayOfWeek, dateStr, overridesMap = null, holidaysMap = null) {
+    const analysis = this.analyzeDailyAttendance(student, dayOfWeek, dateStr, overridesMap, false, null, holidaysMap);
     if (analysis.isNormal) {
       return null;
     }
@@ -2040,7 +2137,7 @@ export const RollbookModel = {
     const dObj = new Date(targetDateStr + 'T12:00:00');
     const targetDayOfWeek = isNaN(dObj.getDay()) ? '월' : dayNames[dObj.getDay()];
 
-    const baseReport = this.createAbsenceReportFromRollbook(student, targetDayOfWeek, targetDateStr, overridesMap);
+    const baseReport = this.createAbsenceReportFromRollbook(student, targetDayOfWeek, targetDateStr, overridesMap, holidaysMap);
     if (!baseReport) return null;
 
     const isMatch = (rep) => {
@@ -2099,7 +2196,7 @@ export const RollbookModel = {
       const dow = getDayOfWeek(curr);
       if (!dow || dow === '토' || dow === '일') continue;
 
-      const rep = this.createAbsenceReportFromRollbook(student, dow, curr, overridesMap);
+      const rep = this.createAbsenceReportFromRollbook(student, dow, curr, overridesMap, holidaysMap);
       if (isMatch(rep)) {
         matchedSchoolDays.unshift(curr);
       } else {
@@ -2123,7 +2220,7 @@ export const RollbookModel = {
       const dow = getDayOfWeek(curr);
       if (!dow || dow === '토' || dow === '일') continue;
 
-      const rep = this.createAbsenceReportFromRollbook(student, dow, curr, overridesMap);
+      const rep = this.createAbsenceReportFromRollbook(student, dow, curr, overridesMap, holidaysMap);
       if (isMatch(rep)) {
         matchedSchoolDays.push(curr);
       } else {
@@ -2656,7 +2753,7 @@ export const RollbookModel = {
    * Calculate NEIS Monthly Attendance Summary for a homeroom class
    * Used by 담임교사 to close monthly attendance in NEIS without manual counting
    */
-  calculateNeisMonthlySummary(allStudents, banNum, year, month, overridesMap = null, showSpecialStudents = false) {
+  calculateNeisMonthlySummary(allStudents, banNum, year, month, overridesMap = null, showSpecialStudents = false, holidaysMap = null) {
     const banStudents = (allStudents || []).filter(s => s.ban === banNum);
     banStudents.sort((a, b) => a.num - b.num);
 
@@ -2694,7 +2791,7 @@ export const RollbookModel = {
       };
 
       dates.forEach(dInfo => {
-        const analysis = this.analyzeDailyAttendance(st, dInfo.dayOfWeek, dInfo.dateStr, overridesMap, showSpecialStudents);
+        const analysis = this.analyzeDailyAttendance(st, dInfo.dayOfWeek, dInfo.dateStr, overridesMap, showSpecialStudents, null, holidaysMap);
         if (analysis.isNormal) return;
 
         if (analysis.isAbsence) {
@@ -3204,7 +3301,7 @@ export const RollbookModel = {
         if (!this.isStudentEnrolledOnDate(st, dateStr)) return;
 
         const dayOfWeek = dayNames[dowIdx];
-        const analysis = this.analyzeDailyAttendance(st, dayOfWeek, dateStr, overridesMap, false, null);
+        const analysis = this.analyzeDailyAttendance(st, dayOfWeek, dateStr, overridesMap, false, null, holidaysMap);
         if (analysis.isNormal) return;
 
         const unexcusedSessions = (analysis.sessions || []).filter(s => !s.isPresent && this.isUnexcusedAttendanceStatus(s.rawStatus));

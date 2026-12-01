@@ -1077,6 +1077,11 @@
   font-weight: 700;
 }
 
+.period-cell.period-no-class {
+  color: #64748b !important;
+  cursor: default;
+}
+
 /* Homeroom Rollbook Daily Stats (tfoot) */
 .homeroom-stats {
   border-top: 2px solid #000000;

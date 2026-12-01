@@ -853,7 +853,8 @@ class App {
       year,
       month,
       this.state.attendanceOverrides,
-      this.state.showSpecialStudents
+      this.state.showSpecialStudents,
+      this.state.holidaysMap
     );
 
     this._lastNeisReport = report;
@@ -1227,7 +1228,8 @@ class App {
       student,
       dayOfWeek,
       date,
-      this.state.attendanceOverrides
+      this.state.attendanceOverrides,
+      this.state.holidaysMap
     );
 
     const report = autoReport || {
@@ -1869,7 +1871,9 @@ class App {
         dayOfWeek,
         dateStr,
         this.state.attendanceOverrides,
-        this.state.showSpecialStudents
+        this.state.showSpecialStudents,
+        this.state.registryMap,
+        this.state.holidaysMap
       );
 
       const presCell = tableEl.querySelector(`.stat-presence-cell[data-date="${dateStr}"]`);

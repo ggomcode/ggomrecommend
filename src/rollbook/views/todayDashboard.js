@@ -33,7 +33,7 @@ export const TodayDashboardView = {
 
     // Analyze each student for today
     enrolledStudents.forEach(st => {
-      const analysis = RollbookModel.analyzeDailyAttendance(st, dayOfWeek, dateStr, overridesMap, showSpecialStudents);
+      const analysis = RollbookModel.analyzeDailyAttendance(st, dayOfWeek, dateStr, overridesMap, showSpecialStudents, null, holidaysMap);
       if (analysis.isNormal) return;
 
       const baseInfo = {
