@@ -3613,13 +3613,19 @@ class App {
 
     const recordsToSave = [];
     const targetPeriods = applyAll ? allPeriods : ['조'];
+    const targetStudent = (this.state.allStudents || []).find(s => String(s.studentId) === String(studentId)) || null;
+    const isExpReasonText = !isClear && !!reasonText &&
+      RollbookModel.classifyApprovedReason(reasonText, '', '', targetStudent) === '인(체험)';
 
     targetPeriods.forEach(p => {
       const key = `${date}_${p}_${studentId}`;
       const existing = this.state.attendanceOverrides.get(key);
-      const nextStatus = isClear
+      let nextStatus = isClear
         ? (existing?.status || '')
         : (chosenStatus || existing?.status || '');
+      if (!isClear && !chosenStatus && isExpReasonText && RollbookModel.isApprovedAttendanceStatus(nextStatus)) {
+        nextStatus = '인(체험)';
+      }
 
       if (!nextStatus && !reasonText) {
         this.state.attendanceOverrides.delete(key);

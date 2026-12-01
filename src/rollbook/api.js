@@ -364,8 +364,33 @@ export const SheetAPI = {
       }
     }
 
+    if (!banFilter && statusMode === 'experience') {
+      try {
+        const expFilter = (query) => query.or(
+          'status.ilike.*체험*,status.eq.체,period.eq.사유,' +
+          'reason.ilike.*체험*,reason.ilike.*교외*,reason.ilike.*가족*,reason.ilike.*탐방*,' +
+          'reason.ilike.*견학*,reason.ilike.*투어*,reason.ilike.*답사*,reason.ilike.*여행*,' +
+          'reason.ilike.*현장학습*,reason.ilike.*친척방문*,reason.ilike.*고향방문*'
+        );
+        const step1Rows = await fetchRangeByMonthChunks(expFilter);
+        // '인(생리)' 등으로 체크되고 사유('조' 등)만 체험학습인 학생이 있으면 해당 학생의 전체 교시만 추가 조회
+        const reasonCandidateIds = extractCandidateIds(step1Rows, [], (r) => {
+          const st = String(r.status || '').replace(/\s+/g, '').trim();
+          return !st.includes('체험') && st !== '체';
+        });
+        if (reasonCandidateIds.length === 0) return step1Rows;
+        if (reasonCandidateIds.length > 120) {
+          return await fetchRangeByMonthChunks(null);
+        }
+        const extraRows = await fetchStudentChunks(reasonCandidateIds);
+        return dedupeRows([...step1Rows, ...extraRows]);
+      } catch (err) {
+        if (isAuthError(err)) throw err;
+        console.warn('Experience filtered RPC query failed, falling back to full RPC:', err);
+      }
+    }
+
     const singleStatusFilterMap = {
-      experience: (query) => query.or('status.ilike.*체험*,status.eq.체,period.eq.사유'),
       audit_pending_missing: (query) => query.or('status.ilike.*미입력*'),
       audit_approved_review: (query) => query.or('status.ilike.*인(*,status.ilike.*체험*,status.ilike.*공결*,status.eq.체,status.eq.인')
     };

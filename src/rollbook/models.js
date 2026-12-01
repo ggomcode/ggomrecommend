@@ -975,7 +975,7 @@ export const RollbookModel = {
     }
 
     // 4) 인정(체험) 키워드 및 단순 대학 탐방·체험 -> '인(체험)'
-    if (/학교장허가|교외체험학습|현장체험학습|교외체험|체험학습|교외|체험|가족|대학탐방|캠퍼스투어|탐방|견학|투어|답사|여행/.test(combined)) {
+    if (/학교장허가|교외체험학습|현장체험학습|교외체험|체험학습|현장학습|교외학습|체험활동|교외|체험|가족|대학탐방|캠퍼스투어|탐방|견학|투어|답사|여행|친척방문|고향방문/.test(combined)) {
       return '인(체험)';
     }
 
@@ -3194,6 +3194,24 @@ export const RollbookModel = {
   },
 
   /**
+   * 인정('인') 계열 상태 여부 판정 ('인(생리)', '인(체험)', '인(공결)', '인' 등)
+   */
+  isApprovedAttendanceStatus(rawStatus) {
+    const s = String(rawStatus || '').replace(/\s+/g, '').trim();
+    return /^인(\(|$)/.test(s) || s === '생리' || s === '체험' || s === '체' || s === '경조사' || s === '전염병' || s === '공결' || s === '출석인정';
+  },
+
+  /**
+   * 수동 좌클릭 '인'('인(생리)'·'인(기타)' 등) 체크 후 사유에 체험학습 유사 용어가 적힌 경우 판별
+   */
+  isManualApprovedWithExperienceReason(rawStatus, reasonText, student = null) {
+    if (!this.isApprovedAttendanceStatus(rawStatus)) return false;
+    const reason = String(reasonText || '').trim();
+    if (!reason || reason === '-') return false;
+    return this.classifyApprovedReason(reason, '', '', student) === '인(체험)';
+  },
+
+  /**
    * 기존 DB에 '인(체험)'으로 잘못 들어간 대입 면접, 특수·순회학생 직업위탁/현장실습, 기타 공결 사유 판별
    */
   isNonExperienceReason(reasonText, student = null) {
@@ -3324,12 +3342,41 @@ export const RollbookModel = {
       candidateDatesByStudent.get(studentId).add(dateStr);
     };
 
+    const studentLookup = new Map((filteredStudents || []).map(st => [String(st.studentId || '').trim(), st]));
+
     if (overridesMap instanceof Map) {
+      const candidateReasonsByStudentDate = new Map();
       overridesMap.forEach((rec) => {
-        if (!rec || !rec.date || !this.isExperienceAttendanceStatus(rec.status)) return;
+        if (!rec || !rec.date) return;
         const stId = String(rec.studentId || String(rec.key || '').split('_')[2] || '').trim();
-        addCandidate(stId, String(rec.date).trim());
+        const dateStr = String(rec.date).trim();
+        if (!stId || !dateStr || dateStr < calcStart || dateStr > calcEnd) return;
+        const stObj = studentLookup.get(stId) || null;
+        if (this.isExperienceAttendanceStatus(rec.status)) {
+          addCandidate(stId, dateStr);
+          return;
+        }
+        const recReason = String(rec.reason || '').trim();
+        if (recReason && this.classifyApprovedReason(recReason, '', '', stObj) === '인(체험)') {
+          if (this.isApprovedAttendanceStatus(rec.status)) {
+            addCandidate(stId, dateStr);
+          } else {
+            // '조' 등 사유만 적힌 행이 있으면 같은 날 다른 교시의 '인' 체크 여부를 확인하기 위해 기록
+            candidateReasonsByStudentDate.set(`${stId}|${dateStr}`, true);
+          }
+        }
       });
+
+      if (candidateReasonsByStudentDate.size > 0) {
+        overridesMap.forEach((rec) => {
+          if (!rec || !rec.date) return;
+          const stId = String(rec.studentId || String(rec.key || '').split('_')[2] || '').trim();
+          const dateStr = String(rec.date).trim();
+          if (candidateReasonsByStudentDate.has(`${stId}|${dateStr}`) && this.isApprovedAttendanceStatus(rec.status)) {
+            addCandidate(stId, dateStr);
+          }
+        });
+      }
     }
 
     if (registryMap instanceof Map) {
@@ -3410,9 +3457,28 @@ export const RollbookModel = {
         const amClassSlots = [1, 2, 3, 4];
         const pmClassSlots = [5, 6, 7].filter(p => p <= maxPeriod);
 
+        const explicitExpReason = this.getDailyReason(
+          st.studentId,
+          dateStr,
+          overridesMap,
+          registryMap,
+          (raw) => this.isExperienceAttendanceStatus(raw)
+        ) || '';
+        const approvedDayReason = explicitExpReason || this.getDailyReason(
+          st.studentId,
+          dateStr,
+          overridesMap,
+          registryMap,
+          (raw) => this.isApprovedAttendanceStatus(raw)
+        ) || this.getDailyReason(st.studentId, dateStr, overridesMap, registryMap) || '';
+
         const isExp = (p) => {
           const eff = this.getEffectiveStudentPeriodStatus(st, dayOfWeek, p, dateStr, false, overridesMap, registryMap);
-          return this.isExperienceAttendanceStatus(eff.rawStatus || eff.text);
+          const rawSt = String(eff.rawStatus || eff.text || '').trim();
+          if (this.isExperienceAttendanceStatus(rawSt)) return true;
+          const periodOv = overridesMap instanceof Map ? overridesMap.get(`${dateStr}_${p}_${st.studentId}`) : null;
+          const periodReason = String(periodOv?.reason || '').trim() || approvedDayReason;
+          return this.isManualApprovedWithExperienceReason(rawSt, periodReason, st);
         };
 
         const amClassMatched = amClassSlots.filter(isExp);
@@ -3435,13 +3501,7 @@ export const RollbookModel = {
         const hasPm = hasClassExp ? (pmClassMatched.length > 0) : hasClosingHomeroom;
         if (!hasAm && !hasPm) return;
 
-        const reason = this.getDailyReason(
-          st.studentId,
-          dateStr,
-          overridesMap,
-          registryMap,
-          (raw) => this.isExperienceAttendanceStatus(raw)
-        ) || '';
+        const reason = explicitExpReason || approvedDayReason || '';
         // 기존 DB 데이터 안전장치: 대입 면접·특수/순회학생 직업위탁·현장실습 등 공결 사유가 적힌 날은 합산에서 제외
         if (!ignoreReasonFilter && this.isNonExperienceReason(reason, st)) {
           if (inQueryPeriod) {
