@@ -2165,7 +2165,7 @@ class App {
     );
     const statusMode = view === 'audit'
       ? `audit_${auditTarget}`
-      : ((view === 'stats' && !hasWeeklyExp) ? 'experience' : (view === 'unexcused' ? 'unexcused' : 'all'));
+      : ((view === 'stats' && !hasWeeklyExp) ? 'experience' : 'all');
 
     const queryKey = `${view}${this.getAuditTargetSuffix()}|${startDate}|${endDate}|${ban}`;
     const fullCacheKey = `${fetchStart}|${fetchEnd}|all|all`;
@@ -2210,13 +2210,6 @@ class App {
     } else if (ban !== 'all') {
       scopedStudentIds = (this.state.allStudents || [])
         .filter(st => Number(st.ban) === Number(ban))
-        .map(st => String(st.studentId || '').trim())
-        .filter(Boolean);
-    } else if (view === 'unexcused') {
-      scopedStudentIds = (this.state.allStudents || [])
-        .filter(st => st.weeklyAtt && Object.values(st.weeklyAtt).some(w =>
-          w && w.type && RollbookModel.isUnexcusedAttendanceStatus(w.type)
-        ))
         .map(st => String(st.studentId || '').trim())
         .filter(Boolean);
     }
@@ -3034,7 +3027,7 @@ class App {
       a.download = isAudit
         ? `출결기록_오류점검_${activeResult.startDate}_${activeResult.endDate}.csv`
         : (isUnexcused
-            ? `미인정결석_조회_${this.state.statsStartDate}_${this.state.statsEndDate}.csv`
+            ? `결석유급관리_${this.state.statsStartDate}_${this.state.statsEndDate}.csv`
             : `교외체험학습_통계_${this.state.statsStartDate}_${this.state.statsEndDate}.csv`);
       document.body.appendChild(a);
       a.click();

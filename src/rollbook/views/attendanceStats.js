@@ -342,7 +342,7 @@ export const AttendanceStatsView = {
       loadError,
       startDate,
       endDate,
-      '선택한 학급의 미인정 출결 내역을 집계하고 있습니다.',
+      '질병·미인정·기타 결석 내역(출석인정 제외)을 집계하고 있습니다.',
       options.ban
     );
 
@@ -351,7 +351,7 @@ export const AttendanceStatsView = {
         <div class="print-page a4-landscape stats-page">
           <div class="page-header">
             <div class="page-title-group">
-              <h2 class="page-title">🚨 미인정 결석 조회 (유급 관리)</h2>
+              <h2 class="page-title">🚨 결석 · 유급 조회 (출석인정 제외)</h2>
               <span class="page-period-tag">${escapeHtml(startDate)} ~ ${escapeHtml(endDate)} · 학사일정 ${academicDays}일 (허용 ${allowedDays}일 / 유급 ${retentionDays}일↑)</span>
             </div>
           </div>
@@ -359,7 +359,7 @@ export const AttendanceStatsView = {
           <div style="padding: 48px 20px; text-align: center; background: #f8fafc; border: 1px dashed #cbd5e1; border-radius: 12px; color: #475569;">
             <div style="font-size: 28px; margin-bottom: 8px;">🔍</div>
             <div style="font-size: 14px; font-weight: 700; color: #1e293b; margin-bottom: 4px;">대상 학급과 조회 기간을 선택한 뒤 <strong>[조회]</strong> 버튼을 눌러주세요.</div>
-            <div style="font-size: 12.5px; color: #64748b;">선택한 학급의 출결 데이터만 빠르게 조회합니다.</div>
+            <div style="font-size: 12.5px; color: #64748b;">출석인정 결석을 제외한 질병·미인정·기타 결석 일수를 합산해 유급 기준을 확인합니다.</div>
           </div>
         </div>
       `;
@@ -375,7 +375,7 @@ export const AttendanceStatsView = {
     const headerNoticeHtml = `
       <div class="stats-subtabs no-print">
         <span class="stats-subtab-hint">
-          💡 유급 기준: 학사일정 ${academicDays}일 ÷ 3 = ${(academicDays / 3).toFixed(1)}일 → <strong>${allowedDays}일</strong>까지 허용, <strong>${retentionDays}일</strong>부터 유급 (지각·조퇴·결과는 참고 표시)${partialBasisSuffix}
+          💡 유급 기준: <strong>출석인정 결석 제외</strong>(질병·미인정·기타 결석 합산) · 학사일정 ${academicDays}일 ÷ 3 = ${(academicDays / 3).toFixed(1)}일 → <strong>${allowedDays}일</strong>까지 허용, <strong>${retentionDays}일</strong>부터 유급 (지각·조퇴·결과는 참고 표시)${partialBasisSuffix}
         </span>
       </div>
     `;
@@ -385,7 +385,7 @@ export const AttendanceStatsView = {
         <div class="kpi-card stats-kpi-card">
           <div class="kpi-label">조회 대상 학생 (${includeWithdrawn ? '제적생 포함' : '현 재적 기준'})</div>
           <div class="kpi-value">${summary.totalStudentsCount} <span class="kpi-unit">명</span></div>
-          <div class="kpi-sub">${enrolledBreakdownText} · DB ${(summary.loadedOverridesInPeriod || 0).toLocaleString()}건</div>
+          <div class="kpi-sub">${enrolledBreakdownText} · 결석 학생 <strong>${summary.hasAbsenceCount}명</strong> · DB ${(summary.loadedOverridesInPeriod || 0).toLocaleString()}건</div>
         </div>
         <div class="kpi-card stats-kpi-card ${summary.retentionCount > 0 ? 'kpi-alert kpi-absence' : ''} ${statusFilter === 'over' ? 'kpi-card-filter-active' : ''}">
           <div class="kpi-label">유급 위험 (${retentionDays}일↑ · 허용 ${allowedDays}일)</div>
@@ -412,7 +412,7 @@ export const AttendanceStatsView = {
             전체 학생 (${rows.length}명)
           </button>
           <button type="button" class="pill-btn stats-filter-btn ${statusFilter === 'applied' ? 'active' : ''}" data-stats-filter="applied">
-            미인정 기록 있음 (${summary.hasAbsenceCount}명)
+            결석·출결 기록 있음 (${summary.hasAbsenceCount}명)
           </button>
           <button type="button" class="pill-btn stats-filter-btn stats-filter-over ${statusFilter === 'over' ? 'active' : ''}" data-stats-filter="over">
             유급 위험 · ${retentionDays}일↑ (${summary.retentionCount}명)
@@ -434,7 +434,7 @@ export const AttendanceStatsView = {
     `;
 
     const bodyRowsHtml = visibleRows.length === 0
-      ? `<tr><td colspan="12" style="padding: 32px; color: #94a3b8; font-weight: 600;">선택한 조건에 해당하는 학생이 없습니다.</td></tr>`
+      ? `<tr><td colspan="15" style="padding: 32px; color: #94a3b8; font-weight: 600;">선택한 조건에 해당하는 학생이 없습니다.</td></tr>`
       : visibleRows.map(r => {
           const isExpanded = expandedSet.has(r.studentId);
           let badgeHtml = '<span class="stats-badge stats-badge-none">-</span>';
@@ -463,6 +463,9 @@ export const AttendanceStatsView = {
               <td class="font-mono">${escapeHtml(r.studentId)}</td>
               <td class="font-bold">${escapeHtml(r.name)}</td>
               <td class="text-muted">${remarkHtml}</td>
+              <td>${(r.illDays || 0) > 0 ? `${r.illDays}일` : '-'}</td>
+              <td>${(r.unrecDays || 0) > 0 ? `<span style="color:#dc2626;font-weight:700;">${r.unrecDays}일</span>` : '-'}</td>
+              <td>${(r.etcDays || 0) > 0 ? `${r.etcDays}일` : '-'}</td>
               <td class="font-extrabold ${basisAbs >= retentionDays ? 'text-over' : (basisAbs >= nearThreshold ? 'text-near' : (r.absenceDays > 0 ? 'text-primary' : ''))}">${absLabel}</td>
               <td class="font-bold ${remClass}">${r.remainingDays >= 0 ? `${r.remainingDays}일` : `${Math.abs(r.remainingDays)}일 초과`}</td>
               <td>${r.lateCount > 0 ? `${r.lateCount}회` : '-'}</td>
@@ -483,7 +486,7 @@ export const AttendanceStatsView = {
             <tr>
               <td class="font-mono">${escapeHtml(d.dateStr)} (${d.dayOfWeek})</td>
               <td>
-                <span class="detail-type-pill ${d.kind === '미인정 결석' ? 'type-full' : 'type-half'}">${escapeHtml(d.kind)}</span>
+                <span class="detail-type-pill ${String(d.kind).includes('결석') ? 'type-full' : 'type-half'}">${escapeHtml(d.kind)}</span>
               </td>
               <td class="font-mono">${escapeHtml(d.periodsLabel)}</td>
               <td style="text-align: left;">${escapeHtml(d.reason)}</td>
@@ -495,10 +498,10 @@ export const AttendanceStatsView = {
 
           const detailRow = `
             <tr class="stats-detail-row">
-              <td colspan="12">
+              <td colspan="15">
                 <div class="stats-detail-box">
                   <div class="stats-detail-title">
-                    🚨 <strong>${r.ban}반 ${r.num}번 ${escapeHtml(r.name)}</strong> 미인정 출결 상세 내역 (미인정 결석 ${r.absenceDays}일 / 유급 기준 ${retentionDays}일)
+                    🚨 <strong>${r.ban}반 ${r.num}번 ${escapeHtml(r.name)}</strong> 유급 산정 출결 상세 내역 (질병 ${r.illDays || 0}일 · 미인정 ${r.unrecDays || 0}일 · 기타 ${r.etcDays || 0}일 / 합계 ${r.absenceDays}일 · 유급 기준 ${retentionDays}일)
                   </div>
                   <table class="stats-detail-table">
                     <thead>
@@ -523,7 +526,7 @@ export const AttendanceStatsView = {
       <div class="print-page a4-landscape stats-page">
         <div class="page-header">
           <div class="page-title-group">
-            <h2 class="page-title">🚨 출석 통계 · 미인정 결석 조회 (유급 관리)</h2>
+            <h2 class="page-title">🚨 출석 통계 · 결석 · 유급 조회 (질병·미인정·기타 합산)</h2>
             <span class="page-period-tag">${escapeHtml(startDate)} ~ ${escapeHtml(endDate)} · 학사일정 ${academicDays}일 (허용 ${allowedDays}일 / 유급 ${retentionDays}일↑)</span>
           </div>
           <div class="page-meta">
@@ -546,11 +549,14 @@ export const AttendanceStatsView = {
                 <th>학번</th>
                 <th>성명</th>
                 <th>비고</th>
-                <th>미인정 결석</th>
+                <th>질병</th>
+                <th>미인정</th>
+                <th>기타</th>
+                <th>합산 결석</th>
                 <th>유급까지 잔여</th>
-                <th>미인정 지각</th>
-                <th>미인정 조퇴</th>
-                <th>미인정 결과</th>
+                <th>지각</th>
+                <th>조퇴</th>
+                <th>결과</th>
                 <th>상태</th>
                 <th class="no-print">상세</th>
               </tr>
@@ -565,10 +571,10 @@ export const AttendanceStatsView = {
   },
 
   /**
-   * 미인정 결석 통계를 엑셀 호환 CSV 문자열로 변환
+   * 유급 기준 결석 통계를 엑셀 호환 CSV 문자열로 변환
    */
   toUnexcusedCsv(statsResult) {
-    const headers = ['반', '번호', '학번', '성명', '비고', '기간미인정결석(일)', '연간누적미인정결석(일)', '허용한도(일)', '잔여(일)', '유급기준(일)', '미인정지각', '미인정조퇴', '미인정결과', '상세내역'];
+    const headers = ['반', '번호', '학번', '성명', '비고', '질병결석(일)', '미인정결석(일)', '기타결석(일)', '기간합산결석(일)', '연간누적합산결석(일)', '허용한도(일)', '잔여(일)', '유급기준(일)', '지각', '조퇴', '결과', '상세내역'];
     const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
     const lines = [headers.map(esc).join(',')];
 
@@ -582,6 +588,9 @@ export const AttendanceStatsView = {
         r.studentId,
         r.name,
         r.pRemark,
+        r.illDays || 0,
+        r.unrecDays || 0,
+        r.etcDays || 0,
         r.absenceDays,
         r.annualAbsenceDays ?? r.absenceDays,
         statsResult.allowedDays,

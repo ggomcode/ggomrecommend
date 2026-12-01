@@ -3229,6 +3229,22 @@ export const RollbookModel = {
   },
 
   /**
+   * 유급 산정 대상 결석 구분 판정 (출석인정 제외: 질병 'ill' / 미인정 'unrec' / 기타 'etc', 제외 대상은 '')
+   * - 출결구분·사유 미입력('미(미입력)') 및 출석인정('인(...)'), 정상 출석, 창체 표시는 제외
+   */
+  classifyRetentionAttendanceType(rawStatus) {
+    const s = String(rawStatus || '').replace(/\s+/g, '').trim();
+    if (!s || s === '출석' || s === '현') return '';
+    if (/^(창|자|동|봉|진)$/.test(s)) return '';
+    if (this.isPendingMissingAttendanceStatus(s)) return '';
+    if (this.isUnexcusedAttendanceStatus(s)) return 'unrec';
+    if (this.isApprovedAttendanceStatus(s) || s.includes('인정')) return '';
+    if (s === '병' || s.includes('질병')) return 'ill';
+    if (s === '기' || s.includes('기타')) return 'etc';
+    return 'etc';
+  },
+
+  /**
    * 출석 통계 공통: 조회 대상 학년·학급 및 재적/제적생 분류 헬퍼
    */
   filterEnrolledStudents(allStudents, { grade = 'all', ban = 'all', startDate = '2026-03-01', endDate = '2027-02-28', todayStr = '', includeWithdrawn = false } = {}) {
@@ -3620,9 +3636,9 @@ export const RollbookModel = {
   },
 
   /**
-   * 미인정 결석 및 유급 기준 현황 집계
+   * 유급 기준 결석(출석인정 제외: 질병·미인정·기타 합산) 및 유급 위험 현황 집계
    * - 학사일정 일수(기본 190일) / 3 버림 -> 허용 최대 결석일수 (예: 63일), +1일부터 유급 (예: 64일↑)
-   * - 미인정 결석(전일 불참) 일수 및 참고용 미인정 지각·조퇴·결과 횟수 집계
+   * - 전일 결석(질병 + 미인정 + 기타 합산) 일수 및 참고용 지각·조퇴·결과 횟수 집계
    * - 유급까지 잔여일수 및 유급 위험 판정은 조회 기간이 1년 미만이어도 항상 해당 학년도 전체 누적 기준으로 계산
    */
   calculateUnexcusedAbsenceStats(allStudents, holidaysMap, overridesMap, options = {}) {
@@ -3657,7 +3673,7 @@ export const RollbookModel = {
         if (dStr >= startDate && dStr <= endDate) {
           loadedOverridesInPeriod += 1;
         }
-        if (dStr >= calcStart && dStr <= calcEnd && this.isUnexcusedAttendanceStatus(rec.status)) {
+        if (dStr >= calcStart && dStr <= calcEnd && this.classifyRetentionAttendanceType(rec.status)) {
           const stId = String(rec.studentId || String(rec.key || '').split('_')[2] || '').trim();
           addCandidate(stId, dStr);
         }
@@ -3679,10 +3695,10 @@ export const RollbookModel = {
       includeWithdrawn
     });
 
-    const studentsWithWeeklyUnexcused = filteredStudents.filter(st =>
-      st.weeklyAtt && Object.values(st.weeklyAtt).some(w => w && w.type && this.isUnexcusedAttendanceStatus(w.type))
+    const studentsWithWeeklyRetention = filteredStudents.filter(st =>
+      st.weeklyAtt && Object.values(st.weeklyAtt).some(w => w && w.type && this.classifyRetentionAttendanceType(w.type))
     );
-    if (studentsWithWeeklyUnexcused.length > 0 && calcStart <= calcEnd) {
+    if (studentsWithWeeklyRetention.length > 0 && calcStart <= calcEnd) {
       const dayNames = ['일', '월', '화', '수', '목', '금', '토'];
       const cur = new Date(`${calcStart}T00:00:00`);
       const end = new Date(`${calcEnd}T00:00:00`);
@@ -3694,8 +3710,8 @@ export const RollbookModel = {
             const mm = String(cur.getMonth() + 1).padStart(2, '0');
             const dd = String(cur.getDate()).padStart(2, '0');
             const dStr = `${yyyy}-${mm}-${dd}`;
-            studentsWithWeeklyUnexcused.forEach(st => {
-              if (this.isUnexcusedAttendanceStatus(st.weeklyAtt[dow]?.type)) {
+            studentsWithWeeklyRetention.forEach(st => {
+              if (this.classifyRetentionAttendanceType(st.weeklyAtt[dow]?.type)) {
                 addCandidate(st.studentId, dStr);
               }
             });
@@ -3706,6 +3722,7 @@ export const RollbookModel = {
     }
 
     const dayNames = ['일', '월', '화', '수', '목', '금', '토'];
+    const typeNameMap = { ill: '질병', unrec: '미인정', etc: '기타' };
     let hasAbsenceCount = 0;
     let retentionCount = 0;
     let nearCount = 0;
@@ -3715,8 +3732,12 @@ export const RollbookModel = {
       const dateSet = candidateDatesByStudent.get(st.studentId);
       const sortedDates = dateSet ? Array.from(dateSet).sort() : [];
 
-      let absenceDays = 0;
-      let annualAbsenceDays = 0;
+      let illDays = 0;
+      let unrecDays = 0;
+      let etcDays = 0;
+      let annualIllDays = 0;
+      let annualUnrecDays = 0;
+      let annualEtcDays = 0;
       let confirmedDays = 0;
       let scheduledDays = 0;
       let lateCount = 0;
@@ -3740,59 +3761,95 @@ export const RollbookModel = {
         const analysis = this.analyzeDailyAttendance(st, dayOfWeek, dateStr, overridesMap, false, null, holidaysMap);
         if (analysis.isNormal) return;
 
-        const unexcusedSessions = (analysis.sessions || []).filter(s => !s.isPresent && this.isUnexcusedAttendanceStatus(s.rawStatus));
-        if (unexcusedSessions.length === 0) return;
+        const retentionSessions = (analysis.sessions || []).filter(s =>
+          !s.isPresent && !!this.classifyRetentionAttendanceType(s.rawStatus)
+        );
+        if (retentionSessions.length === 0) return;
 
         const isFuture = !!(todayStr && dateStr > todayStr);
-        const reason = this.getDailyReason(
-          st.studentId,
-          dateStr,
-          overridesMap,
-          null,
-          (raw) => this.isUnexcusedAttendanceStatus(raw)
-        ) || '';
 
-        if (analysis.isAbsence && this.isUnexcusedAttendanceStatus(analysis.absenceReason)) {
-          if (inAcademicYear) annualAbsenceDays += 1;
+        if (analysis.isAbsence) {
+          const absType = this.classifyRetentionAttendanceType(analysis.absenceReason);
+          if (!absType) return;
+
+          if (inAcademicYear) {
+            if (absType === 'ill') annualIllDays += 1;
+            else if (absType === 'unrec') annualUnrecDays += 1;
+            else annualEtcDays += 1;
+          }
           if (!inQueryPeriod) return;
-          absenceDays += 1;
+
+          if (absType === 'ill') illDays += 1;
+          else if (absType === 'unrec') unrecDays += 1;
+          else etcDays += 1;
+
           if (isFuture) scheduledDays += 1;
           else confirmedDays += 1;
+
+          const reason = this.getDailyReason(
+            st.studentId,
+            dateStr,
+            overridesMap,
+            null,
+            (raw) => this.classifyRetentionAttendanceType(raw) === absType
+          ) || this.getDailyReason(
+            st.studentId,
+            dateStr,
+            overridesMap,
+            null,
+            (raw) => !!this.classifyRetentionAttendanceType(raw)
+          ) || '';
+
+          const typeLabel = `${typeNameMap[absType]} 결석`;
           details.push({
             dateStr,
             dayOfWeek,
-            kind: '미인정 결석',
-            periodsLabel: unexcusedSessions.map(s => String(s.period)).join(','),
-            reason: reason || '미인정 결석',
+            kind: typeLabel,
+            absType,
+            periodsLabel: retentionSessions.map(s => String(s.period)).join(','),
+            reason: reason || typeLabel,
             isFuture
           });
         } else if (inQueryPeriod) {
           const kinds = [];
-          if (analysis.isLate && this.isUnexcusedAttendanceStatus(analysis.lateReason)) {
+          const lateType = analysis.isLate ? this.classifyRetentionAttendanceType(analysis.lateReason) : '';
+          if (lateType) {
             lateCount += 1;
-            kinds.push('지각');
+            kinds.push(`${typeNameMap[lateType]} 지각`);
           }
-          if (analysis.isEarlyLeave && this.isUnexcusedAttendanceStatus(analysis.earlyLeaveReason)) {
+          const earlyType = analysis.isEarlyLeave ? this.classifyRetentionAttendanceType(analysis.earlyLeaveReason) : '';
+          if (earlyType) {
             earlyLeaveCount += 1;
-            kinds.push('조퇴');
+            kinds.push(`${typeNameMap[earlyType]} 조퇴`);
           }
-          if (analysis.isClassSkipped && this.isUnexcusedAttendanceStatus(analysis.skipReason)) {
+          const skipType = analysis.isClassSkipped ? this.classifyRetentionAttendanceType(analysis.skipReason) : '';
+          if (skipType) {
             classSkippedCount += 1;
-            kinds.push('결과');
+            kinds.push(`${typeNameMap[skipType]} 결과`);
           }
           if (kinds.length > 0) {
+            const reason = this.getDailyReason(
+              st.studentId,
+              dateStr,
+              overridesMap,
+              null,
+              (raw) => !!this.classifyRetentionAttendanceType(raw)
+            ) || '';
             details.push({
               dateStr,
               dayOfWeek,
-              kind: `미인정 ${kinds.join('·')}`,
-              periodsLabel: unexcusedSessions.map(s => String(s.period)).join(','),
-              reason: reason || `미인정 ${kinds.join('·')}`,
+              kind: kinds.join('·'),
+              absType: lateType || earlyType || skipType,
+              periodsLabel: retentionSessions.map(s => String(s.period)).join(','),
+              reason: reason || kinds.join('·'),
               isFuture
             });
           }
         }
       });
 
+      const absenceDays = illDays + unrecDays + etcDays;
+      const annualAbsenceDays = annualIllDays + annualUnrecDays + annualEtcDays;
       const basisAbsenceDays = isPartialPeriod ? annualAbsenceDays : absenceDays;
       const remainingDays = allowedDays - basisAbsenceDays;
       let statusFlag = 'none';
@@ -3814,7 +3871,13 @@ export const RollbookModel = {
         name: st.name,
         pRemark: st.pRemark || '',
         isWithdrawn: !this.isStudentEnrolledOnDate(st, todayStr),
+        illDays,
+        unrecDays,
+        etcDays,
         absenceDays,
+        annualIllDays,
+        annualUnrecDays,
+        annualEtcDays,
         annualAbsenceDays: basisAbsenceDays,
         confirmedDays,
         scheduledDays,

@@ -797,7 +797,7 @@ const viewLabelMap = {
   moving: '선택과목 교실별 출석부를 불러오는 중입니다...',
   today: '오늘의 실시간 출결 현황을 집계하는 중입니다...',
   stats: '교외체험학습 통계 데이터를 집계하는 중입니다...',
-  unexcused: '미인정 결석 및 유급 기준 현황을 집계하는 중입니다...',
+  unexcused: '결석 일수(질병·미인정·기타) 및 유급 기준 현황을 집계하는 중입니다...',
   audit: '출결기록 오류 점검 데이터를 불러오는 중입니다...',
   absence: '결석계 접수 대장 데이터를 조회하는 중입니다...',
   lunch: '급식 식단표 데이터를 불러오는 중입니다...',
@@ -820,7 +820,7 @@ const serviceMenus = [
 
 const statsMenus = [
   { key: 'stats', id: 'navStatsBtn', label: '교외체험학습 현황', sub: '통계', highlight: false, icon: '🎒', desc: '학년·학급·기간별 학교장허가 교외체험학습 일수 및 초과 현황 조회' },
-  { key: 'unexcused', id: 'navUnexcusedBtn', label: '미인정 결석 조회', sub: '유급관리', highlight: false, icon: '🚨', desc: '학사일정(수업일수 1/3) 기준 미인정 결석 누적 일수 및 유급 임박 학생 조회' },
+  { key: 'unexcused', id: 'navUnexcusedBtn', label: '결석 · 유급 조회', sub: '유급관리', highlight: false, icon: '🚨', desc: '학사일정(수업일수 1/3) 기준 출석인정 제외 질병·미인정·기타 결석 누적 및 유급 위험 학생 조회' },
   { key: 'audit', id: 'navAuditBtn', label: '출결기록 오류점검', sub: '오류점검', highlight: false, icon: '🔎', desc: '교시별 출결은 체크되어 있으나 사유가 누락되었거나 구분·사유가 미입력된 출결 오류 점검' },
 ]
 
