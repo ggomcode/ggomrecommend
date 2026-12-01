@@ -252,8 +252,8 @@
           <div id="todayBadge" class="status-badge status-today">
             <span>📅</span> 오늘: 계산 중...
           </div>
-          <button type="button" id="openCsvUploadModalBtn" class="pill-btn" style="background: #eff6ff; color: #1d4ed8; border-color: #bfdbfe; font-weight: 700;" title="반별 월별 출결 현황 CSV 일괄 업로드">
-            📂 출결 CSV 업로드
+          <button type="button" id="openCsvUploadModalBtn" class="pill-btn" style="background: #eff6ff; color: #1d4ed8; border-color: #bfdbfe; font-weight: 700;" title="반별 월별 출결 현황 엑셀(.xlsx) 일괄 업로드">
+            📂 출결 xlsx 업로드
           </button>
           <button type="button" id="openFutureScheduleBtn" class="pill-btn" style="background: #f0fdf4; color: #15803d; border-color: #bbf7d0; font-weight: 700;" title="미래 일정/결석 사전 등록 및 원클릭 전 교시 표시">
             📅 일정·결석 사전등록
@@ -521,20 +521,52 @@
           </div>
         </div>
 
-        <!-- 반별 다중 월 출결 CSV 업로드 모달 -->
+        <!-- 반별 다중 월 출결 xlsx 업로드 모달 -->
         <div class="modal-backdrop no-print" id="homeroomCsvUploadModal" style="display: none;">
-          <div class="modal-dialog" style="max-width: 780px; background: #ffffff;">
+          <div class="modal-dialog" style="max-width: 820px; background: #ffffff;">
             <div class="modal-header">
               <div class="modal-title-group">
                 <span class="modal-icon">📂</span>
                 <div>
-                  <h3 class="modal-title">반별 출결 현황 CSV 일괄 업로드</h3>
-                  <p class="modal-desc">여러 달의 CSV 파일을 한 번에 올려 원적학급 출석부·사유·선택과목 출석부에 반영합니다.</p>
+                  <h3 class="modal-title">반별 출결 현황 xlsx 일괄 업로드</h3>
+                  <p class="modal-desc">NEIS에서 내려받은 출결 현황 엑셀(.xlsx) 파일을 한 번에 올려 원적학급 출석부·사유·선택과목 출석부에 반영합니다.</p>
                 </div>
               </div>
               <button type="button" class="modal-close-btn" id="closeCsvModalBtn" title="닫기">&times;</button>
             </div>
             <div class="modal-body" style="display: flex; flex-direction: column; gap: 12px;">
+              <!-- NEIS 다운로드 도움말 -->
+              <div style="background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 10px; padding: 11px 14px; font-size: 12px; color: #1e3a8a; line-height: 1.65;">
+                <div style="font-weight: 800; color: #1d4ed8; margin-bottom: 5px; display: flex; align-items: center; gap: 6px;">
+                  <span>💡</span>
+                  <span>NEIS 출결 xlsx 파일 다운로드 방법</span>
+                </div>
+                <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 4px; font-weight: 600;">
+                  <span style="background:#ffffff;border:1px solid #bfdbfe;padding:1px 7px;border-radius:6px;">NEIS</span>
+                  <span>&gt;</span>
+                  <span style="background:#ffffff;border:1px solid #bfdbfe;padding:1px 7px;border-radius:6px;">출결현황및통계</span>
+                  <span>&gt;</span>
+                  <span style="background:#ffffff;border:1px solid #bfdbfe;padding:1px 7px;border-radius:6px;">학급별출결현황</span>
+                  <span>&gt;</span>
+                  <span style="background:#ffffff;border:1px solid #bfdbfe;padding:1px 7px;border-radius:6px;">월별선택</span>
+                  <span>&gt;</span>
+                  <span style="background:#fef3c7;border:1px solid #fcd34d;color:#92400e;padding:1px 7px;border-radius:6px;font-weight:800;">인정내역 포함 체크</span>
+                  <span>&gt;</span>
+                  <span style="background:#ffffff;border:1px solid #bfdbfe;padding:1px 7px;border-radius:6px;">조회</span>
+                  <span>&gt;</span>
+                  <span style="background:#ffffff;border:1px solid #bfdbfe;padding:1px 7px;border-radius:6px;">월별선택</span>
+                  <span>&gt;</span>
+                  <span style="background:#fee2e2;border:1px solid #fca5a5;color:#991b1b;padding:1px 7px;border-radius:6px;font-weight:800;">셀병합 체크 해제</span>
+                  <span>&gt;</span>
+                  <span style="background:#ffffff;border:1px solid #bfdbfe;padding:1px 7px;border-radius:6px;">조회</span>
+                  <span>&gt;</span>
+                  <span style="background:#dcfce7;border:1px solid #86efac;color:#166534;padding:1px 7px;border-radius:6px;font-weight:800;">엑셀다운로드</span>
+                </div>
+                <div style="font-size: 11.5px; color: #3b82f6; margin-top: 5px;">
+                  ※ <strong>인정내역 포함 체크</strong> 후 조회한 뒤, 다시 <strong>셀병합 체크 해제</strong> 후 조회하여 엑셀(.xlsx)을 다운로드해야 일자·교시·사유가 누락 없이 반영됩니다. (여러 달 파일 동시 업로드 가능)
+                </div>
+              </div>
+
               <div style="display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; background: #f8fafc; padding: 12px; border-radius: 10px; border: 1px solid #e2e8f0;">
                 <div>
                   <label class="modal-label">대상 학급:</label>
@@ -547,34 +579,34 @@
                   </select>
                 </div>
                 <div style="flex: 1; min-width: 260px;">
-                  <label class="modal-label">CSV 파일 드래그 & 드롭 (여러 달 동시 가능):</label>
+                  <label class="modal-label">xlsx 파일 드래그 &amp; 드롭 (여러 달 동시 가능):</label>
                   <div
                     id="csvUploadDropZone"
                     style="border: 2px dashed #94a3b8; border-radius: 10px; padding: 12px 14px; background: #ffffff; text-align: center; cursor: pointer; transition: all 0.15s ease;"
                   >
-                    <div style="font-size: 12.5px; font-weight: 700; color: #0f766e;">📥 CSV 파일을 여기에 끌어다 놓으세요</div>
-                    <div id="csvDropFileNames" style="font-size: 11px; color: #64748b; margin-top: 3px;">여러 달의 .csv 파일을 한 번에 드롭하거나 클릭해 선택할 수 있습니다.</div>
-                    <input type="file" id="csvUploadFileInput" accept=".csv" multiple style="display: none;" />
+                    <div style="font-size: 12.5px; font-weight: 700; color: #0f766e;">📥 출결 xlsx 파일을 여기에 끌어다 놓으세요</div>
+                    <div id="csvDropFileNames" style="font-size: 11px; color: #64748b; margin-top: 3px;">여러 달의 .xlsx (또는 .xls/.csv) 파일을 한 번에 드롭하거나 클릭해 선택할 수 있습니다.</div>
+                    <input type="file" id="csvUploadFileInput" accept=".xlsx,.xls,.csv" multiple style="display: none;" />
                   </div>
                 </div>
               </div>
               <div id="csvPreviewSummary" style="font-size: 12px; color: #475569; font-weight: 600;">
-                CSV 파일을 선택하면 출석인정 5종(생리·체험·공결·전염병·경조사) 자동 분류 결과를 미리 볼 수 있습니다.
+                xlsx 파일을 선택하면 출석인정 5종(생리·체험·공결·전염병·경조사) 자동 분류 결과를 미리 볼 수 있습니다.
               </div>
-              <div style="max-height: 320px; overflow: auto; border: 1px solid #e2e8f0; border-radius: 8px;">
+              <div style="max-height: 300px; overflow: auto; border: 1px solid #e2e8f0; border-radius: 8px;">
                 <table class="roster-table" style="width: 100%; font-size: 11.5px;">
                   <thead>
                     <tr style="background: #f1f5f9;">
                       <th style="padding: 6px;">일자</th>
                       <th style="padding: 6px;">학생</th>
-                      <th style="padding: 6px;">CSV 구분</th>
+                      <th style="padding: 6px;">원본 구분</th>
                       <th style="padding: 6px;">시스템 분류(수정 가능)</th>
                       <th style="padding: 6px;">교시</th>
                       <th style="padding: 6px;">사유</th>
                     </tr>
                   </thead>
                   <tbody id="csvPreviewBody">
-                    <tr><td colspan="6" style="padding: 20px; text-align: center; color: #94a3b8;">업로드할 CSV 파일을 선택해 주세요.</td></tr>
+                    <tr><td colspan="6" style="padding: 20px; text-align: center; color: #94a3b8;">업로드할 출결 xlsx 파일을 선택해 주세요.</td></tr>
                   </tbody>
                 </table>
               </div>

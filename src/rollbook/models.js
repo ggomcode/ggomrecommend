@@ -785,13 +785,32 @@ export const RollbookModel = {
   },
 
   /**
-   * CSV 일자 문자열("2026.03.10.(화)" 또는 "2026-03-10")을 YYYY-MM-DD로 정규화
+   * CSV/XLSX 일자 문자열("2026.03.10.(화)", "2026-03-10", Date 객체, 엑셀 직렬번호)을 YYYY-MM-DD로 정규화
    */
   parseCsvDateString(rawDate) {
-    const s = String(rawDate || '').trim();
-    const m = s.match(/(\d{4})[-./](\d{1,2})[-./](\d{1,2})/);
-    if (!m) return '';
-    return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
+    if (rawDate instanceof Date && !isNaN(rawDate.getTime())) {
+      // SheetJS cellDates:true는 UTC 자정 또는 로컬 오프셋으로 파싱될 수 있으므로 가장 가까운 날짜 보정
+      const shifted = new Date(rawDate.getTime() + 12 * 3600000);
+      return `${shifted.getUTCFullYear()}-${String(shifted.getUTCMonth() + 1).padStart(2, '0')}-${String(shifted.getUTCDate()).padStart(2, '0')}`;
+    }
+    const s = String(rawDate ?? '').trim();
+    const numSerial = typeof rawDate === 'number' ? rawDate : (/^\d{5}$/.test(s) ? Number(s) : NaN);
+    if (!isNaN(numSerial) && numSerial > 20000 && numSerial < 90000) {
+      const utcMs = Math.round((numSerial - 25569) * 86400000);
+      const d = new Date(utcMs);
+      if (!isNaN(d.getTime())) {
+        return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
+      }
+    }
+    const m = s.match(/(\d{4})[-./\s]+(\d{1,2})[-./\s]+(\d{1,2})/);
+    if (m) {
+      return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
+    }
+    const usShort = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2})$/);
+    if (usShort) {
+      return `20${usShort[3]}-${usShort[1].padStart(2, '0')}-${usShort[2].padStart(2, '0')}`;
+    }
+    return '';
   },
 
   /**
@@ -909,13 +928,29 @@ export const RollbookModel = {
   },
 
   /**
-   * 원적학급 월별 출결 현황 CSV 텍스트 파싱
-   * - context({ overridesMap, registryMap }) 제공 시 NEIS CSV 사유 미입력('인정') 건을 기존 출석부·결석계·주간일정과 자동 대조
+   * 원적학급 월별 출결 현황 CSV/XLSX 행 배열 파싱
+   * - 상단 제목/여백 행이 포함된 NEIS xlsx에서도 헤더 행 자동 탐색
+   * - context({ overridesMap, registryMap }) 제공 시 NEIS 사유 미입력('인정') 건을 기존 출석부·결석계·주간일정과 자동 대조
    */
   parseHomeroomCsv(csvRows, targetBan, allStudents, context = null) {
     if (!csvRows || csvRows.length < 2) return [];
-    const headers = csvRows[0].map(h => String(h || '').replace(/\s+/g, '').trim());
+
+    // 상단 여백/제목 행이 있을 수 있으므로 실제 컬럼 헤더 행 탐색
+    let headerRowIdx = 0;
+    const maxScan = Math.min(15, csvRows.length);
+    for (let r = 0; r < maxScan; r++) {
+      const cells = (csvRows[r] || []).map(h => String(h || '').replace(/\s+/g, '').trim());
+      const hasDateCol = cells.some(h => h.includes('일자') || h.includes('날짜'));
+      const hasPersonOrCat = cells.some(h => h === '번호' || h.includes('성명') || h.includes('이름') || h.includes('출결구분'));
+      if (hasDateCol && hasPersonOrCat) {
+        headerRowIdx = r;
+        break;
+      }
+    }
+
+    const headers = (csvRows[headerRowIdx] || []).map(h => String(h || '').replace(/\s+/g, '').trim());
     const idxDate = headers.findIndex(h => h.includes('일자') || h.includes('날짜'));
+    const idxBan = headers.findIndex(h => h === '반' || h === '학급');
     const idxNum = headers.findIndex(h => h === '번호');
     const idxName = headers.findIndex(h => h.includes('성명') || h.includes('이름'));
     const idxCat = headers.findIndex(h => h.includes('출결구분') || h.includes('구분'));
@@ -934,9 +969,13 @@ export const RollbookModel = {
     const registryMap = context?.registryMap instanceof Map ? context.registryMap : null;
     const entries = [];
 
-    for (let i = 1; i < csvRows.length; i++) {
+    for (let i = headerRowIdx + 1; i < csvRows.length; i++) {
       const row = csvRows[i];
       if (!row || row.length < 4) continue;
+      if (idxBan !== -1) {
+        const rowBanNum = parseInt(String(row[idxBan] || '').trim(), 10);
+        if (!isNaN(rowBanNum) && rowBanNum !== Number(targetBan)) continue;
+      }
       const dateStr = this.parseCsvDateString(row[dIdx]);
       if (!dateStr) continue;
 

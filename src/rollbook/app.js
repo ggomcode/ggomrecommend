@@ -3258,9 +3258,9 @@ class App {
           });
         });
         dropZone.addEventListener('drop', (e) => {
-          const files = Array.from(e.dataTransfer?.files || []).filter(f => f.name.toLowerCase().endsWith('.csv'));
+          const files = Array.from(e.dataTransfer?.files || []).filter(f => /\.(xlsx|xls|csv)$/i.test(f.name));
           if (files.length === 0) {
-            alert('CSV(.csv) 파일만 업로드할 수 있습니다.');
+            alert('엑셀(.xlsx, .xls) 또는 CSV(.csv) 파일만 업로드할 수 있습니다.');
             return;
           }
           this.handleCsvFilesSelected(files);
@@ -3429,11 +3429,11 @@ class App {
     this._selectedCsvFiles = [];
     this._parsedCsvEntries = [];
     const fileNamesEl = document.getElementById('csvDropFileNames');
-    if (fileNamesEl) fileNamesEl.textContent = '여러 달의 .csv 파일을 한 번에 드롭하거나 클릭해 선택할 수 있습니다.';
+    if (fileNamesEl) fileNamesEl.textContent = '여러 달의 .xlsx (또는 .xls/.csv) 파일을 한 번에 드롭하거나 클릭해 선택할 수 있습니다.';
     const monthSel = document.getElementById('csvMonthFilterSelect');
     if (monthSel) monthSel.innerHTML = '<option value="ALL">전체 월 일괄 반영</option>';
     const body = document.getElementById('csvPreviewBody');
-    if (body) body.innerHTML = '<tr><td colspan="6" style="padding: 20px; text-align: center; color: #94a3b8;">업로드할 CSV 파일을 선택해 주세요.</td></tr>';
+    if (body) body.innerHTML = '<tr><td colspan="6" style="padding: 20px; text-align: center; color: #94a3b8;">업로드할 출결 xlsx 파일을 선택해 주세요.</td></tr>';
     const applyBtn = document.getElementById('applyCsvUploadBtn');
     if (applyBtn) applyBtn.disabled = true;
     modal.style.display = 'flex';
@@ -3453,9 +3453,29 @@ class App {
     const targetBan = parseInt(banSel?.value || '1', 10);
 
     const parsedRowsPerFile = [];
+    const hasExcelFile = files.some(f => /\.(xlsx|xls)$/i.test(f.name));
+    let xlsxModule = null;
+    if (hasExcelFile) {
+      xlsxModule = await import('xlsx');
+    }
+
     for (const file of files) {
-      const text = await file.text();
-      parsedRowsPerFile.push(SheetAPI.parseCsv(text));
+      if (/\.(xlsx|xls)$/i.test(file.name)) {
+        const XLSX = xlsxModule?.default || xlsxModule;
+        const buf = await file.arrayBuffer();
+        const wb = XLSX.read(buf, { type: 'array', cellDates: true });
+        for (const sheetName of wb.SheetNames || []) {
+          const ws = wb.Sheets[sheetName];
+          if (!ws) continue;
+          const sheetRows = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: '' });
+          if (Array.isArray(sheetRows) && sheetRows.length > 0) {
+            parsedRowsPerFile.push(sheetRows);
+          }
+        }
+      } else {
+        const text = await file.text();
+        parsedRowsPerFile.push(SheetAPI.parseCsv(text));
+      }
     }
 
     // 1차 파싱으로 CSV 날짜 범위를 파악하고 해당 기간 기존 출석부 DB 기록을 동기화
