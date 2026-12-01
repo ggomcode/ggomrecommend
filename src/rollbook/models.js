@@ -972,6 +972,14 @@ export const RollbookModel = {
   },
 
   /**
+   * 출결구분 문자열이 '출석인정'인지 판별 ('미인정'·'무단'은 제외)
+   */
+  isApprovedCsvCategory(catText) {
+    const cat = String(catText || '').replace(/\s+/g, '').trim();
+    return cat.includes('인정') && !cat.includes('미인정') && !cat.includes('무단');
+  },
+
+  /**
    * CSV 출결구분 + 사유(F열)를 시스템 표준 상태코드로 자동 분류
    * - 교사가 출결구분을 '출석인정'으로 기록한 경우에만 인정(체험)/인정(공결) 세부 분류 적용
    * - 출석인정이 아닌 자격증 시험·자격고사 응시·입시 준비 행위는 '미'(미인정)
@@ -983,7 +991,7 @@ export const RollbookModel = {
     if (cat.includes('미인정') || cat.includes('무단')) return '미';
     if (cat.includes('기타')) return '기';
 
-    if (cat.includes('인정')) {
+    if (this.isApprovedCsvCategory(cat)) {
       return this.classifyApprovedReason(reasonText, '', '인(공결)');
     }
 
@@ -997,13 +1005,34 @@ export const RollbookModel = {
   /**
    * 원적학급 월별 출결 현황 CSV/XLSX 행 배열 파싱
    * - 상단 제목/여백 행이 포함된 NEIS xlsx에서도 헤더 행 자동 탐색
-   * - context({ overridesMap, registryMap }) 제공 시 NEIS 사유 미입력('인정') 건을 기존 출석부·결석계·주간일정과 자동 대조
+   * - context({ overridesMap, registryMap, parseIssues, fileName, sheetName }) 제공 시 사유 보완 및 상세 파싱 오류/경고 수집
    */
   parseHomeroomCsv(csvRows, targetBan, allStudents, context = null) {
-    if (!csvRows || csvRows.length < 2) return [];
+    const parseIssues = Array.isArray(context?.parseIssues) ? context.parseIssues : [];
+    const sourceLabel = context?.fileName
+      ? (context.sheetName && context.sheetName !== 'Sheet1' ? `${context.fileName} (${context.sheetName})` : context.fileName)
+      : '';
+    const attachIssues = (arr) => {
+      arr.parseIssues = parseIssues;
+      return arr;
+    };
+
+    if (!csvRows || csvRows.length < 2) {
+      if (csvRows && csvRows.some(r => Array.isArray(r) && r.some(c => String(c || '').trim()))) {
+        parseIssues.push({
+          severity: 'error',
+          who: sourceLabel || '업로드 파일',
+          when: '-',
+          message: '데이터 행이 부족하여 출결 내역을 읽을 수 없습니다.',
+          source: sourceLabel
+        });
+      }
+      return attachIssues([]);
+    }
 
     // 상단 여백/제목 행이 있을 수 있으므로 실제 컬럼 헤더 행 탐색
     let headerRowIdx = 0;
+    let headerFound = false;
     const maxScan = Math.min(15, csvRows.length);
     for (let r = 0; r < maxScan; r++) {
       const cells = (csvRows[r] || []).map(h => String(h || '').replace(/\s+/g, '').trim());
@@ -1011,8 +1040,19 @@ export const RollbookModel = {
       const hasPersonOrCat = cells.some(h => h === '번호' || h.includes('성명') || h.includes('이름') || h.includes('출결구분'));
       if (hasDateCol && hasPersonOrCat) {
         headerRowIdx = r;
+        headerFound = true;
         break;
       }
+    }
+
+    if (!headerFound && csvRows.some(r => Array.isArray(r) && r.some(c => String(c || '').trim()))) {
+      parseIssues.push({
+        severity: 'error',
+        who: sourceLabel || '업로드 파일',
+        when: '-',
+        message: '출결 헤더(일자·번호·성명·출결구분)를 찾지 못했습니다. NEIS 셀병합 해제 다운로드 양식인지 확인해 주세요.',
+        source: sourceLabel
+      });
     }
 
     const headers = (csvRows[headerRowIdx] || []).map(h => String(h || '').replace(/\s+/g, '').trim());
@@ -1031,6 +1071,16 @@ export const RollbookModel = {
     const pIdx = idxPeriods !== -1 ? idxPeriods : 4;
     const rIdx = idxReason !== -1 ? idxReason : 5;
 
+    const extractBanNum = (val) => {
+      const s = String(val || '').trim();
+      if (!s) return NaN;
+      const banMatch = s.match(/(\d+)\s*반/);
+      if (banMatch) return parseInt(banMatch[1], 10);
+      const hyphenMatch = s.match(/^\d+\s*-\s*(\d+)$/);
+      if (hyphenMatch) return parseInt(hyphenMatch[1], 10);
+      return parseInt(s, 10);
+    };
+
     const classStudents = (allStudents || []).filter(s => Number(s.ban) === Number(targetBan));
     const overridesMap = context?.overridesMap instanceof Map ? context.overridesMap : null;
     const registryMap = context?.registryMap instanceof Map ? context.registryMap : null;
@@ -1040,16 +1090,31 @@ export const RollbookModel = {
       const row = csvRows[i];
       if (!row || row.length < 4) continue;
       if (idxBan !== -1) {
-        const rowBanNum = parseInt(String(row[idxBan] || '').trim(), 10);
+        const rowBanNum = extractBanNum(row[idxBan]);
         if (!isNaN(rowBanNum) && rowBanNum !== Number(targetBan)) continue;
       }
-      const dateStr = this.parseCsvDateString(row[dIdx]);
-      if (!dateStr) continue;
-
+      const rawDateVal = row[dIdx];
+      const dateStr = this.parseCsvDateString(rawDateVal);
       const numVal = parseInt(String(row[nIdx] || '').trim(), 10);
       const nameVal = String(row[nmIdx] || '').trim();
       const catText = String(row[cIdx] || '').trim();
-      const periods = this.parseCsvPeriods(row[pIdx]);
+      if (!dateStr) {
+        const looksLikeAttendanceRow = /결석|지각|조퇴|결과|질병|미인정|무단|인정|기타/.test(catText) || (!isNaN(numVal) && !!nameVal);
+        if (looksLikeAttendanceRow && headerFound) {
+          parseIssues.push({
+            severity: 'error',
+            who: `${!isNaN(numVal) ? `${numVal}번 ` : ''}${nameVal || '(이름 없음)'}`,
+            when: String(rawDateVal ?? '').trim() || `(${i + 1}행 일자 공란)`,
+            message: `${sourceLabel ? `[${sourceLabel}] ` : ''}일자 형식을 인식하지 못해 건너뛰었습니다.`,
+            source: sourceLabel
+          });
+        }
+        continue;
+      }
+
+      const rawPeriodsText = String(row[pIdx] || '').trim();
+      const periods = this.parseCsvPeriods(rawPeriodsText);
+      const periodFallbackWarning = !!(rawPeriodsText && rawPeriodsText !== '-' && periods.length === 0);
       const targetPeriods = periods.length > 0 ? periods : ['조', 1, 2, 3, 4, 5, 6, 7, '종'];
       let reason = String(row[rIdx] || '').trim();
       if (reason === '-') reason = '';
@@ -1065,9 +1130,11 @@ export const RollbookModel = {
       const studentId = matchedStudent ? matchedStudent.studentId : '';
       let status = this.classifyCsvAttendanceStatus(catText, reason);
       let inferredSource = '';
-      const isApprovedCat = catText.replace(/\s+/g, '').includes('인정');
+      const cleanCat = catText.replace(/\s+/g, '').trim();
+      const isApprovedCat = this.isApprovedCsvCategory(catText);
+      const unknownCategoryWarning = !/(질병|미인정|무단|기타|인정)/.test(cleanCat);
 
-      // NEIS CSV에서 사유를 비워둔 출석인정 행은 기존 출석부·결석계·고정일정에서 사유/유형 보완
+      // NEIS CSV/XLSX에서 사유를 비워둔 실제 출석인정 행만 기존 출석부·결석계·고정일정에서 사유/유형 보완
       if (isApprovedCat && !reason && studentId) {
         let existingReason = '';
         let existingStatus = '';
@@ -1132,14 +1199,88 @@ export const RollbookModel = {
         catText,
         status,
         periods: targetPeriods,
+        rawPeriodsText,
         reason,
         inferredSource,
         reasonMissingWarning,
+        unknownCategoryWarning,
+        periodFallbackWarning,
+        duplicatePeriodWarning: false,
+        duplicatePeriods: [],
+        source: sourceLabel,
         matched: !!matchedStudent
       });
     }
 
-    return entries;
+    return attachIssues(entries);
+  },
+
+  /**
+   * 파싱 결과(entries)와 파일/행 오류(parseIssues)를 누가·언제·어떤 오류인지 상세 목록으로 정리
+   */
+  collectCsvUploadIssues(entries = [], parseIssues = [], monthFilter = 'ALL') {
+    const items = [];
+    const filteredEntries = (entries || []).filter(e => monthFilter === 'ALL' || e.month === monthFilter);
+
+    (parseIssues || []).forEach(issue => {
+      const whenStr = String(issue.when || '');
+      const issueMonthMatch = whenStr.match(/^(\d{4}-\d{2})-/);
+      if (monthFilter !== 'ALL' && issueMonthMatch && issueMonthMatch[1] !== monthFilter) return;
+      items.push({
+        severity: issue.severity === 'warning' ? 'warning' : 'error',
+        who: issue.who || issue.source || '파일',
+        when: issue.when || '-',
+        detail: issue.message || '파싱 오류'
+      });
+    });
+
+    filteredEntries.forEach(e => {
+      const who = `${e.num !== '' && e.num !== undefined ? `${e.num}번 ` : ''}${e.name || '(이름 없음)'}`;
+      const periodsLabel = Array.isArray(e.periods) && e.periods.length > 0 ? e.periods.join(',') : '-';
+
+      if (!e.matched) {
+        items.push({
+          severity: 'error',
+          who,
+          when: `${e.date} (${periodsLabel})`,
+          detail: `${e.ban}반 학생 명단에서 일치하는 학생을 찾지 못해 반영에서 제외됩니다. (원본 구분: ${e.catText || '-'})`
+        });
+      }
+      if (e.matched && e.reasonMissingWarning) {
+        items.push({
+          severity: 'warning',
+          who,
+          when: `${e.date} (${periodsLabel})`,
+          detail: `원본 구분 '${e.catText}'의 사유가 비어 있어 공결/체험 세부 분류 확인이 필요합니다. (현재 '${e.status}')`
+        });
+      }
+      if (e.unknownCategoryWarning) {
+        items.push({
+          severity: 'warning',
+          who,
+          when: `${e.date} (${periodsLabel})`,
+          detail: `원본 구분 '${e.catText || '공란'}'을 질병·인정·미인정·기타로 판별하지 못해 '${e.status}'로 기본 분류되었습니다.`
+        });
+      }
+      if (e.periodFallbackWarning) {
+        items.push({
+          severity: 'warning',
+          who,
+          when: e.date,
+          detail: `결시교시 '${e.rawPeriodsText}'를 해석하지 못해 전교시(조~종)로 처리되었습니다.`
+        });
+      }
+      if (e.duplicatePeriodWarning) {
+        items.push({
+          severity: 'warning',
+          who,
+          when: `${e.date} (${(e.duplicatePeriods || []).join(',')})`,
+          detail: `동일 학생·날짜·교시 행이 중복되어 뒤쪽 행 기준으로 덮어쓰기됩니다.`
+        });
+      }
+    });
+
+    return items;
   },
 
   /**

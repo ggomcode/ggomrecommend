@@ -3432,10 +3432,13 @@ class App {
     if (fileInput) fileInput.value = '';
     this._selectedCsvFiles = [];
     this._parsedCsvEntries = [];
+    this._csvParseIssues = [];
     const fileNamesEl = document.getElementById('csvDropFileNames');
     if (fileNamesEl) fileNamesEl.textContent = '여러 달의 .xlsx (또는 .xls/.csv) 파일을 한 번에 드롭하거나 클릭해 선택할 수 있습니다.';
     const monthSel = document.getElementById('csvMonthFilterSelect');
     if (monthSel) monthSel.innerHTML = '<option value="ALL">전체 월 일괄 반영</option>';
+    const summary = document.getElementById('csvPreviewSummary');
+    if (summary) summary.textContent = 'xlsx 파일을 선택하면 출석인정 5종(생리·체험·공결·전염병·경조사) 자동 분류 결과를 미리 볼 수 있습니다.';
     const body = document.getElementById('csvPreviewBody');
     if (body) body.innerHTML = '<tr><td colspan="6" style="padding: 20px; text-align: center; color: #94a3b8;">업로드할 출결 xlsx 파일을 선택해 주세요.</td></tr>';
     const applyBtn = document.getElementById('applyCsvUploadBtn');
@@ -3456,7 +3459,8 @@ class App {
     const banSel = document.getElementById('csvTargetBanSelect');
     const targetBan = parseInt(banSel?.value || '1', 10);
 
-    const parsedRowsPerFile = [];
+    const parsedSources = [];
+    const fileReadIssues = [];
     const hasExcelFile = files.some(f => /\.(xlsx|xls)$/i.test(f.name));
     let xlsxModule = null;
     if (hasExcelFile) {
@@ -3464,44 +3468,91 @@ class App {
     }
 
     for (const file of files) {
-      if (/\.(xlsx|xls)$/i.test(file.name)) {
-        const XLSX = xlsxModule?.default || xlsxModule;
-        const buf = await file.arrayBuffer();
-        const wb = XLSX.read(buf, { type: 'array', cellDates: true });
-        for (const sheetName of wb.SheetNames || []) {
-          const ws = wb.Sheets[sheetName];
-          if (!ws) continue;
-          const sheetRows = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: '' });
-          if (Array.isArray(sheetRows) && sheetRows.length > 0) {
-            parsedRowsPerFile.push(sheetRows);
+      try {
+        if (/\.(xlsx|xls)$/i.test(file.name)) {
+          const XLSX = xlsxModule?.default || xlsxModule;
+          const buf = await file.arrayBuffer();
+          const wb = XLSX.read(buf, { type: 'array', cellDates: true });
+          let pushedSheet = false;
+          for (const sheetName of wb.SheetNames || []) {
+            const ws = wb.Sheets[sheetName];
+            if (!ws) continue;
+            const sheetRows = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: '' });
+            if (Array.isArray(sheetRows) && sheetRows.some(r => Array.isArray(r) && r.some(c => String(c || '').trim()))) {
+              parsedSources.push({ fileName: file.name, sheetName, rows: sheetRows });
+              pushedSheet = true;
+            }
           }
+          if (!pushedSheet) {
+            fileReadIssues.push({
+              severity: 'error',
+              who: file.name,
+              when: '-',
+              message: '엑셀 파일에 읽을 수 있는 데이터 시트가 비어 있습니다.',
+              source: file.name
+            });
+          }
+        } else {
+          const text = await file.text();
+          parsedSources.push({ fileName: file.name, sheetName: '', rows: SheetAPI.parseCsv(text) });
         }
-      } else {
-        const text = await file.text();
-        parsedRowsPerFile.push(SheetAPI.parseCsv(text));
+      } catch (err) {
+        fileReadIssues.push({
+          severity: 'error',
+          who: file.name,
+          when: '-',
+          message: `파일을 읽는 중 오류가 발생했습니다: ${err?.message || '알 수 없는 오류'}`,
+          source: file.name
+        });
       }
     }
 
     // 1차 파싱으로 CSV 날짜 범위를 파악하고 해당 기간 기존 출석부 DB 기록을 동기화
     const rawEntries = [];
-    for (const rows of parsedRowsPerFile) {
-      rawEntries.push(...RollbookModel.parseHomeroomCsv(rows, targetBan, this.state.allStudents));
+    for (const src of parsedSources) {
+      rawEntries.push(...RollbookModel.parseHomeroomCsv(src.rows, targetBan, this.state.allStudents));
     }
     const validDates = rawEntries.map(e => e.date).filter(Boolean).sort();
     if (validDates.length > 0) {
       await this.ensureDateRangeLoaded(validDates[0], validDates[validDates.length - 1]);
     }
 
-    // 2차 파싱: 기존 출석부(attendanceOverrides)·결석계(registryMap) 사유와 자동 대조
-    const csvContext = {
-      overridesMap: this.state.attendanceOverrides,
-      registryMap: this.state.registryMap
-    };
+    // 2차 파싱: 기존 출석부(attendanceOverrides)·결석계(registryMap) 사유와 자동 대조 + 상세 오류 수집
+    const parseIssues = [...fileReadIssues];
     const allEntries = [];
-    for (const rows of parsedRowsPerFile) {
-      allEntries.push(...RollbookModel.parseHomeroomCsv(rows, targetBan, this.state.allStudents, csvContext));
+    for (const src of parsedSources) {
+      allEntries.push(...RollbookModel.parseHomeroomCsv(src.rows, targetBan, this.state.allStudents, {
+        overridesMap: this.state.attendanceOverrides,
+        registryMap: this.state.registryMap,
+        parseIssues,
+        fileName: src.fileName,
+        sheetName: src.sheetName
+      }));
     }
+
+    // 동일 학생·날짜·교시 중복 행 탐지
+    const seenPeriodEntryMap = new Map();
+    allEntries.forEach(entry => {
+      if (!entry.studentId) return;
+      const dupSet = new Set();
+      (entry.periods || []).forEach(p => {
+        const k = `${entry.date}_${p}_${entry.studentId}`;
+        const prev = seenPeriodEntryMap.get(k);
+        if (prev) {
+          prev.duplicatePeriodWarning = true;
+          if (!prev.duplicatePeriods.includes(p)) prev.duplicatePeriods.push(p);
+          entry.duplicatePeriodWarning = true;
+          dupSet.add(p);
+        }
+        seenPeriodEntryMap.set(k, entry);
+      });
+      if (dupSet.size > 0) {
+        entry.duplicatePeriods = Array.from(dupSet);
+      }
+    });
+
     this._parsedCsvEntries = allEntries;
+    this._csvParseIssues = parseIssues;
 
     const months = Array.from(new Set(allEntries.map(e => e.month).filter(Boolean))).sort();
     const monthSel = document.getElementById('csvMonthFilterSelect');
@@ -3512,15 +3563,65 @@ class App {
     this.renderCsvPreview();
   }
 
+  _renderCsvPreviewSummary(entries, monthFilter = 'ALL') {
+    const summary = document.getElementById('csvPreviewSummary');
+    if (!summary) return;
+
+    const matchedCount = entries.filter(e => e.matched).length;
+    const unmatchedCount = entries.length - matchedCount;
+    const inferredCount = entries.filter(e => e.inferredSource).length;
+    const issues = RollbookModel.collectCsvUploadIssues(entries, this._csvParseIssues || [], monthFilter);
+    const errorCount = issues.filter(i => i.severity === 'error').length;
+    const warningCount = issues.filter(i => i.severity === 'warning').length;
+
+    let headline = entries.length > 0
+      ? `총 ${entries.length}건 파싱 완료 (학생 매칭 성공: ${matchedCount}건 / 미매칭: ${unmatchedCount}건)`
+      : '파싱된 출결 행이 없습니다.';
+    if (inferredCount > 0) {
+      headline += ` · 기존 사유 자동연동 ${inferredCount}건`;
+    }
+
+    let detailHtml = '';
+    if (issues.length > 0) {
+      const labelParts = [];
+      if (errorCount > 0) labelParts.push(`오류 ${errorCount}건`);
+      if (warningCount > 0) labelParts.push(`확인 필요 ${warningCount}건`);
+      const itemsHtml = issues.map(item => {
+        const isErr = item.severity === 'error';
+        const tagBg = isErr ? '#fee2e2' : '#fef3c7';
+        const tagColor = isErr ? '#991b1b' : '#92400e';
+        const tagLabel = isErr ? '오류' : '확인';
+        return `<li style="margin: 2px 0; line-height: 1.45;">
+          <span style="display:inline-block;padding:0 5px;border-radius:4px;background:${tagBg};color:${tagColor};font-size:10px;font-weight:800;margin-right:4px;">${tagLabel}</span>
+          <strong>${escapeHtml(item.who)}</strong>
+          <span style="color:#64748b;">[${escapeHtml(item.when)}]</span>
+          — ${escapeHtml(item.detail)}
+        </li>`;
+      }).join('');
+
+      detailHtml = `
+        <div style="margin-top: 6px; padding: 8px 10px; border-radius: 8px; background: ${errorCount > 0 ? '#fef2f2' : '#fffbeb'}; border: 1px solid ${errorCount > 0 ? '#fecaca' : '#fde68a'}; color: ${errorCount > 0 ? '#991b1b' : '#92400e'}; font-size: 11.5px; font-weight: 500; max-height: 110px; overflow-y: auto;">
+          <div style="font-weight: 700; margin-bottom: 4px;">⚠️ ${labelParts.join(' · ')} — 상세 내역</div>
+          <ul style="margin: 0; padding-left: 16px; list-style: disc;">${itemsHtml}</ul>
+        </div>
+      `;
+    } else if (entries.length > 0) {
+      detailHtml = `<div style="margin-top: 4px; font-size: 11.5px; color: #15803d;">✅ 파싱 오류 및 확인 필요 항목 없음</div>`;
+    }
+
+    summary.innerHTML = `<div>${escapeHtml(headline)}</div>${detailHtml}`;
+  }
+
   renderCsvPreview() {
     const body = document.getElementById('csvPreviewBody');
-    const summary = document.getElementById('csvPreviewSummary');
     const applyBtn = document.getElementById('applyCsvUploadBtn');
     const monthFilter = document.getElementById('csvMonthFilterSelect')?.value || 'ALL';
     if (!body) return;
 
     const entries = (this._parsedCsvEntries || []).filter(e => monthFilter === 'ALL' || e.month === monthFilter);
     this._filteredCsvEntries = entries;
+
+    this._renderCsvPreviewSummary(entries, monthFilter);
 
     if (entries.length === 0) {
       body.innerHTML = '<tr><td colspan="6" style="padding: 20px; text-align: center; color: #94a3b8;">표시할 데이터가 없습니다.</td></tr>';
@@ -3529,15 +3630,6 @@ class App {
     }
 
     const matchedCount = entries.filter(e => e.matched).length;
-    const inferredCount = entries.filter(e => e.inferredSource).length;
-    const missingReasonCount = entries.filter(e => e.matched && e.reasonMissingWarning).length;
-    if (summary) {
-      const extras = [];
-      if (inferredCount > 0) extras.push(`기존 사유 자동연동 ${inferredCount}건`);
-      if (missingReasonCount > 0) extras.push(`⚠️ 사유 미입력 인정결석 ${missingReasonCount}건 (공결/체험 확인 필요)`);
-      summary.innerHTML = `총 ${entries.length}건 파싱 완료 (학생 매칭 성공: ${matchedCount}건 / 미매칭: ${entries.length - matchedCount}건)` +
-        (extras.length > 0 ? `<div style="margin-top:4px;font-size:11.5px;color:#b45309;">${extras.join(' · ')}</div>` : '');
-    }
     if (applyBtn) applyBtn.disabled = matchedCount === 0;
 
     const statusOptions = [
@@ -3557,18 +3649,25 @@ class App {
       weekly: '고정일정 연동'
     };
 
+    const makeBadge = (text, bg, color, extraClass = '') =>
+      `<span class="${extraClass}" style="display:inline-block;margin-left:4px;padding:1px 5px;border-radius:4px;background:${bg};color:${color};font-size:10px;font-weight:700;">${text}</span>`;
+
     body.innerHTML = entries.map((e, idx) => {
-      const rowBg = !e.matched ? 'background: #fef2f2;' : (e.reasonMissingWarning ? 'background: #fffbeb;' : '');
-      const badgeHtml = e.inferredSource
-        ? `<span style="display:inline-block;margin-left:4px;padding:1px 5px;border-radius:4px;background:#e0f2fe;color:#0369a1;font-size:10px;font-weight:700;">${sourceLabelMap[e.inferredSource] || '자동연동'}</span>`
-        : (e.reasonMissingWarning
-          ? `<span class="csv-missing-badge" style="display:inline-block;margin-left:4px;padding:1px 5px;border-radius:4px;background:#fef3c7;color:#b45309;font-size:10px;font-weight:700;">사유 미입력 확인</span>`
-          : '');
+      const hasWarning = e.reasonMissingWarning || e.unknownCategoryWarning || e.periodFallbackWarning || e.duplicatePeriodWarning;
+      const rowBg = !e.matched ? 'background: #fef2f2;' : (hasWarning ? 'background: #fffbeb;' : '');
+      const badges = [];
+      if (!e.matched) badges.push(makeBadge('학생 미매칭', '#fee2e2', '#991b1b'));
+      if (e.inferredSource) badges.push(makeBadge(sourceLabelMap[e.inferredSource] || '자동연동', '#e0f2fe', '#0369a1'));
+      if (e.matched && e.reasonMissingWarning) badges.push(makeBadge('사유 미입력 확인', '#fef3c7', '#b45309', 'csv-missing-badge'));
+      if (e.unknownCategoryWarning) badges.push(makeBadge('구분 확인', '#fef3c7', '#b45309'));
+      if (e.periodFallbackWarning) badges.push(makeBadge('교시 확인', '#fef3c7', '#b45309'));
+      if (e.duplicatePeriodWarning) badges.push(makeBadge('중복 교시', '#fef3c7', '#b45309'));
+
       return `
       <tr style="${rowBg}">
         <td style="padding: 4px 6px;">${escapeHtml(e.date)}</td>
         <td style="padding: 4px 6px;">${escapeHtml(String(e.num))}번 ${escapeHtml(e.name)}${e.matched ? '' : ' ⚠️'}</td>
-        <td style="padding: 4px 6px;">${escapeHtml(e.catText)}${badgeHtml}</td>
+        <td style="padding: 4px 6px;">${escapeHtml(e.catText)}${badges.join('')}</td>
         <td style="padding: 4px 6px;">
           <select class="styled-select csv-row-status" data-idx="${idx}" style="font-size: 11px; padding: 2px 4px;">
             ${statusOptions.map(o => `<option value="${o.v}" ${e.status === o.v ? 'selected' : ''}>${o.l}</option>`).join('')}
@@ -3597,14 +3696,22 @@ class App {
         const entry = entries[idx];
         if (!entry) return;
         entry.reason = inp.value;
-        if (inp.value.trim() && entry.catText.replace(/\s+/g, '').includes('인정') && !entry.manualStatusEdited) {
-          entry.status = RollbookModel.classifyCsvAttendanceStatus(entry.catText, inp.value);
-          const rowEl = inp.closest('tr');
-          const statusSel = rowEl?.querySelector('.csv-row-status');
-          if (statusSel) statusSel.value = entry.status;
-          entry.reasonMissingWarning = false;
-          if (rowEl && entry.matched) rowEl.style.background = '';
-          rowEl?.querySelector('.csv-missing-badge')?.remove();
+        if (RollbookModel.isApprovedCsvCategory(entry.catText)) {
+          if (inp.value.trim()) {
+            if (!entry.manualStatusEdited) {
+              entry.status = RollbookModel.classifyCsvAttendanceStatus(entry.catText, inp.value);
+            }
+            const rowEl = inp.closest('tr');
+            const statusSel = rowEl?.querySelector('.csv-row-status');
+            if (statusSel) statusSel.value = entry.status;
+            entry.reasonMissingWarning = false;
+            const stillHasWarn = entry.unknownCategoryWarning || entry.periodFallbackWarning || entry.duplicatePeriodWarning;
+            if (rowEl && entry.matched && !stillHasWarn) rowEl.style.background = '';
+            rowEl?.querySelector('.csv-missing-badge')?.remove();
+          } else if (!entry.inferredSource) {
+            entry.reasonMissingWarning = true;
+          }
+          this._renderCsvPreviewSummary(entries, monthFilter);
         }
       });
     });
