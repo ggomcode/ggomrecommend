@@ -559,12 +559,12 @@ export const RollbookModel = {
         const bucket = byGrade[g];
         if (!bucket) return;
 
-        // 급식 여부 명시
+        // 급식 여부 명시 (동일 날짜 여러 교시 행 중 하나라도 X면 그날 급식 미운영 1회로 처리)
         if (fLunch) {
-          if (/^(O|○|Y|YES|1|운영|급식)$/i.test(fLunch)) {
-            bucket.lunchOverrides[dateKey] = true;
-          } else if (/^(X|×|✕|✖|N|NO|0|미운영|없음|급식없음)$/i.test(fLunch)) {
+          if (/^(X|×|✕|✖|Ｘ|N|NO|0|미운영|없음|급식없음)$/i.test(fLunch)) {
             bucket.lunchOverrides[dateKey] = false;
+          } else if (/^(O|○|Y|YES|1|운영|급식)$/i.test(fLunch) && bucket.lunchOverrides[dateKey] !== false) {
+            bucket.lunchOverrides[dateKey] = true;
           }
         }
 

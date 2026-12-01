@@ -67,10 +67,19 @@ export const LunchCalendarView = {
       const dateStr = `${yyyy}-${mm}-${dd}`;
 
       const isWeekend = (dayOfWeekIdx === 0 || dayOfWeekIdx === 6);
-      const holidayEvent = (holidaysMap.nonSchoolHolidays && holidaysMap.nonSchoolHolidays[dateStr])
+      let holidayEvent = (holidaysMap.nonSchoolHolidays && holidaysMap.nonSchoolHolidays[dateStr])
         || (holidaysMap.schoolEvents && holidaysMap.schoolEvents[dateStr])
         || (holidaysMap.fullDayEvents && holidaysMap.fullDayEvents[dateStr])
         || '';
+      if (!holidayEvent && holidaysMap.periodOverrides) {
+        const prefix = `${dateStr}.`;
+        for (const [k, ov] of Object.entries(holidaysMap.periodOverrides)) {
+          if (k.startsWith(prefix) && ov && ov.eventName) {
+            holidayEvent = String(ov.eventName).trim();
+            break;
+          }
+        }
+      }
       const isGraduation = (dateStr === AcademicConfig.graduationDate);
 
       let lunchCount = 0;
@@ -78,14 +87,14 @@ export const LunchCalendarView = {
       let isNoLunch = isWeekend;
 
       if (!isWeekend) {
-        // 1. E열(비등교 공휴일·휴업일)은 무조건 급식 제외
+        // 1. 비등교 공휴일·휴업일(H열 휴일)은 급식 제외
         if (RollbookModel.isNonSchoolHoliday(holidaysMap, dateStr)) {
           isNoLunch = true;
         } else if (holidaysMap.lunchOverrides && typeof holidaysMap.lunchOverrides[dateStr] === 'boolean') {
-          // 2. F열(급식 O/X)이 명시된 경우 우선 적용
+          // 2. I열(급식 O/X)이 명시된 경우 그대로 적용 (동일 날짜 여러 행이 X여도 해당 날짜 1일만 제외)
           isNoLunch = !holidaysMap.lunchOverrides[dateStr];
-        } else if (holidayEvent && this._isNoLunchEvent(holidayEvent)) {
-          // 3. F열 미입력 시 기존 키워드 기준 보조 판정 (정기시험 등)
+        } else if (!holidaysMap.hasExplicitHolidayCol && holidayEvent && this._isNoLunchEvent(holidayEvent)) {
+          // 3. 구형 2컬럼 시트 호환용 키워드 판정 (신형 I열 분리 시트에서는 빈칸 = 급식 운영)
           isNoLunch = true;
         }
 
