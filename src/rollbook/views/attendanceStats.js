@@ -351,7 +351,7 @@ export const AttendanceStatsView = {
         <div class="print-page a4-landscape stats-page">
           <div class="page-header">
             <div class="page-title-group">
-              <h2 class="page-title">🚨 결석 · 유급 조회 (출석인정 제외)</h2>
+              <h2 class="page-title">🚨 유급관리 결석조회 (출석인정 제외)</h2>
               <span class="page-period-tag">${escapeHtml(startDate)} ~ ${escapeHtml(endDate)} · 학사일정 ${academicDays}일 (허용 ${allowedDays}일 / 유급 ${retentionDays}일↑)</span>
             </div>
           </div>
@@ -526,7 +526,7 @@ export const AttendanceStatsView = {
       <div class="print-page a4-landscape stats-page">
         <div class="page-header">
           <div class="page-title-group">
-            <h2 class="page-title">🚨 출석 통계 · 결석 · 유급 조회 (질병·미인정·기타 합산)</h2>
+            <h2 class="page-title">🚨 출석 통계 · 유급관리 결석조회 (질병·미인정·기타 합산)</h2>
             <span class="page-period-tag">${escapeHtml(startDate)} ~ ${escapeHtml(endDate)} · 학사일정 ${academicDays}일 (허용 ${allowedDays}일 / 유급 ${retentionDays}일↑)</span>
           </div>
           <div class="page-meta">
