@@ -972,6 +972,15 @@ export const RollbookModel = {
   },
 
   /**
+   * 출결구분·사유 미입력 임시 상태 여부 판정 ('미(미입력)', '미입력')
+   * - 교시 칸에는 '미'로 표시하되, 각종 출결 통계(일별·월별·NEIS·미인정·현황판)에서는 제외
+   */
+  isPendingMissingAttendanceStatus(rawStatus) {
+    const s = String(rawStatus || '').replace(/\s+/g, '').trim();
+    return s === '미(미입력)' || s === '미입력';
+  },
+
+  /**
    * 출결구분 문자열이 '출석인정'인지 판별 ('미인정'·'무단'은 제외)
    */
   isApprovedCsvCategory(catText) {
@@ -982,10 +991,12 @@ export const RollbookModel = {
   /**
    * CSV 출결구분 + 사유(F열)를 시스템 표준 상태코드로 자동 분류
    * - 교사가 출결구분을 '출석인정'으로 기록한 경우에만 인정(체험)/인정(공결) 세부 분류 적용
+   * - 출결구분과 사유가 모두 공란인 경우 '미(미입력)'으로 분류 ('미' 표시, 통계 제외)
    * - 출석인정이 아닌 자격증 시험·자격고사 응시·입시 준비 행위는 '미'(미인정)
    */
   classifyCsvAttendanceStatus(catText, reasonText) {
     const cat = String(catText || '').replace(/\s+/g, '').trim();
+    const reason = String(reasonText || '').trim();
 
     if (cat.includes('질병')) return '병';
     if (cat.includes('미인정') || cat.includes('무단')) return '미';
@@ -993,6 +1004,10 @@ export const RollbookModel = {
 
     if (this.isApprovedCsvCategory(cat)) {
       return this.classifyApprovedReason(reasonText, '', '인(공결)');
+    }
+
+    if (!cat && !reason) {
+      return '미(미입력)';
     }
 
     if (this.isUnapprovedPrepReason(reasonText, false)) {
@@ -1132,7 +1147,8 @@ export const RollbookModel = {
       let inferredSource = '';
       const cleanCat = catText.replace(/\s+/g, '').trim();
       const isApprovedCat = this.isApprovedCsvCategory(catText);
-      const unknownCategoryWarning = !/(질병|미인정|무단|기타|인정)/.test(cleanCat);
+      const pendingMissingWarning = !cleanCat && !reason;
+      const unknownCategoryWarning = !pendingMissingWarning && !/(질병|미인정|무단|기타|인정)/.test(cleanCat);
 
       // NEIS CSV/XLSX에서 사유를 비워둔 실제 출석인정 행만 기존 출석부·결석계·고정일정에서 사유/유형 보완
       if (isApprovedCat && !reason && studentId) {
@@ -1203,6 +1219,7 @@ export const RollbookModel = {
         reason,
         inferredSource,
         reasonMissingWarning,
+        pendingMissingWarning,
         unknownCategoryWarning,
         periodFallbackWarning,
         duplicatePeriodWarning: false,
@@ -1252,6 +1269,14 @@ export const RollbookModel = {
           who,
           when: `${e.date} (${periodsLabel})`,
           detail: `원본 구분 '${e.catText}'의 사유가 비어 있어 공결/체험 세부 분류 확인이 필요합니다. (현재 '${e.status}')`
+        });
+      }
+      if (e.pendingMissingWarning || this.isPendingMissingAttendanceStatus(e.status)) {
+        items.push({
+          severity: 'warning',
+          who,
+          when: `${e.date} (${periodsLabel})`,
+          detail: `출결구분과 사유가 모두 미입력 상태입니다. 각 교시는 '미'로 표시되지만 통계에서는 제외되며 출석부에 경고가 표시됩니다.`
         });
       }
       if (e.unknownCategoryWarning) {
@@ -1668,6 +1693,7 @@ export const RollbookModel = {
     const s = (status || '').trim();
     if (!s || s === '출석') return '';
     if (s.startsWith('인')) return '인'; // 인정 4종(생리, 체험, 경조사, 전염병) 모두 좁은 칸에는 '인'
+    if (s.startsWith('미')) return '미'; // '미' 및 '미(미입력)' 모두 좁은 칸에는 '미'
     return s;
   },
 
@@ -1676,6 +1702,7 @@ export const RollbookModel = {
    */
   getStatusRemarkText(status) {
     const s = (status || '').trim();
+    if (this.isPendingMissingAttendanceStatus(s)) return '구분미입력';
     if (s === '인(생리)' || s === '생리' || s === '생결' || s === '생') return '생리';
     if (s === '인(체험)' || s === '체험' || s === '체') return '체험';
     if (s === '인(경조사)' || s === '경조사' || s === '경') return '경조사';
@@ -1730,7 +1757,7 @@ export const RollbookModel = {
     if (s === '인(공결)' || s === '공결') return 'gonggyeol';
     if (s.startsWith('인')) return 'saenggyeol';
     if (s === '병') return 'jilbyeong';
-    if (s === '미') return 'miinjeong';
+    if (s === '미' || this.isPendingMissingAttendanceStatus(s)) return 'miinjeong';
     if (s === '기') return 'gita';
     return 'gita';
   },
@@ -2048,6 +2075,7 @@ export const RollbookModel = {
       const displayText = this.getStatusDisplayText(rawStatus);
       const remarkText = this.getStatusRemarkText(rawStatus);
       const cat = this.getCategoryFromRawStatus(rawStatus);
+      const isPendingMissing = this.isPendingMissingAttendanceStatus(rawStatus);
 
       return {
         text: displayText,
@@ -2056,6 +2084,7 @@ export const RollbookModel = {
         isShaded: true,
         is50Dark: false,
         isPresent: false,
+        isPendingMissing,
         category: cat,
         isOverridden: true,
         isRegistryPriority: false,
@@ -2118,20 +2147,26 @@ export const RollbookModel = {
 
     const sessionResults = activePeriods.map(p => {
       const st = this.getEffectiveStudentPeriodStatus(student, dayOfWeek, p, dateStr, showSpecialStudent, overridesMap, registryMap);
+      const isPendingMissing = this.isPendingMissingAttendanceStatus(st.rawStatus || st.text);
       return {
         period: p,
         isPresent: st.isPresent,
+        isPendingMissing,
         rawStatus: st.rawStatus || st.text,
         category: st.category || 'present'
       };
     });
-    const absentSessions = sessionResults.filter(s => !s.isPresent);
-    const totalCount = sessionResults.length;
+    const hasPendingMissing = sessionResults.some(s => s.isPendingMissing);
+    // 출결구분·사유 미입력('미(미입력)') 교시는 일별·월별 통계 집계에서 제외
+    const statsSessions = sessionResults.filter(s => !s.isPendingMissing);
+    const absentSessions = statsSessions.filter(s => !s.isPresent);
+    const totalCount = statsSessions.length;
 
-    // 1. All sessions present
-    if (absentSessions.length === 0) {
+    // 1. All countable sessions present (or none)
+    if (totalCount === 0 || absentSessions.length === 0) {
       return {
         isNormal: true,
+        hasPendingMissing,
         isAbsence: false,
         isLate: false,
         isEarlyLeave: false,
@@ -2151,11 +2186,12 @@ export const RollbookModel = {
       return Object.keys(counts).sort((a, b) => counts[b] - counts[a])[0] || '';
     };
 
-    // 2. Full Day Absence: ALL sessions (조례, 1~max, 종례) are absent
+    // 2. Full Day Absence: ALL countable sessions are absent
     if (absentSessions.length === totalCount) {
       const mainReason = getMainReason(absentSessions);
       return {
         isNormal: false,
+        hasPendingMissing,
         isAbsence: true,
         isLate: false,
         isEarlyLeave: false,
@@ -2171,7 +2207,7 @@ export const RollbookModel = {
     let lastPresentIdx = -1;
 
     for (let i = 0; i < totalCount; i++) {
-      if (sessionResults[i].isPresent) {
+      if (statsSessions[i].isPresent) {
         if (firstPresentIdx === -1) firstPresentIdx = i;
         lastPresentIdx = i;
       }
@@ -2179,20 +2215,20 @@ export const RollbookModel = {
 
     // 지각: starting sessions up to first present are absent
     const isLate = firstPresentIdx > 0;
-    const lateSessions = isLate ? sessionResults.slice(0, firstPresentIdx) : [];
+    const lateSessions = isLate ? statsSessions.slice(0, firstPresentIdx) : [];
     const lateReason = isLate ? getMainReason(lateSessions) : '';
 
     // 조퇴: sessions after last present up to end are absent
     const isEarlyLeave = lastPresentIdx < totalCount - 1;
-    const earlyLeaveSessions = isEarlyLeave ? sessionResults.slice(lastPresentIdx + 1) : [];
+    const earlyLeaveSessions = isEarlyLeave ? statsSessions.slice(lastPresentIdx + 1) : [];
     const earlyLeaveReason = isEarlyLeave ? getMainReason(earlyLeaveSessions) : '';
 
     // 결과: middle sessions between first present and last present that are absent
     const skippedSessions = [];
     if (firstPresentIdx !== -1 && lastPresentIdx !== -1) {
       for (let i = firstPresentIdx + 1; i < lastPresentIdx; i++) {
-        if (!sessionResults[i].isPresent) {
-          skippedSessions.push(sessionResults[i]);
+        if (!statsSessions[i].isPresent) {
+          skippedSessions.push(statsSessions[i]);
         }
       }
     }
@@ -2208,6 +2244,7 @@ export const RollbookModel = {
 
     return {
       isNormal: false,
+      hasPendingMissing,
       isAbsence: false,
       isLate,
       isEarlyLeave,
@@ -2218,6 +2255,51 @@ export const RollbookModel = {
       summary: parts.join('·'),
       sessions: sessionResults
     };
+  },
+
+  /**
+   * 특정 반·주차(days) 내 '미(미입력)'(출결구분·사유 모두 미입력) 항목 수집
+   */
+  collectHomeroomPendingMissing(students = [], days = [], holidaysMap = null, overridesMap = null, registryMap = null, showSpecialStudents = false) {
+    const items = [];
+    if (!overridesMap || !students?.length || !days?.length) return items;
+
+    days.forEach(d => {
+      if (!d || !d.dateStr) return;
+      const maxP = AcademicConfig.periodsPerDay[d.dayOfWeek] || 6;
+      const periods = ['조'];
+      for (let p = 1; p <= maxP; p++) periods.push(p);
+      periods.push('종');
+
+      students.forEach(st => {
+        if (!this.isStudentEnrolledOnDate(st, d.dateStr)) return;
+        const stGrade = holidaysMap ? this.getStudentGrade(st) : null;
+        if (holidaysMap && this.isNonSchoolHoliday(holidaysMap, d.dateStr, stGrade)) return;
+
+        const missingPeriods = [];
+        periods.forEach(p => {
+          if (holidaysMap && this.isPeriodCancelled(holidaysMap, d.dateStr, p, stGrade)) return;
+          const eff = this.getEffectiveStudentPeriodStatus(st, d.dayOfWeek, p, d.dateStr, showSpecialStudents, overridesMap, registryMap);
+          if (eff && eff.isPendingMissing) {
+            missingPeriods.push(p);
+          }
+        });
+
+        if (missingPeriods.length > 0) {
+          items.push({
+            date: d.dateStr,
+            dayOfWeek: d.dayOfWeek,
+            label: d.displayDate || d.label || d.dateStr.slice(5),
+            studentId: st.studentId,
+            num: st.num,
+            name: st.name,
+            periods: missingPeriods
+          });
+        }
+      });
+    });
+
+    return items;
   },
 
   getShortReasonText(rawStatus) {
@@ -2946,7 +3028,7 @@ export const RollbookModel = {
 
     assignedStudents.forEach(st => {
       const status = this.getEffectiveStudentPeriodStatus(st, dayOfWeek, periodNum, dateStr, false, overridesMap);
-      if (status.isPresent) {
+      if (status.isPresent || this.isPendingMissingAttendanceStatus(status.rawStatus)) {
         expectedAttendance++;
       } else if (status.category && stats[status.category] !== undefined) {
         stats[status.category]++;

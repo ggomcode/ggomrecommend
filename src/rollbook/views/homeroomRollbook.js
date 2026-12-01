@@ -278,6 +278,8 @@ export const HomeroomRollbookView = {
             registryClass = 'is-registry-approved';
             cellBadge = `<span class="cell-registry-badge" title="[대장 결석계 승인] ${escapeHtml(status.fullStatus || cellText)}">📑</span>`;
             cellTitle = `[공식 결석계 승인: ${status.fullStatus || cellText}] 증빙서류 확인 완료 | 클릭 시 변경 확인`;
+          } else if (!isNoClass && status && status.isPendingMissing) {
+            cellTitle = "[출결구분·사유 미입력] '미'로 임시 표시 (통계 제외) | 좌클릭·우클릭으로 출결 구분 지정 가능";
           }
 
           if (isNoClass) {
@@ -366,12 +368,21 @@ export const HomeroomRollbookView = {
     const dayRangeLabel = days.map(d => d.dayOfWeek).join('·');
     const pageBadge = totalParts > 1 ? ` · ${dayRangeLabel} (${partNum}/${totalParts})` : '';
     const periodDisplay = rangeText ? `${weekTitle} (${rangeText})${pageBadge}` : `${weekTitle}${pageBadge}`;
+    const pendingWarningHtml = this._buildPendingMissingWarningHtml(
+      students,
+      (weekObj && Array.isArray(weekObj.days) && weekObj.days.length > 0) ? weekObj.days : days,
+      holidaysMap,
+      overridesMap,
+      registryMap,
+      showSpecialStudents
+    );
 
     return `
       <div class="rollbook-sheet homeroom-sheet ${partNum > 1 ? 'homeroom-sheet-part-next' : ''}" data-ban="${ban}" data-part="${partNum}">
         <div class="sheet-header">
-          <div class="sheet-title-group">
+          <div class="sheet-title-group" style="flex-wrap: wrap;">
             <h2 class="sheet-title">제 3 학년 ${ban} 반 주간 출석부</h2>
+            ${pendingWarningHtml}
             <div class="sheet-subtitle">
               <span class="sheet-badge homeroom-badge">담임용</span>
               <span class="sheet-period-info">${periodDisplay}</span>
@@ -438,5 +449,26 @@ export const HomeroomRollbookView = {
     });
 
     return { present, absence, late, earlyLeave, classSkipped };
+  },
+
+  /**
+   * 주간 출석부 제목 오른쪽에 표시할 '출결구분·사유 미입력' 빨간색 경고 배지 HTML 생성
+   */
+  _buildPendingMissingWarningHtml(students, weekDays, holidaysMap, overridesMap, registryMap = null, showSpecialStudents = false) {
+    const items = RollbookModel.collectHomeroomPendingMissing(
+      students,
+      weekDays,
+      holidaysMap,
+      overridesMap,
+      registryMap,
+      showSpecialStudents
+    );
+    if (!items || items.length === 0) return '';
+
+    const detailList = items.map(it => `${it.label}(${it.dayOfWeek}) ${it.num}번 ${it.name}(${it.periods.join(',')})`);
+    const preview = detailList.slice(0, 2).join(', ') + (detailList.length > 2 ? ` 외 ${detailList.length - 2}건` : '');
+    const fullTitle = `출결구분·사유가 미입력된 상태입니다('미'로 표시, 통계 제외):\n${detailList.join('\n')}`;
+
+    return `<span class="homeroom-pending-warning" style="display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:6px;background:#fef2f2;border:1px solid #fecaca;color:#dc2626;font-size:11.5px;font-weight:800;line-height:1.3;" title="${escapeHtml(fullTitle)}">⚠️ 출결구분·사유 미입력 상태 (${items.length}건 · 통계 제외: ${escapeHtml(preview)})</span>`;
   }
 };

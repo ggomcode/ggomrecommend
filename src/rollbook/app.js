@@ -1834,6 +1834,10 @@ class App {
 
       cells.forEach(c => {
         const curr = (c.dataset.currentStatus || '').trim();
+        if (RollbookModel.isPendingMissingAttendanceStatus(curr)) {
+          presentCount++;
+          return;
+        }
         const cat = RollbookModel.getCategoryFromRawStatus(curr);
         if (cat === 'present') {
           presentCount++;
@@ -1859,11 +1863,12 @@ class App {
       });
     }
 
-    // 2. Homeroom Rollbook View: Update tfoot daily stats of .homeroom-table
+    // 2. Homeroom Rollbook View: Update tfoot daily stats of .homeroom-table and pending-missing header badge
     const tableEl = cellEl.closest('.homeroom-table');
+    const sheetEl = cellEl.closest('.homeroom-sheet');
     const dateStr = cellEl.dataset.date;
     if (tableEl && dateStr) {
-      const banNum = parseInt(tableEl.dataset.ban, 10);
+      const banNum = parseInt(sheetEl?.dataset.ban || tableEl.dataset.ban, 10);
       const students = this.state.allStudents.filter(s => s.ban === banNum);
       const dayOfWeek = AcademicConfig.getDayOfWeek(dateStr);
       const stats = HomeroomRollbookView._calcDailyStats(
@@ -1888,6 +1893,25 @@ class App {
         absCell.textContent = text;
         absCell.classList.toggle('has-absence', hasAny);
       }
+
+      const weekObj = (this.state.weeks || []).find(w => w.id === this.state.selectedWeekId);
+      const weekDays = weekObj?.days || [{ dateStr, dayOfWeek, displayDate: dateStr.slice(5) }];
+      const newBadgeHtml = HomeroomRollbookView._buildPendingMissingWarningHtml(
+        students,
+        weekDays,
+        this.state.holidaysMap,
+        this.state.attendanceOverrides,
+        this.state.registryMap,
+        this.state.showSpecialStudents
+      );
+      document.querySelectorAll(`.homeroom-sheet[data-ban="${banNum}"] .sheet-title-group`).forEach(groupEl => {
+        const existingBadge = groupEl.querySelector('.homeroom-pending-warning');
+        if (existingBadge) existingBadge.remove();
+        if (newBadgeHtml) {
+          const titleEl = groupEl.querySelector('.sheet-title');
+          if (titleEl) titleEl.insertAdjacentHTML('afterend', newBadgeHtml);
+        }
+      });
     }
   }
 
@@ -3235,7 +3259,10 @@ class App {
     // 2) 반별 다중 월 출결 CSV 업로드 모달
     const csvModal = document.getElementById('homeroomCsvUploadModal');
     if (csvModal) {
-      const closeCsv = () => { csvModal.style.display = 'none'; };
+      const closeCsv = () => {
+        if (this._isCsvSaving) return;
+        csvModal.style.display = 'none';
+      };
       document.getElementById('closeCsvModalBtn')?.addEventListener('click', closeCsv);
       document.getElementById('cancelCsvModalBtn')?.addEventListener('click', closeCsv);
       csvModal.addEventListener('click', (e) => { if (e.target === csvModal) closeCsv(); });
@@ -3434,6 +3461,7 @@ class App {
     this._selectedCsvFiles = [];
     this._parsedCsvEntries = [];
     this._csvParseIssues = [];
+    this._isCsvSaving = false;
     const fileNamesEl = document.getElementById('csvDropFileNames');
     if (fileNamesEl) fileNamesEl.textContent = '여러 달의 .xlsx (또는 .xls/.csv) 파일을 한 번에 드롭하거나 클릭해 선택할 수 있습니다.';
     const monthSel = document.getElementById('csvMonthFilterSelect');
@@ -3444,9 +3472,36 @@ class App {
     if (summary) summary.textContent = 'xlsx 파일을 선택하면 출석인정 5종(생리·체험·공결·전염병·경조사) 자동 분류 결과를 미리 볼 수 있습니다.';
     const body = document.getElementById('csvPreviewBody');
     if (body) body.innerHTML = '<tr><td colspan="6" style="padding: 20px; text-align: center; color: #94a3b8;">업로드할 출결 xlsx 파일을 선택해 주세요.</td></tr>';
-    const applyBtn = document.getElementById('applyCsvUploadBtn');
-    if (applyBtn) applyBtn.disabled = true;
+    this._setCsvModalSaveUi('idle', '', true);
     modal.style.display = 'flex';
+  }
+
+  _setCsvModalSaveUi(mode, text = '', disableApply = false) {
+    const statusEl = document.getElementById('csvUploadSaveStatus');
+    const applyBtn = document.getElementById('applyCsvUploadBtn');
+    const cancelBtn = document.getElementById('cancelCsvModalBtn');
+    const closeBtn = document.getElementById('closeCsvModalBtn');
+    const isBusy = mode === 'saving' || mode === 'saved';
+
+    if (statusEl) {
+      if (mode === 'idle' || !text) {
+        statusEl.style.display = 'none';
+        statusEl.textContent = '';
+      } else {
+        const colorMap = { saving: '#0369a1', saved: '#15803d', error: '#b91c1c' };
+        statusEl.style.display = 'block';
+        statusEl.style.color = colorMap[mode] || '#334155';
+        statusEl.textContent = text;
+      }
+    }
+    if (applyBtn) {
+      applyBtn.disabled = isBusy || disableApply;
+      applyBtn.textContent = mode === 'saving'
+        ? '저장 중...'
+        : (mode === 'saved' ? '저장 완료 ✅' : '출석부에 일괄 반영');
+    }
+    if (cancelBtn) cancelBtn.disabled = isBusy;
+    if (closeBtn) closeBtn.disabled = isBusy;
   }
 
   async handleCsvFilesSelected(fileList) {
@@ -3685,6 +3740,7 @@ class App {
       { v: '인(전염병)', l: '인정 (전염병)' },
       { v: '인(경조사)', l: '인정 (경조사)' },
       { v: '미', l: '미인정 (미)' },
+      { v: '미(미입력)', l: '미입력 · 미(통계제외)' },
       { v: '기', l: '기타 (기)' }
     ];
 
@@ -3698,12 +3754,15 @@ class App {
       `<span class="${extraClass}" style="display:inline-block;margin-left:4px;padding:1px 5px;border-radius:4px;background:${bg};color:${color};font-size:10px;font-weight:700;">${text}</span>`;
 
     body.innerHTML = entries.map((e, idx) => {
-      const hasWarning = e.reasonMissingWarning || e.unknownCategoryWarning || e.periodFallbackWarning || e.duplicatePeriodWarning;
+      const hasWarning = e.reasonMissingWarning || e.pendingMissingWarning || e.unknownCategoryWarning || e.periodFallbackWarning || e.duplicatePeriodWarning;
       const rowBg = !e.matched ? 'background: #fef2f2;' : (hasWarning ? 'background: #fffbeb;' : '');
       const badges = [];
       if (!e.matched) badges.push(makeBadge('학생 미매칭', '#fee2e2', '#991b1b'));
       if (e.inferredSource) badges.push(makeBadge(sourceLabelMap[e.inferredSource] || '자동연동', '#e0f2fe', '#0369a1'));
       if (e.matched && e.reasonMissingWarning) badges.push(makeBadge('사유 미입력 확인', '#fef3c7', '#b45309', 'csv-missing-badge'));
+      if (e.pendingMissingWarning || RollbookModel.isPendingMissingAttendanceStatus(e.status)) {
+        badges.push(makeBadge('구분·사유 미입력(통계제외)', '#fef3c7', '#b45309', 'csv-pending-badge'));
+      }
       if (e.unknownCategoryWarning) badges.push(makeBadge('구분 확인', '#fef3c7', '#b45309'));
       if (e.periodFallbackWarning) badges.push(makeBadge('교시 확인', '#fef3c7', '#b45309'));
       if (e.duplicatePeriodWarning) badges.push(makeBadge('중복 교시', '#fef3c7', '#b45309'));
@@ -3712,7 +3771,7 @@ class App {
       <tr style="${rowBg}">
         <td style="padding: 4px 6px;">${escapeHtml(e.date)}</td>
         <td style="padding: 4px 6px;">${escapeHtml(String(e.num))}번 ${escapeHtml(e.name)}${e.matched ? '' : ' ⚠️'}</td>
-        <td style="padding: 4px 6px;">${escapeHtml(e.catText)}${badges.join('')}</td>
+        <td style="padding: 4px 6px;">${escapeHtml(e.catText || '(공란)')}${badges.join('')}</td>
         <td style="padding: 4px 6px;">
           <select class="styled-select csv-row-status" data-idx="${idx}" style="font-size: 11px; padding: 2px 4px;">
             ${statusOptions.map(o => `<option value="${o.v}" ${e.status === o.v ? 'selected' : ''}>${o.l}</option>`).join('')}
@@ -3729,9 +3788,18 @@ class App {
     body.querySelectorAll('.csv-row-status').forEach(sel => {
       sel.addEventListener('change', () => {
         const idx = parseInt(sel.dataset.idx, 10);
-        if (entries[idx]) {
-          entries[idx].status = sel.value;
-          entries[idx].manualStatusEdited = true;
+        const entry = entries[idx];
+        if (entry) {
+          entry.status = sel.value;
+          entry.manualStatusEdited = true;
+          entry.pendingMissingWarning = RollbookModel.isPendingMissingAttendanceStatus(sel.value);
+          const rowEl = sel.closest('tr');
+          if (!entry.pendingMissingWarning) {
+            rowEl?.querySelector('.csv-pending-badge')?.remove();
+            const stillHasWarn = entry.reasonMissingWarning || entry.unknownCategoryWarning || entry.periodFallbackWarning || entry.duplicatePeriodWarning;
+            if (rowEl && entry.matched && !stillHasWarn) rowEl.style.background = '';
+          }
+          this._renderCsvPreviewSummary(entries, monthFilter);
         }
       });
     });
@@ -3763,6 +3831,7 @@ class App {
   }
 
   async applyCsvUpload() {
+    if (this._isCsvSaving) return;
     const filteredAll = this._filteredCsvEntries || [];
     const entries = filteredAll.filter(e => e.matched && e.studentId);
     const monthFilter = document.getElementById('csvMonthFilterSelect')?.value || 'ALL';
@@ -3770,12 +3839,14 @@ class App {
 
     if (entries.length === 0 && (!shouldSyncDelete || staleRecords.length === 0)) return;
 
+    const deleteKeys = [];
+    const upsertRecs = [];
     const recordsToSave = [];
     const nowIso = new Date().toISOString();
 
     if (shouldSyncDelete && staleRecords.length > 0) {
       staleRecords.forEach(rec => {
-        this.state.attendanceOverrides.delete(rec.key);
+        deleteKeys.push(rec.key);
         recordsToSave.push({
           key: rec.key,
           date: rec.date,
@@ -3809,17 +3880,34 @@ class App {
           reason: entry.reason || existingRec?.reason || '',
           updatedAt: nowIso
         };
-        this.state.attendanceOverrides.set(key, rec);
+        upsertRecs.push(rec);
         recordsToSave.push(rec);
       });
     });
 
     const modal = document.getElementById('homeroomCsvUploadModal');
-    if (modal) modal.style.display = 'none';
-    this.renderContent();
+    this._isCsvSaving = true;
+    this._setCsvModalSaveUi('saving', `☁️ 저장 중... (${recordsToSave.length}건)`);
 
-    if (recordsToSave.length > 0) {
-      this.scheduleSaveToGas(recordsToSave);
+    try {
+      if (recordsToSave.length > 0) {
+        await SheetAPI.saveAttendanceRecords(recordsToSave);
+      }
+
+      deleteKeys.forEach(k => this.state.attendanceOverrides.delete(k));
+      upsertRecs.forEach(rec => this.state.attendanceOverrides.set(rec.key, rec));
+
+      this._setCsvModalSaveUi('saved', '✅ 저장 완료!');
+      this.renderContent();
+
+      await new Promise(resolve => setTimeout(resolve, 600));
+      this._isCsvSaving = false;
+      this._setCsvModalSaveUi('idle', '');
+      if (modal) modal.style.display = 'none';
+    } catch (err) {
+      console.error('Failed to apply CSV/XLSX upload:', err);
+      this._isCsvSaving = false;
+      this._setCsvModalSaveUi('error', `⚠️ 저장 실패: ${err?.message || '권한/네트워크 확인 후 다시 시도해 주세요.'}`);
     }
   }
 }

@@ -258,9 +258,6 @@
           <button type="button" id="openFutureScheduleBtn" class="pill-btn" style="background: #f0fdf4; color: #15803d; border-color: #bbf7d0; font-weight: 700;" title="미래 일정/결석 사전 등록 및 원클릭 전 교시 표시">
             📅 일정·결석 사전등록
           </button>
-          <div id="saveStatus" class="status-badge status-saved" style="display: none;">
-            <span>☁️</span> <span id="saveStatusText">저장됨</span>
-          </div>
         </div>
       </header>
 
@@ -617,9 +614,12 @@
                 </table>
               </div>
             </div>
-            <div class="modal-footer">
-              <button type="button" class="btn btn-secondary" id="cancelCsvModalBtn">닫기</button>
-              <button type="button" class="btn btn-primary" id="applyCsvUploadBtn" disabled>출석부에 일괄 반영</button>
+            <div class="modal-footer" style="justify-content: space-between; align-items: center; gap: 10px;">
+              <div id="csvUploadSaveStatus" style="font-size: 12px; font-weight: 700; display: none;"></div>
+              <div style="display: flex; gap: 8px; margin-left: auto;">
+                <button type="button" class="btn btn-secondary" id="cancelCsvModalBtn">닫기</button>
+                <button type="button" class="btn btn-primary" id="applyCsvUploadBtn" disabled>출석부에 일괄 반영</button>
+              </div>
             </div>
           </div>
         </div>
