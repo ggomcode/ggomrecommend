@@ -271,7 +271,7 @@
                 <div>
                   <div class="flex items-center gap-2 mb-1">
                     <span class="font-mono font-bold text-slate-700 bg-white px-1.5 py-0.5 rounded border border-slate-200">
-                      {{ app.grade || 3 }}학년 {{ app.classNum || '-' }}반 {{ app.studentNum || '-' }}번
+                      {{ maskStudentGradeClass(app) }}
                     </span>
                     <span class="font-bold text-slate-900">
                       {{ maskName(app.name) || '학생' }}
@@ -334,7 +334,7 @@
 import { ref, computed } from 'vue'
 import { useRoute } from 'vue-router'
 import { Printer } from 'lucide-vue-next'
-import { useData, maskName } from '../composables/useStatData'
+import { useData, maskName, maskStudentGradeClass } from '../composables/useStatData'
 import { useAuthStore } from '../../stores/auth'
 import { schoolName } from '../../utils/schoolConfig'
 

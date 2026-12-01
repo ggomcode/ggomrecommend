@@ -31,6 +31,10 @@ import {
   cycleAdminMaskMode,
   adminMaskToggle,
   maskName,
+  maskStudentGradeClass,
+  maskShortClassNum,
+  maskClassBadge,
+  isFullMaskActive,
   adminMaskLabel,
   adminMaskTooltip
 } from '../../utils/maskUtils'
@@ -1257,6 +1261,10 @@ export {
   cycleAdminMaskMode,
   adminMaskToggle,
   maskName,
+  maskStudentGradeClass,
+  maskShortClassNum,
+  maskClassBadge,
+  isFullMaskActive,
   adminMaskLabel,
   adminMaskTooltip
 }
@@ -1643,10 +1651,11 @@ export function useStatData() {
     const sName = (schoolName.value && schoolName.value !== '우리학교') ? schoolName.value : '우리학교'
     const actualFilename = filename || `${sName}_${selectedAcademicYear.value}수시지원통계`
     const list = customList || filteredApplications.value
+    const fullMask = isFullMaskActive()
     const exportData = list.map(app => ({
-      '학년': app.grade,
-      '반': app.classNum,
-      '번호': app.studentNum,
+      '학년': fullMask ? '*' : app.grade,
+      '반': fullMask ? '*' : app.classNum,
+      '번호': fullMask ? '*' : app.studentNum,
       '이름': maskName(app.name),
       '학교유형': app.schoolType,
       '지역': app.region,
@@ -1867,6 +1876,10 @@ export function useStatData() {
     exportToExcel,
     loadCustomData,
     maskName,
+    maskStudentGradeClass,
+    maskShortClassNum,
+    maskClassBadge,
+    isFullMaskActive,
     formatGrade,
     formatStudentCode,
     selectedAcademicYear,

@@ -989,7 +989,7 @@
                   class="hover:bg-slate-50/80 transition-colors"
                 >
                   <td class="p-3 text-center font-mono text-slate-500 text-[11px]">
-                    {{ s.classNum ? `${s.classNum}반` : '' }} {{ s.studentNum ? `${s.studentNum}번` : '' }}
+                    {{ maskClassBadge(s.classNum, s.studentNum) }}
                   </td>
                   <td class="p-3 font-bold text-slate-900">
                     {{ maskName(s.name) }}
@@ -2465,7 +2465,7 @@ import {
 } from '../utils/satamRunCalculator.js'
 import { fetchAndParseKcueMockData, DEFAULT_CSAT_PASS_RATE_BENCHMARK, OFFICIAL_CSAT_PASS_RATE_SUMMARY } from '../../api/statApi.js'
 import { schoolName } from '../../utils/schoolConfig'
-import { useStatData, maskName } from '../composables/useStatData.js'
+import { useStatData, maskName, maskClassBadge } from '../composables/useStatData.js'
 
 ChartJS.register(
   RadialLinearScale,

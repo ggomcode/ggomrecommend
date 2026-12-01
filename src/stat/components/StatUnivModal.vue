@@ -187,8 +187,8 @@
                 >
                   <!-- 1. 학생 -->
                   <td class="px-3 py-2.5 whitespace-nowrap font-medium text-slate-800">
-                    <span v-if="app.isGraduate || app.classNum === '졸업생'" class="inline-block px-1.5 py-0.2 rounded bg-amber-100 text-amber-900 border border-amber-300 text-[10px] mr-1.5 font-bold">졸업 {{ app.studentNum }}</span>
-                    <span v-else class="inline-block w-8 text-slate-400 text-[11px]">{{ app.classNum }}-{{ app.studentNum }}</span>
+                    <span v-if="app.isGraduate || app.classNum === '졸업생'" class="inline-block px-1.5 py-0.2 rounded bg-amber-100 text-amber-900 border border-amber-300 text-[10px] mr-1.5 font-bold">졸업 {{ isFullMaskActive() ? '*' : app.studentNum }}</span>
+                    <span v-else class="inline-block w-8 text-slate-400 text-[11px]">{{ maskShortClassNum(app) }}</span>
                     <span class="font-semibold">{{ maskName(app.name) }}</span>
                   </td>
 
@@ -311,7 +311,7 @@
 <script setup>
 import { ref, computed } from 'vue'
 import * as XLSX from 'xlsx'
-import { maskName, formatGrade } from '../composables/useStatData'
+import { maskName, maskShortClassNum, isFullMaskActive, formatGrade } from '../composables/useStatData'
 
 const props = defineProps({
   univ: {
@@ -508,7 +508,7 @@ function exportUnivToExcel() {
   const data = props.univ.apps.map(app => {
     const res = getResultInfo(app)
     return {
-      '학생': `${app.classNum || ''}-${app.studentNum || ''} ${maskName(app.name)}`,
+      '학생': `${maskShortClassNum(app)} ${maskName(app.name)}`,
       '모집단위': app.dept,
       '전형명': app.admissionDetailType || app.admissionMajorType || app.admissionType,
       '전형결과': res.text + (res.sub ? ` (${res.sub})` : '') + (res.isRegistered ? ' [등록]' : ''),

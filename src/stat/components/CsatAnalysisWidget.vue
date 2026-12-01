@@ -167,7 +167,7 @@
                 class="bg-white border border-slate-300 rounded-xl px-3 py-1.5 text-xs font-bold text-slate-800 shadow-2xs focus:outline-none focus:ring-2 focus:ring-indigo-500/20 cursor-pointer min-w-52"
               >
                 <option v-for="st in filteredStudents" :key="st.studentKey" :value="st.studentKey">
-                  {{ st.classNum ? `${st.classNum}반 ` : '' }}{{ maskName(st.name) }}
+                  {{ maskClassBadge(st.classNum) ? `${maskClassBadge(st.classNum)} ` : '' }}{{ maskName(st.name) }}
                   (내신 {{ st.gpa || '-' }} / 국수탐 {{ st.rawSum300 || '-' }}점)
                 </option>
               </select>
@@ -216,7 +216,7 @@
             <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/10 pb-3">
               <div class="flex items-center gap-2.5">
                 <span class="text-lg font-black tracking-tight">
-                  {{ currentStudent.classNum ? `${currentStudent.classNum}반 ` : '' }}{{ currentStudent.studentNum ? `${currentStudent.studentNum}번 ` : '' }}{{ maskName(currentStudent.name) }}
+                  {{ maskClassBadge(currentStudent.classNum, currentStudent.studentNum) ? `${maskClassBadge(currentStudent.classNum, currentStudent.studentNum)} ` : '' }}{{ maskName(currentStudent.name) }}
                 </span>
                 <span class="px-2 py-0.5 rounded text-[10.5px] font-bold bg-white/15 text-indigo-200 border border-white/20">
                   내신 {{ currentStudent.gpa || '-' }}등급
@@ -589,7 +589,7 @@
                   :class="selectedStudentKey === st.studentKey ? 'bg-indigo-50/70 font-semibold' : ''"
                 >
                   <td class="p-2.5 font-bold text-slate-800 whitespace-nowrap">
-                    {{ st.classNum ? `${st.classNum}반 ` : '' }}{{ maskName(st.name) }}
+                    {{ maskClassBadge(st.classNum) ? `${maskClassBadge(st.classNum)} ` : '' }}{{ maskName(st.name) }}
                   </td>
                   <td class="p-2.5 text-center font-mono font-bold text-blue-700">
                     {{ st.gpa || '-' }}
@@ -657,6 +657,7 @@ const {
   loadMockExamData,
   selectedAcademicYear,
   maskName,
+  maskClassBadge,
   formatGrade
 } = useData()
 

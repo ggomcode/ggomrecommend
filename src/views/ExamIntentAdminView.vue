@@ -31,7 +31,9 @@
             @click="cycleAdminMaskMode"
             :class="[
               'inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-bold rounded-lg transition-all duration-150 border cursor-pointer shadow-2xs select-none',
-              adminMaskMode === 0 
+              adminMaskMode === -1
+                ? 'bg-slate-800 text-white border-slate-800 hover:bg-slate-900'
+                : adminMaskMode === 0 
                 ? 'bg-rose-50 text-rose-700 border-rose-300 hover:bg-rose-100' 
                 : adminMaskMode === 1
                 ? 'bg-amber-50 text-amber-800 border-amber-300 hover:bg-amber-100'
@@ -39,10 +41,13 @@
             ]"
             :title="adminMaskTooltip"
           >
-            <span>{{ adminMaskMode === 0 ? '🔒' : (adminMaskMode === 1 ? '🔓' : '👁️') }}</span>
+            <span>{{ adminMaskMode === -1 ? '🛡️' : (adminMaskMode === 0 ? '🔒' : (adminMaskMode === 1 ? '🔓' : '👁️')) }}</span>
             <span>{{ adminMaskLabel }}</span>
-            <span class="text-[9px] px-1 py-0.2 rounded font-black bg-white border border-current">
-              {{ adminMaskMode === 0 ? '1단' : (adminMaskMode === 1 ? '2단' : '3단') }}
+            <span :class="[
+              'text-[9px] px-1 py-0.2 rounded font-black border',
+              adminMaskMode === -1 ? 'bg-slate-700 text-white border-slate-500' : 'bg-white border-current'
+            ]">
+              {{ adminMaskMode === -1 ? '0단' : (adminMaskMode === 0 ? '1단' : (adminMaskMode === 1 ? '2단' : '3단')) }}
             </span>
           </button>
 

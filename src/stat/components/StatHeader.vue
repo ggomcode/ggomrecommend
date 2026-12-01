@@ -122,7 +122,9 @@
         @click="cycleAdminMaskMode"
         :class="[
           'inline-flex items-center gap-1 px-2.5 py-1 text-xs font-bold rounded-lg transition-all duration-150 border cursor-pointer shadow-2xs select-none',
-          adminMaskMode === 0 
+          adminMaskMode === -1
+            ? 'bg-slate-800 text-white border-slate-800 hover:bg-slate-900'
+            : adminMaskMode === 0 
             ? 'bg-rose-50 text-rose-700 border-rose-300 hover:bg-rose-100' 
             : adminMaskMode === 1
             ? 'bg-amber-50 text-amber-800 border-amber-300 hover:bg-amber-100'
@@ -130,10 +132,13 @@
         ]"
         :title="adminMaskTooltip"
       >
-        <span>{{ adminMaskMode === 0 ? '🔒' : (adminMaskMode === 1 ? '🔓' : '👁️') }}</span>
+        <span>{{ adminMaskMode === -1 ? '🛡️' : (adminMaskMode === 0 ? '🔒' : (adminMaskMode === 1 ? '🔓' : '👁️')) }}</span>
         <span>{{ adminMaskLabel }}</span>
-        <span class="text-[9px] px-1 py-0.2 rounded font-black bg-white border border-current">
-          {{ adminMaskMode === 0 ? '1단' : (adminMaskMode === 1 ? '2단' : '3단') }}
+        <span :class="[
+          'text-[9px] px-1 py-0.2 rounded font-black border',
+          adminMaskMode === -1 ? 'bg-slate-700 text-white border-slate-500' : 'bg-white border-current'
+        ]">
+          {{ adminMaskMode === -1 ? '0단' : (adminMaskMode === 0 ? '1단' : (adminMaskMode === 1 ? '2단' : '3단')) }}
         </span>
       </button>
 
@@ -263,6 +268,8 @@ const {
   adminMaskMode,
   adminMaskToggle, 
   cycleAdminMaskMode,
+  adminMaskLabel,
+  adminMaskTooltip,
   isPrivacyMasked, 
   exportToExcel, 
   selectedAcademicYear, 
@@ -275,22 +282,6 @@ const {
   isLoadingYearData,
   reloadCurrentYear
 } = useStatData()
-
-const adminMaskLabel = computed(() => {
-  if (adminMaskMode.value === 0) return '마스킹: **동'
-  if (adminMaskMode.value === 1) return '마스킹: 홍*동'
-  return '이름 전체공개'
-})
-
-const adminMaskTooltip = computed(() => {
-  if (adminMaskMode.value === 0) {
-    return '1단계 [기본 디폴트 마스킹]: 맨 뒷글자(**동)만 표시 (2글자 이름은 ** 전체 마스킹). 클릭 시 2단계(성과 맨뒷글자 총 2개 표시: 홍*동)로 전환됩니다.'
-  }
-  if (adminMaskMode.value === 1) {
-    return '2단계 [부분 마스킹]: 성+맨뒷글자(홍*동, 2글자는 성 가림 *윤) 표시 중. 클릭 시 3단계(이름 전체 공개: 홍길동)로 전환됩니다.'
-  }
-  return '3단계 [이름 전체공개]: 모든 이름이 표시 중. 클릭 시 다시 1단계(디폴트 마스킹: **동)로 되돌아갑니다.'
-})
 
 const isYearSheetModalOpen = ref(false)
 
