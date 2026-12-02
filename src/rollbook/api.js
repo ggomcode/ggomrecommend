@@ -1,4 +1,5 @@
 import { supabase } from '../utils/supabaseClient.js';
+import { decryptText } from '../utils/cryptoUtils.js';
 
 function getRollbookSecretToken() {
   try {
@@ -483,6 +484,66 @@ export const SheetAPI = {
     return this._fetchNumberConfig('rollbook_academic_days', 'pcm_rollbook_academic_days', 190);
   },
 
+  /**
+   * 학급 현황 설정(profiles role='teacher' 및 config 'rollbook_homeroom_teachers')에서 담임교사 성함 맵 조회
+   */
+  async fetchHomeroomTeachers() {
+    const teacherMap = {};
+    const isPlaceholder = (name) => {
+      const s = String(name || '').trim();
+      return !s || s === '담임교사' || s === '관리자' || s === '미배정' || /^\d+학년\s*\d+반\s*담임$/.test(s);
+    };
+
+    try {
+      if (supabase) {
+        const [{ data: cfgData }, { data: profData }] = await Promise.all([
+          supabase.from('config').select('value').eq('key', 'rollbook_homeroom_teachers').maybeSingle(),
+          supabase.from('profiles').select('grade, class_no, name').eq('role', 'teacher')
+        ]);
+
+        if (cfgData && cfgData.value) {
+          try {
+            const parsed = JSON.parse(cfgData.value);
+            if (parsed && typeof parsed === 'object') {
+              Object.entries(parsed).forEach(([k, v]) => {
+                if (!isPlaceholder(v)) teacherMap[k] = String(v).trim();
+              });
+            }
+          } catch {}
+        }
+
+        if (Array.isArray(profData) && profData.length > 0) {
+          await Promise.all(profData.map(async (t) => {
+            const g = Number(t?.grade);
+            const b = Number(t?.class_no);
+            if (!g || !b) return;
+            try {
+              const dec = t.name === '관리자' ? '관리자' : await decryptText(t.name);
+              if (!isPlaceholder(dec)) {
+                teacherMap[`${g}-${b}`] = String(dec).trim();
+              }
+            } catch {}
+          }));
+        }
+      }
+    } catch (e) {
+      console.warn('Failed to fetch homeroom teachers:', e);
+    }
+
+    if (Object.keys(teacherMap).length > 0) {
+      try {
+        localStorage.setItem('pcm_rollbook_homeroom_teachers', JSON.stringify(teacherMap));
+      } catch {}
+      return teacherMap;
+    }
+
+    try {
+      const cached = JSON.parse(localStorage.getItem('pcm_rollbook_homeroom_teachers') || 'null');
+      if (cached && typeof cached === 'object') return cached;
+    } catch {}
+    return {};
+  },
+
   _getSheetCacheKey() {
     return `rollbook_sheet_cache_${this.sheetId}`;
   },
@@ -529,6 +590,7 @@ export const SheetAPI = {
     let attendanceRecords = [];
     let experienceLimitDays = 20;
     let academicDays = 190;
+    let homeroomTeachers = {};
     let fromSheetCache = false;
     let isLive = false;
 
@@ -543,30 +605,34 @@ export const SheetAPI = {
 
     try {
       if (cachedSheets) {
-        const [supaRecords, expLimit, acadDays] = await Promise.all([
+        const [supaRecords, expLimit, acadDays, hrTeachers] = await Promise.all([
           this.fetchAttendanceRecordsByRange(startDate, endDate),
           this.fetchExperienceLimitDays(),
-          this.fetchAcademicDays()
+          this.fetchAcademicDays(),
+          this.fetchHomeroomTeachers()
         ]);
         attendanceCsv = cachedSheets.attendanceCsv;
         holidaysCsv = cachedSheets.holidaysCsv;
         attendanceRecords = supaRecords;
         experienceLimitDays = expLimit;
         academicDays = acadDays;
+        homeroomTeachers = hrTeachers || {};
         fromSheetCache = true;
         isLive = true;
       } else {
-        const [sheetRes, supaRecords, expLimit, acadDays] = await Promise.all([
+        const [sheetRes, supaRecords, expLimit, acadDays, hrTeachers] = await Promise.all([
           this.fetchFreshSheetsAndUpdateCache(),
           this.fetchAttendanceRecordsByRange(startDate, endDate),
           this.fetchExperienceLimitDays(),
-          this.fetchAcademicDays()
+          this.fetchAcademicDays(),
+          this.fetchHomeroomTeachers()
         ]);
         attendanceCsv = sheetRes.attendanceCsv;
         holidaysCsv = sheetRes.holidaysCsv;
         attendanceRecords = supaRecords;
         experienceLimitDays = expLimit;
         academicDays = acadDays;
+        homeroomTeachers = hrTeachers || {};
         isLive = true;
       }
     } catch (err) {
@@ -580,6 +646,7 @@ export const SheetAPI = {
       attendanceRecords,
       experienceLimitDays,
       academicDays,
+      homeroomTeachers,
       fromSheetCache,
       isLive,
       timestamp: new Date()

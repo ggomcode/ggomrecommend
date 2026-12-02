@@ -45,6 +45,7 @@ class App {
       absenceRegistryRecords: [],
       registryMap: new Map(),
       allStudents: [],
+      homeroomTeachers: {},
       holidaysMap: {
         fullDayEvents: {},
         schoolEvents: {},
@@ -131,7 +132,7 @@ class App {
         initEnd = this.todayInfo.dateStr;
       }
 
-      const [{ attendanceCsv, holidaysCsv, attendanceRecords, experienceLimitDays, academicDays, fromSheetCache, registryCsv, isLive, timestamp }, calData] = await Promise.all([
+      const [{ attendanceCsv, holidaysCsv, attendanceRecords, experienceLimitDays, academicDays, homeroomTeachers, fromSheetCache, registryCsv, isLive, timestamp }, calData] = await Promise.all([
         SheetAPI.loadAllData({
           academicYear: targetYear,
           startDate: initStart,
@@ -140,6 +141,7 @@ class App {
         }),
         fetchAdmissionCalendarData({ forceRefresh }).catch(() => null)
       ]);
+      this.state.homeroomTeachers = homeroomTeachers || {};
 
       if (calData && Array.isArray(calData.academicEvents) && calData.academicEvents.length > 0) {
         this.state.calendarEvents = calData.academicEvents;
@@ -729,7 +731,9 @@ class App {
     if (targetPrintView === 'moving') {
       printHtml = MovingRollbookView.render(allStudents, holidaysMap, checkedTargets, targetDays, {
         showSpecialStudents,
-        overridesMap: attendanceOverrides
+        overridesMap: attendanceOverrides,
+        registryMap: this.state.registryMap,
+        homeroomTeachers: this.state.homeroomTeachers
       });
     } else if (targetPrintView === 'homeroom') {
       const bansToPrint = checkedTargets.map(Number);
@@ -2866,7 +2870,9 @@ class App {
 
       html = MovingRollbookView.render(allStudents, holidaysMap, selectedRooms, targetDays, {
         showSpecialStudents,
-        overridesMap: this.state.attendanceOverrides
+        overridesMap: this.state.attendanceOverrides,
+        registryMap: this.state.registryMap,
+        homeroomTeachers: this.state.homeroomTeachers
       });
     } else if (view === 'homeroom') {
       html = HomeroomRollbookView.render(allStudents, holidaysMap, selectedBans, weekObj, {

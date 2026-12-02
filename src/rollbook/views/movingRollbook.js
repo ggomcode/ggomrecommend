@@ -55,7 +55,7 @@ export const MovingRollbookView = {
       selectedDays.forEach(dayInfo => {
         // Page 1: Periods 1 to 4 (4 columns)
         const p1Rosters = [1, 2, 3, 4].map(p =>
-          RollbookModel.getRoomPeriodRoster(allStudents, roomName, dayInfo.dateStr, dayInfo.dayOfWeek, p, holidaysMap, options.overridesMap)
+          RollbookModel.getRoomPeriodRoster(allStudents, roomName, dayInfo.dateStr, dayInfo.dayOfWeek, p, holidaysMap, options.overridesMap, options)
         );
         pages.push(this.renderPage(roomName, dayInfo, p1Rosters, '오전 (1~4교시)', 4, options));
 
@@ -66,7 +66,7 @@ export const MovingRollbookView = {
         for (let p = p2Start; p <= maxPeriods; p++) p2Periods.push(p);
 
         const p2Rosters = p2Periods.map(p =>
-          RollbookModel.getRoomPeriodRoster(allStudents, roomName, dayInfo.dateStr, dayInfo.dayOfWeek, p, holidaysMap, options.overridesMap)
+          RollbookModel.getRoomPeriodRoster(allStudents, roomName, dayInfo.dateStr, dayInfo.dayOfWeek, p, holidaysMap, options.overridesMap, options)
         );
         pages.push(this.renderPage(roomName, dayInfo, p2Rosters, `오후 (5~${maxPeriods}교시)`, p2Periods.length, options));
       });
@@ -79,10 +79,12 @@ export const MovingRollbookView = {
    * Render a single A4 Landscape page containing multiple period columns
    */
   renderPage(roomName, dayInfo, rosters, periodLabel, colCount, options = {}) {
-    // Room display title: e.g. "이동 1반 (3-1교실)"
-    const roomNum = roomName.replace('3-', '');
+    // Title: e.g. "[3학년 1반 / 선택교과 1반] 2026년 12월 21일 (월요일) 출석부"
+    const roomMatch = String(roomName || '').match(/^([1-3])-(\d+)$/);
+    const gradeNum = roomMatch ? roomMatch[1] : String(AcademicConfig.targetGrade || 3);
+    const roomNum = roomMatch ? roomMatch[2] : String(roomName || '').replace(/^\d+-/, '');
     const dateText = dayInfo.fullDisplayDate || (dayInfo.dateStr ? dayInfo.dateStr.replace(/-/g, '.') : '');
-    const titleText = `[이동 ${roomNum}반 / ${escapeHtml(roomName)}교실]  ${escapeHtml(dateText)} (${dayInfo.dayOfWeek}요일) 출석부`;
+    const titleText = `[${escapeHtml(gradeNum)}학년 ${escapeHtml(roomNum)}반 / 선택교과 ${escapeHtml(roomNum)}반]  ${escapeHtml(dateText)} (${dayInfo.dayOfWeek}요일) 출석부`;
 
     // Determine maximum student count on this page to set a uniform row height for all columns
     const maxStudentsOnPage = Math.max(
@@ -128,9 +130,10 @@ export const MovingRollbookView = {
     const isEvent = roster.status === 'event';
     const isCancelled = roster.status === 'cancelled';
     const isActivity = roster.status === 'activity';
-    const isHomeroom = roster.status === 'homeroom';
-    const isExam = roster.status === 'exam';
+    const isHomeroom = roster.status === 'homeroom' || !!roster.isHomeroom;
+    const isExam = roster.status === 'exam' && !isHomeroom;
     const showSpecialStudents = !!options.showSpecialStudents;
+    const hasRosterStudents = Array.isArray(roster.students) && roster.students.length > 0;
 
     // Header title
     let headerTitle = `${roster.periodNum}교시`;
@@ -139,7 +142,10 @@ export const MovingRollbookView = {
     if (roster.isSwap) {
       headerTitle += ` [${escapeHtml(roster.scheduleKey || '')} 수업]`;
     }
-    if (roster.eventName && roster.status === 'normal') {
+    if (isHomeroom && hasRosterStudents) {
+      headerTitle += ' [원적학급]';
+    }
+    if (roster.eventName && (roster.status === 'normal' || (isHomeroom && hasRosterStudents))) {
       headerTitle += ` · ${escapeHtml(roster.eventName)}`;
     }
 
@@ -147,14 +153,14 @@ export const MovingRollbookView = {
       subTitle = `휴일: ${escapeHtml(roster.title || '')}`;
     } else if (isEvent) {
       subTitle = `교내 행사: ${escapeHtml(roster.title || '')}`;
-    } else if (isHomeroom) {
+    } else if (isHomeroom && !hasRosterStudents) {
       const hrLabel = roster.isExam
         ? `원적학급(${escapeHtml(roster.title || '시험')})`
         : (roster.changcheCategory
           ? `원적학급(${escapeHtml(roster.changcheCategory)}활동)`
           : (roster.isSwap && roster.scheduleKey
             ? `원적학급 수업 (${escapeHtml(roster.scheduleKey)} 시간표)`
-            : '원적학급 수업'));
+            : escapeHtml(roster.title || '원적학급 수업')));
       subTitle = roster.eventName
         ? `${escapeHtml(roster.eventName)} · ${hrLabel}`
         : hrLabel;
@@ -172,12 +178,12 @@ export const MovingRollbookView = {
       subTitle = (roster.eventName && roster.eventName !== roster.title)
         ? `${escapeHtml(roster.eventName)} · ${actTitle}`
         : actTitle;
-    } else if (isWednesdayChangche) {
+    } else if (isWednesdayChangche && !hasRosterStudents) {
       subTitle = '창의적 체험활동 (원적학급)';
     }
 
-    // If holiday, full-day non-moving event, activity, homeroom, exam, or cancelled, display shaded notification banner
-    if (isHoliday || isCancelled || isEvent || isActivity || isHomeroom || isExam) {
+    // If holiday, full-day non-moving event, activity, exam, or homeroom without students in this room (e.g. 3-12), display shaded notification banner
+    if (isHoliday || isCancelled || isEvent || isActivity || isExam || (isHomeroom && !hasRosterStudents)) {
       const specialIcon = isHoliday
         ? TAEGEUKGI_SVG
         : (isCancelled ? '⏱️' : (isHomeroom ? '🏫' : (isExam ? '📝' : '📌')));

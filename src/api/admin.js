@@ -401,6 +401,31 @@ export const getOverview = async (targetRoundId = null) => {
   }
 }
 
+// 학급 현황 설정 담임교사 명단 → config('rollbook_homeroom_teachers') 비차단 동기화 (출석부 공유용)
+async function syncRollbookHomeroomTeachers(classesList = null) {
+  if (!supabase) return
+  try {
+    const list = Array.isArray(classesList) ? classesList : await getClasses()
+    const map = {}
+    for (const c of (list || [])) {
+      const g = Number(c?.grade)
+      const b = Number(c?.class_no)
+      const name = String(c?.teacher_name || '').trim()
+      if (!g || !b) continue
+      const isPlaceholder = !name || name === '담임교사' || name === '관리자' || name === '미배정' || /^\d+학년\s*\d+반\s*담임$/.test(name)
+      if (!isPlaceholder) {
+        map[`${g}-${b}`] = name
+      }
+    }
+    await supabase.from('config').upsert({
+      key: 'rollbook_homeroom_teachers',
+      value: JSON.stringify(map)
+    })
+  } catch (e) {
+    // 비관리자 등 권한 없는 경우 무시
+  }
+}
+
 // 2. 학급(교사) 목록 조회 (교사 이름 복호화)
 export const getClasses = async () => {
   if (!supabase) return []
@@ -412,11 +437,13 @@ export const getClasses = async () => {
     .order('class_no', { ascending: true })
 
   if (error) throw error
-  return Promise.all(data.map(async t => ({
+  const classes = await Promise.all(data.map(async t => ({
     grade: t.grade,
     class_no: t.class_no,
     teacher_name: (t.name === '관리자' ? '관리자' : await decryptText(t.name)) || '담임교사'
   })))
+  syncRollbookHomeroomTeachers(classes)
+  return classes
 }
 
 // 3. 학급(교사) 추가 및 비밀번호 설정 (교사 이름 AES-256 암호화 저장)
@@ -465,6 +492,7 @@ export const upsertClass = async (grade, classNo, body) => {
     if (rpcErr) throw rpcErr
   }
 
+  syncRollbookHomeroomTeachers()
   return true
 }
 
@@ -479,6 +507,7 @@ export const deleteClass = async (grade, classNo) => {
     .eq('class_no', classNo)
 
   if (error) throw error
+  syncRollbookHomeroomTeachers()
 }
 
 // 학급 일괄 관리 엑셀 템플릿/내보내기/가져오기 헬퍼

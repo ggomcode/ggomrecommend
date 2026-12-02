@@ -57,7 +57,97 @@ export function escapeHtml(str) {
   return String(str).replace(/[&<>"']/g, c => _escMap[c]);
 }
 
+// ──── Subject Abbreviation -> Full Name Map ───────────────────────────────────
+const SUBJECT_FULL_NAME_MAP = {
+  '경수': '경제수학',
+  '고전': '고전읽기',
+  '공학': '공학일반',
+  '교육': '교육학',
+  '동사': '동아시아사',
+  '세사': '세계사',
+  '세지': '세계지리',
+  '한지': '한국지리',
+  '한사': '한국사',
+  '정법': '정치와법',
+  '윤사': '윤리와사상',
+  '물리Ⅰ': '물리학Ⅰ',
+  '물리Ⅱ': '물리학Ⅱ',
+  '화학Ⅰ': '화학Ⅰ',
+  '화학Ⅱ': '화학Ⅱ',
+  '생명Ⅰ': '생명과학Ⅰ',
+  '생명Ⅱ': '생명과학Ⅱ',
+  '지구Ⅰ': '지구과학Ⅰ',
+  '지구Ⅱ': '지구과학Ⅱ',
+  '생과': '생활과과학',
+  '융과': '융합과학',
+  '생윤': '생활과윤리',
+  '사문': '사회문화',
+  '사탐': '사회문제탐구',
+  '여지': '여행지리',
+  '실경': '실용경제',
+  '미감': '미술감상과비평',
+  '음감': '음악감상과비평',
+  '미적': '미적분',
+  '확통': '확률과통계',
+  '기하': '기하',
+  '화작': '화법과작문',
+  '언매': '언어와매체',
+  '영독': '영어독해와작문',
+  '영회': '영어회화',
+  '진영': '진로영어',
+  '인공': '인공지능기초',
+  '식영': '식품과영양',
+  '일회Ⅰ': '일본어회화Ⅰ',
+  '일회Ⅱ': '일본어회화Ⅱ',
+  '중회Ⅰ': '중국어회화Ⅰ',
+  '중회Ⅱ': '중국어회화Ⅱ',
+  '체전': '체육전공실기기초',
+  '스생': '스포츠생활',
+  '진로': '진로와직업',
+  '창체': '창의적 체험활동'
+};
+
+const isOrderedSubsequence = (shortStr, fullStr) => {
+  const s = String(shortStr || '').replace(/\s+/g, '');
+  const f = String(fullStr || '').replace(/\s+/g, '');
+  if (!s || !f || s.length > f.length) return false;
+  let si = 0;
+  for (let fi = 0; fi < f.length && si < s.length; fi++) {
+    if (f[fi] === s[si]) si++;
+  }
+  return si === s.length;
+};
+
 export const RollbookModel = {
+  expandSubjectFullName(rawSubj, electiveSubjects = []) {
+    const clean = String(rawSubj || '').trim();
+    if (!clean || clean === '-') return clean;
+    const compact = clean.replace(/\s+/g, '');
+    if (SUBJECT_FULL_NAME_MAP[compact]) return SUBJECT_FULL_NAME_MAP[compact];
+    if (Array.isArray(electiveSubjects) && electiveSubjects.length > 0) {
+      if (electiveSubjects.includes(compact)) return compact;
+      const matches = electiveSubjects.filter(full => {
+        const fc = String(full || '').replace(/\s+/g, '').trim();
+        return fc.length > compact.length && fc.startsWith(compact[0]) && isOrderedSubsequence(compact, fc);
+      });
+      if (matches.length === 1) return matches[0];
+    }
+    return clean;
+  },
+
+  resolveHomeroomTeacherName(roomKey, homeroomTeachers = null) {
+    const cleanRoom = String(roomKey || '').trim();
+    if (!cleanRoom) return '담임';
+    const raw = homeroomTeachers && (
+      typeof homeroomTeachers.get === 'function'
+        ? homeroomTeachers.get(cleanRoom)
+        : homeroomTeachers[cleanRoom]
+    );
+    const clean = String(raw || '').trim();
+    const isPlaceholder = !clean || clean === '담임교사' || clean === '미배정' || clean === '관리자' || /^\d+학년\s*\d+반\s*담임$/.test(clean);
+    return isPlaceholder ? `${cleanRoom}담임` : clean;
+  },
+
   /**
    * Parse student and timetable data from '출결사항' (or '취합') CSV
    */
@@ -123,6 +213,13 @@ export const RollbookModel = {
       };
 
       const studentId = (row[32] || '').trim() || `${ban}${num.padStart(2, '0')}`;
+      const electiveSubjects = [];
+      for (let ec = 5; ec <= 14; ec++) {
+        const ev = (row[ec] || '').trim();
+        if (ev && ev !== '-' && !electiveSubjects.includes(ev)) {
+          electiveSubjects.push(ev);
+        }
+      }
 
       // Detect timetable column positions dynamically from header row
       // (Row index 2 contains '월1', '월2', ..., '화7', ..., '목7', etc.)
@@ -146,9 +243,10 @@ export const RollbookModel = {
             let teacher = (row[c + 1] || '').trim();
             let room = (row[c + 2] || '').trim();
             room = this.normalizeRoom(room, subj);
-            timetable[key] = { subj, teacher, room };
+            const fullSubj = this.expandSubjectFullName(subj, electiveSubjects);
+            timetable[key] = { subj, fullSubj, teacher, room };
           } else {
-            timetable[key] = { subj: '', teacher: '', room: '-' };
+            timetable[key] = { subj: '', fullSubj: '', teacher: '', room: '-' };
           }
         }
       });
@@ -162,6 +260,7 @@ export const RollbookModel = {
         pRemark,
         enrollmentChangeDate,
         studentId,
+        electiveSubjects,
         weeklyAtt,
         timetable
       });
@@ -3012,14 +3111,128 @@ export const RollbookModel = {
     return true;
   },
 
+  _calcRosterAttendanceStats(studentsList, dayOfWeek, periodNum, dateStr, overridesMap = null, registryMap = null) {
+    let expectedAttendance = 0;
+    const stats = {
+      saenggyeol: 0, // 인정(생리)
+      cheheom: 0,    // 인정(체험)
+      gyeongjosa: 0, // 인정(경조사)
+      jeonyeom: 0,   // 인정(전염병)
+      jilbyeong: 0,  // 질병
+      gita: 0,       // 기타
+      miinjeong: 0   // 미인정
+    };
+
+    (studentsList || []).forEach(st => {
+      if (!this.isStudentEnrolledOnDate(st, dateStr)) return;
+      const status = this.getEffectiveStudentPeriodStatus(st, dayOfWeek, periodNum, dateStr, false, overridesMap, registryMap);
+      if (status.isPresent || this.isPendingMissingAttendanceStatus(status.rawStatus)) {
+        expectedAttendance++;
+      } else if (status.category && stats[status.category] !== undefined) {
+        stats[status.category]++;
+      }
+    });
+
+    return { expectedAttendance, stats };
+  },
+
   /**
    * Resolve period details for a classroom on a specific date:
-   * Returns { subj, teacher, room, status: 'normal'|'cancelled'|'swap'|'activity'|'event'|'holiday', activityTitle, eventName, students }
+   * Returns { subj, teacher, room, status: 'normal'|'homeroom'|'cancelled'|'swap'|'activity'|'event'|'holiday', activityTitle, eventName, students }
    */
-  getRoomPeriodRoster(allStudents, roomName, dateStr, dayOfWeek, periodNum, holidaysMap, overridesMap = null) {
-    const roomGradeMatch = String(roomName || '').match(/^([1-3])-/);
+  getRoomPeriodRoster(allStudents, roomName, dateStr, dayOfWeek, periodNum, holidaysMap, overridesMap = null, options = {}) {
+    const roomGradeMatch = String(roomName || '').match(/^([1-3])-(\d+)$/);
     const roomGrade = roomGradeMatch ? roomGradeMatch[1] : null;
+    const roomBan = roomGradeMatch ? parseInt(roomGradeMatch[2], 10) : NaN;
     const gradeCal = (roomGrade && holidaysMap?.byGrade && holidaysMap.byGrade[roomGrade]) ? holidaysMap.byGrade[roomGrade] : holidaysMap;
+    const homeroomTeachers = options?.homeroomTeachers || null;
+    const registryMap = options?.registryMap || null;
+
+    const homeroomStudents = !isNaN(roomBan)
+      ? (allStudents || []).filter(st => Number(st.ban) === roomBan && (!roomGrade || this.getStudentGrade(st) === roomGrade))
+          .sort((a, b) => a.studentId.localeCompare(b.studentId))
+      : [];
+
+    const buildHomeroomPeriodRoster = ({ title = '', eventName = '', changcheCategory = '', isExam = false, scheduleKey = '', isSwap = false }) => {
+      if (homeroomStudents.length === 0) {
+        return {
+          room: roomName,
+          periodNum,
+          status: 'homeroom',
+          isHomeroom: true,
+          title: title || '원적학급 수업',
+          eventName,
+          changcheCategory,
+          isExam,
+          scheduleKey,
+          isSwap,
+          students: []
+        };
+      }
+
+      const defaultTeacher = this.resolveHomeroomTeacherName(roomName, homeroomTeachers);
+      const isHomeroomOnlyActivity = !!changcheCategory || isExam || /모의평가|학력평가|예비소집|방학식|개학식|입학식|졸업식|종업식|촬영|가온제|체육|체험/.test(`${eventName} ${title}`);
+      let subject = '';
+      let teacher = '';
+
+      if (!isHomeroomOnlyActivity) {
+        const lookupKey = scheduleKey || `${dayOfWeek}${periodNum}`;
+        const inRoomSlots = homeroomStudents
+          .map(st => ({ st, slot: st.timetable?.[lookupKey] }))
+          .filter(x => x.slot && x.slot.subj && x.slot.subj !== '-' && x.slot.room === roomName);
+        const allBanSlots = inRoomSlots.length > 0
+          ? inRoomSlots
+          : homeroomStudents.map(st => ({ st, slot: st.timetable?.[lookupKey] })).filter(x => x.slot && x.slot.subj && x.slot.subj !== '-');
+
+        const distinctPairs = new Map();
+        allBanSlots.forEach(({ st, slot }) => {
+          const full = slot.fullSubj || this.expandSubjectFullName(slot.subj, st.electiveSubjects);
+          const tName = String(slot.teacher || '').trim();
+          const key = `${full}|${tName}`;
+          distinctPairs.set(key, { full, tName });
+        });
+
+        if (distinctPairs.size === 1) {
+          const only = Array.from(distinctPairs.values())[0];
+          subject = only.full;
+          teacher = only.tName || defaultTeacher;
+        }
+      }
+
+      if (!subject) {
+        if (changcheCategory) {
+          subject = changcheCategory.endsWith('활동') ? changcheCategory : `${changcheCategory}활동`;
+        } else if (isExam) {
+          subject = eventName ? `${eventName} (${title || '시험'})` : (title || '시험');
+        } else {
+          subject = eventName || title || '원적학급 수업';
+        }
+        teacher = defaultTeacher;
+      }
+
+      const { expectedAttendance, stats } = this._calcRosterAttendanceStats(
+        homeroomStudents, dayOfWeek, periodNum, dateStr, overridesMap, registryMap
+      );
+
+      return {
+        room: roomName,
+        periodNum,
+        scheduleKey: scheduleKey || `${dayOfWeek}${periodNum}`,
+        isSwap,
+        isHomeroom: true,
+        isExam,
+        changcheCategory,
+        eventName,
+        title: title || subject,
+        subject,
+        teacher,
+        status: 'homeroom',
+        students: homeroomStudents,
+        expectedAttendance,
+        stats,
+        totalAssigned: homeroomStudents.length
+      };
+    };
 
     // 1. 비등교 공휴일·휴업일 (휴일 컬럼 또는 구형 시트 공휴일)
     if (this.isNonSchoolHoliday(holidaysMap, dateStr, roomGrade)) {
@@ -3051,18 +3264,14 @@ export const RollbookModel = {
     }
 
     if (override && override.type === 'homeroom') {
-      return {
-        room: roomName,
-        periodNum,
-        status: 'homeroom',
+      return buildHomeroomPeriodRoster({
         title: override.value || '원적학급 수업',
         eventName: override.eventName || '',
         changcheCategory: override.changcheCategory || '',
         isExam: !!override.isExam,
         scheduleKey: override.scheduleKey || '',
-        isSwap: !!override.isSwap,
-        students: []
-      };
+        isSwap: !!override.isSwap
+      });
     }
 
     if (override && override.type === 'exam') {
@@ -3116,18 +3325,14 @@ export const RollbookModel = {
         isSwap = true;
       } else if (fullDayRule.mode === 'homeroom') {
         const swappedScheduleKey = fullDayRule.swapDay ? `${fullDayRule.swapDay}${periodNum}` : '';
-        return {
-          room: roomName,
-          periodNum,
-          status: 'homeroom',
+        return buildHomeroomPeriodRoster({
           title: fullDayRule.value || '원적학급 수업',
           eventName: fullDayRule.eventName || schoolEventName || '',
           changcheCategory: fullDayRule.changcheCategory || '',
           isExam: !!fullDayRule.isExam,
           scheduleKey: swappedScheduleKey,
-          isSwap: !!fullDayRule.isSwap,
-          students: []
-        };
+          isSwap: !!fullDayRule.isSwap
+        });
       } else if (fullDayRule.mode === 'exam') {
         return {
           room: roomName,
@@ -3180,34 +3385,28 @@ export const RollbookModel = {
       const slot = st.timetable[scheduleKey];
       if (slot && slot.room === roomName) {
         assignedStudents.push(st);
-        if (!subject && slot.subj) subject = slot.subj;
-        if (!teacher && slot.teacher) teacher = slot.teacher;
+        const resolvedSubj = slot.fullSubj || this.expandSubjectFullName(slot.subj, st.electiveSubjects);
+        if (!subject && resolvedSubj) subject = resolvedSubj;
+        if (!teacher && slot.teacher && slot.teacher !== '-') teacher = slot.teacher;
       }
     });
+
+    // 수요일 5~6교시 창체 등 원적학급 활동 시간은 해당 반 학생 명단 + 담임교사로 표시
+    if (assignedStudents.length === 0 && /^수[56]$/.test(scheduleKey)) {
+      return buildHomeroomPeriodRoster({
+        title: '창의적 체험활동',
+        eventName,
+        changcheCategory: '창의적 체험',
+        scheduleKey
+      });
+    }
 
     // Sort students by studentId (학번순)
     assignedStudents.sort((a, b) => a.studentId.localeCompare(b.studentId));
 
-    // Calculate expected attendance and absence categories for this period
-    let expectedAttendance = 0;
-    const stats = {
-      saenggyeol: 0, // 인정(생리)
-      cheheom: 0,    // 인정(체험)
-      gyeongjosa: 0, // 인정(경조사)
-      jeonyeom: 0,   // 인정(전염병)
-      jilbyeong: 0,  // 질병
-      gita: 0,       // 기타
-      miinjeong: 0   // 미인정
-    };
-
-    assignedStudents.forEach(st => {
-      const status = this.getEffectiveStudentPeriodStatus(st, dayOfWeek, periodNum, dateStr, false, overridesMap);
-      if (status.isPresent || this.isPendingMissingAttendanceStatus(status.rawStatus)) {
-        expectedAttendance++;
-      } else if (status.category && stats[status.category] !== undefined) {
-        stats[status.category]++;
-      }
-    });
+    const { expectedAttendance, stats } = this._calcRosterAttendanceStats(
+      assignedStudents, dayOfWeek, periodNum, dateStr, overridesMap, registryMap
+    );
 
     return {
       room: roomName,
@@ -3215,8 +3414,8 @@ export const RollbookModel = {
       scheduleKey,
       isSwap,
       eventName,
-      subject: subject || (/^수[56]$/.test(scheduleKey) ? '창체' : '-'),
-      teacher: teacher || '-',
+      subject: subject || (/^수[56]$/.test(scheduleKey) ? '창의적 체험활동' : '-'),
+      teacher: teacher || (/^수[56]$/.test(scheduleKey) ? this.resolveHomeroomTeacherName(roomName, homeroomTeachers) : '-'),
       status: 'normal',
       students: assignedStudents,
       expectedAttendance,
