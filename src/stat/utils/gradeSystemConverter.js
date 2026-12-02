@@ -27,14 +27,32 @@ const GRADE_5_CURVE = [
 ]
 
 /**
+ * 9등급제 차트 상단 구간 라벨 및 세로 경계선 정의 (선형 1.0~9.0 축 기준: .5 경계선, 정수 등급 중앙선)
+ */
+export const NINE_GRADE_BANDS = [
+  { grade: 1, label: '1등급대', ratioText: '4%', startPct: 0, endPct: 6.25, midPct: 3.125 },
+  { grade: 2, label: '2등급대', ratioText: '7%', startPct: 6.25, endPct: 18.75, midPct: 12.5 },
+  { grade: 3, label: '3등급대', ratioText: '12%', startPct: 18.75, endPct: 31.25, midPct: 25 },
+  { grade: 4, label: '4등급대', ratioText: '17%', startPct: 31.25, endPct: 43.75, midPct: 37.5 },
+  { grade: 5, label: '5등급대', ratioText: '20%', startPct: 43.75, endPct: 56.25, midPct: 50 },
+  { grade: 6, label: '6등급대', ratioText: '17%', startPct: 56.25, endPct: 68.75, midPct: 62.5 },
+  { grade: 7, label: '7등급대', ratioText: '12%', startPct: 68.75, endPct: 81.25, midPct: 75 },
+  { grade: 8, label: '8등급대', ratioText: '7%', startPct: 81.25, endPct: 93.75, midPct: 87.5 },
+  { grade: 9, label: '9등급대', ratioText: '4%', startPct: 93.75, endPct: 100, midPct: 96.875 }
+]
+
+export const NINE_GRADE_DIVIDERS = [6.25, 18.75, 31.25, 43.75, 56.25, 68.75, 81.25, 93.75]
+export const NINE_GRADE_MIDPOINTS = [12.5, 25, 37.5, 50, 62.5, 75, 87.5]
+
+/**
  * 5등급제 차트 상단 눈금 및 세로 경계선 정의 (구간 폭이 누적 % 비율과 일치)
  */
 export const FIVE_GRADE_BANDS = [
-  { grade: 1, label: '1등급', ratioText: '10%', startPct: 0, endPct: 10, midPct: 5 },
-  { grade: 2, label: '2등급', ratioText: '24%', startPct: 10, endPct: 34, midPct: 22 },
-  { grade: 3, label: '3등급', ratioText: '32%', startPct: 34, endPct: 66, midPct: 50 },
-  { grade: 4, label: '4등급', ratioText: '24%', startPct: 66, endPct: 90, midPct: 78 },
-  { grade: 5, label: '5등급', ratioText: '10%', startPct: 90, endPct: 100, midPct: 95 }
+  { grade: 1, label: '1등급대', ratioText: '10%', startPct: 0, endPct: 10, midPct: 5 },
+  { grade: 2, label: '2등급대', ratioText: '24%', startPct: 10, endPct: 34, midPct: 22 },
+  { grade: 3, label: '3등급대', ratioText: '32%', startPct: 34, endPct: 66, midPct: 50 },
+  { grade: 4, label: '4등급대', ratioText: '24%', startPct: 66, endPct: 90, midPct: 78 },
+  { grade: 5, label: '5등급대', ratioText: '10%', startPct: 90, endPct: 100, midPct: 95 }
 ]
 
 export const FIVE_GRADE_DIVIDERS = [10, 34, 66, 90]

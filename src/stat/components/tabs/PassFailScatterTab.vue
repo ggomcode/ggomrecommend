@@ -61,7 +61,7 @@
             type="button"
             @click="toggleMultiYearCumulative"
             :disabled="isLoadingMultiYear"
-            :class="isMultiYearCumulative
+            :class="isAllFiveYearsMode
               ? 'bg-blue-600 text-white border-blue-600 shadow-xs hover:bg-blue-700'
               : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'"
             class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-bold cursor-pointer transition-all disabled:opacity-60 disabled:cursor-wait"
@@ -176,21 +176,37 @@
             <span class="text-slate-500">총 {{ totalPlotItemsCount }}건 ({{ filteredUnivNames.length }}개교)</span>
           </div>
 
-          <!-- 5개년 연도별 색상 농도 범례 -->
+          <!-- 연도 선택 및 색상 농도 범례 (디폴트: 현재 대입학년도만 표시) -->
           <div
-            v-if="isMultiYearCumulative"
-            class="flex items-center gap-2 bg-blue-50/70 px-3 py-1.5 rounded-xl border border-blue-200/80 text-[11px] font-bold text-slate-700"
-            title="현재 학년도에서 멀어질수록 같은 톤에서 점점 옅어집니다"
+            class="flex flex-wrap items-center gap-1.5 bg-blue-50/70 px-3 py-1 rounded-xl border border-blue-200/80 text-[11px] font-bold text-slate-700"
+            title="연도를 클릭해 표시할 학년도를 선택하세요 (멀티 선택 시 최근 연도일수록 진하게 표시됩니다)"
           >
-            <span class="text-slate-500">연도 농도:</span>
-            <span
+            <span class="text-slate-600 mr-0.5">연도:</span>
+            <button
               v-for="yrItem in multiYearLegendItems"
               :key="yrItem.year"
-              class="inline-flex items-center gap-1"
+              type="button"
+              :disabled="isLoadingMultiYear || (yrItem.hasDataKnown && !yrItem.hasData)"
+              @click="togglePlotYear(yrItem)"
+              :class="[
+                'inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border text-[11px] font-bold transition-all',
+                yrItem.hasDataKnown && !yrItem.hasData
+                  ? 'border-transparent text-slate-400 line-through opacity-50 cursor-not-allowed bg-transparent'
+                  : (yrItem.isSelected
+                      ? 'bg-white border-blue-400 text-slate-900 shadow-2xs cursor-pointer'
+                      : 'bg-transparent border-transparent text-slate-500 hover:bg-white/70 hover:text-slate-800 cursor-pointer')
+              ]"
+              :title="yrItem.hasDataKnown && !yrItem.hasData
+                ? `${yrItem.year}학년도 데이터가 없습니다`
+                : (yrItem.isSelected ? `${yrItem.year}학년도 표시 해제` : `${yrItem.year}학년도 추가 표시`)"
             >
-              <span class="w-2.5 h-2.5 rounded-full inline-block" :style="{ backgroundColor: yrItem.color }"></span>
-              <span :class="yrItem.hasData ? 'text-slate-700' : 'text-slate-400 line-through'">{{ yrItem.year }}</span>
-            </span>
+              <span
+                class="w-2.5 h-2.5 rounded-full inline-block transition-opacity"
+                :class="yrItem.isSelected ? 'opacity-100' : 'opacity-40'"
+                :style="{ backgroundColor: yrItem.color }"
+              ></span>
+              <span>{{ yrItem.year }}</span>
+            </button>
           </div>
         </div>
       </div>
@@ -272,7 +288,7 @@
             :showStage1Pass="showStage1Pass"
             :targetGradeSystem="activeGradeSystem"
             :baseAcademicYear="String(selectedAcademicYear)"
-            :isMultiYearCumulative="isMultiYearCumulative"
+            :isMultiYearCumulative="selectedPlotYears.length > 1"
             @point-hover="handlePointHover"
             @univ-hover="handleUnivHover"
           />
@@ -301,7 +317,7 @@
             :showStage1Pass="showStage1Pass"
             :targetGradeSystem="activeGradeSystem"
             :baseAcademicYear="String(selectedAcademicYear)"
-            :isMultiYearCumulative="isMultiYearCumulative"
+            :isMultiYearCumulative="selectedPlotYears.length > 1"
             @point-hover="handlePointHover"
             @univ-hover="handleUnivHover"
           />
@@ -330,7 +346,7 @@
           :showStage1Pass="showStage1Pass"
           :targetGradeSystem="activeGradeSystem"
           :baseAcademicYear="String(selectedAcademicYear)"
-          :isMultiYearCumulative="isMultiYearCumulative"
+          :isMultiYearCumulative="selectedPlotYears.length > 1"
         />
       </div>
     </div>
@@ -565,14 +581,30 @@ function toggleGradeSystemConversion() {
   currentPage.value = 1
 }
 
-// 최근 5개년 누적 모드
-const isMultiYearCumulative = ref(false)
+// 최근 5개년 누적 & 표시 연도 선택 (디폴트는 현재 대입학년도만 표시)
 const isLoadingMultiYear = ref(false)
 const multiYearCache = ref({}) // { `${baseYear}_${scope}`: { years: string[], loadedYears: string[], apps: any[] } }
+const selectedPlotYears = ref([String(selectedAcademicYear.value || '2027')])
 
 const targetFiveYears = computed(() => {
   const base = Number(selectedAcademicYear.value || 2027)
   return [0, 1, 2, 3, 4].map(offset => String(base - offset))
+})
+
+const selectedYearSet = computed(() => new Set(selectedPlotYears.value))
+
+const isMultiYearCumulative = computed(() => {
+  const baseYear = String(selectedAcademicYear.value || '2027')
+  return selectedPlotYears.value.length > 1 ||
+    (selectedPlotYears.value.length === 1 && selectedPlotYears.value[0] !== baseYear)
+})
+
+const isAllFiveYearsMode = computed(() => {
+  if (!currentMultiYearEntry.value) return false
+  const loaded = currentMultiYearEntry.value.loadedYears || []
+  const available = targetFiveYears.value.filter(y => loaded.includes(y))
+  const target = available.length > 0 ? available : targetFiveYears.value
+  return target.length > 0 && target.every(y => selectedYearSet.value.has(y)) && selectedPlotYears.value.length === target.length
 })
 
 async function fetchAppsForYearAndScope(yr, scope) {
@@ -634,22 +666,51 @@ async function ensureMultiYearLoaded(force = false) {
 }
 
 async function toggleMultiYearCumulative() {
-  if (!isMultiYearCumulative.value) {
-    isMultiYearCumulative.value = true
+  const baseYear = String(selectedAcademicYear.value || '2027')
+  if (!isAllFiveYearsMode.value) {
+    const entry = await ensureMultiYearLoaded()
+    const available = (entry?.loadedYears && entry.loadedYears.length > 0)
+      ? targetFiveYears.value.filter(y => entry.loadedYears.includes(y))
+      : [...targetFiveYears.value]
+    selectedPlotYears.value = available.length > 0 ? available : [baseYear]
     currentPage.value = 1
-    await ensureMultiYearLoaded()
   } else {
-    isMultiYearCumulative.value = false
+    selectedPlotYears.value = [baseYear]
     currentPage.value = 1
   }
 }
 
-watch(selectedAcademicYear, () => {
-  isGradeSystemConverted.value = false
-  currentPage.value = 1
-  if (isMultiYearCumulative.value) {
-    ensureMultiYearLoaded()
+async function togglePlotYear(yrItem) {
+  if (!yrItem || isLoadingMultiYear.value) return
+  if (yrItem.hasDataKnown && !yrItem.hasData) return
+
+  const baseYear = String(selectedAcademicYear.value || '2027')
+  const yr = String(yrItem.year)
+  const current = [...selectedPlotYears.value]
+  const exists = current.includes(yr)
+
+  if (exists) {
+    if (current.length <= 1) return
+    selectedPlotYears.value = current.filter(y => y !== yr)
+    currentPage.value = 1
+    return
   }
+
+  if (yr !== baseYear && !currentMultiYearEntry.value) {
+    const entry = await ensureMultiYearLoaded()
+    if (entry && !entry.loadedYears.includes(yr)) {
+      return
+    }
+  }
+
+  selectedPlotYears.value = targetFiveYears.value.filter(y => y === yr || current.includes(y))
+  currentPage.value = 1
+}
+
+watch(selectedAcademicYear, (newYear) => {
+  isGradeSystemConverted.value = false
+  selectedPlotYears.value = [String(newYear || '2027')]
+  currentPage.value = 1
 })
 
 watch(selectedScope, () => {
@@ -674,31 +735,45 @@ const currentMultiYearEntry = computed(() => {
 
 const scatterSourceApplications = computed(() => {
   const baseYear = String(selectedAcademicYear.value || '2027')
-  if (isMultiYearCumulative.value) {
-    if (currentMultiYearEntry.value?.apps?.length) {
-      return currentMultiYearEntry.value.apps
-    }
+  const activeSet = selectedYearSet.value
+  const needsPastYears = Array.from(activeSet).some(y => y !== baseYear)
+
+  if (needsPastYears && currentMultiYearEntry.value?.apps?.length) {
+    return currentMultiYearEntry.value.apps.filter(app => activeSet.has(String(app.academicYear || baseYear)))
+  }
+  if (!activeSet.has(baseYear)) {
+    return []
   }
   return (applications.value || []).map(app => ({ ...app, academicYear: baseYear }))
 })
 
 const multiYearLegendItems = computed(() => {
-  const loadedSet = new Set(currentMultiYearEntry.value?.loadedYears || [String(selectedAcademicYear.value)])
+  const entry = currentMultiYearEntry.value
+  const loadedSet = entry ? new Set(entry.loadedYears || []) : null
+  const activeSet = selectedYearSet.value
   return targetFiveYears.value.map((yr, idx) => ({
     year: yr,
     color: MULTI_YEAR_COLOR_PALETTES.pass[idx] || MULTI_YEAR_COLOR_PALETTES.pass[4],
-    hasData: loadedSet.has(yr)
+    hasDataKnown: !!entry,
+    hasData: loadedSet ? loadedSet.has(yr) : true,
+    isSelected: activeSet.has(yr)
   }))
 })
 
 const chartYearBadgeLabel = computed(() => {
-  if (!isMultiYearCumulative.value) {
+  const years = [...selectedPlotYears.value].sort((a, b) => Number(a) - Number(b))
+  if (years.length === 0) {
     return `${selectedAcademicYear.value}학년도`
   }
-  const years = targetFiveYears.value
-  const oldest = years[years.length - 1]
-  const newest = years[0]
-  return `${oldest}~${newest}학년도 5개년 누적`
+  if (years.length === 1) {
+    return `${years[0]}학년도`
+  }
+  if (isAllFiveYearsMode.value) {
+    const oldest = targetFiveYears.value[targetFiveYears.value.length - 1]
+    const newest = targetFiveYears.value[0]
+    return `${oldest}~${newest}학년도 5개년 누적`
+  }
+  return `${years.join('·')}학년도 (${years.length}개년)`
 })
 
 // Helper: Determine Pass, Stage 1 Pass, and Fail status

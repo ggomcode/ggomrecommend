@@ -589,7 +589,7 @@
                 <div style="width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 4px; border-top: 1px dashed #cbd5e1;">
                   <label style="display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: #334155; cursor: pointer;">
                     <input type="checkbox" id="csvSyncDeleteCheckbox" checked />
-                    <span>업로드 월 기존 기록 중 새 파일에 없는 내역 자동 삭제 (수정된 월별 파일 재업로드 시 오입력 건 정리)</span>
+                    <span>업로드 파일 기간(첫날~마지막 날) 내 기존 기록 중 새 파일에 없는 내역 자동 삭제 (오입력·수정 건 정리)</span>
                   </label>
                 </div>
               </div>

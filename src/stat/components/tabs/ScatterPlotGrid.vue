@@ -1,37 +1,24 @@
 <template>
   <div class="scatter-grid-wrapper select-none" :class="{ 'is-print-mode': isPrintMode }">
-    <!-- Top Numbers Axis (1 to 9) -->
+    <!-- Top Grade Band Axis (9등급제 & 5등급제 공통 등급대·비율 상단 표기) -->
     <div class="grid-header-row flex items-end">
       <!-- Left corner (above university names) -->
       <div class="univ-col-header shrink-0"></div>
 
-      <!-- Right axis numbers area (aligned with chart grid lines) -->
+      <!-- Right axis band labels (aligned with chart grid dividers) -->
       <div class="plot-header-area flex-1 relative">
-        <template v-if="targetGradeSystem === '5'">
-          <div
-            v-for="band in FIVE_GRADE_BANDS"
-            :key="`band-${band.grade}`"
-            class="axis-band-label"
-            :class="{ 'axis-band-divider': band.grade < 5 }"
-            :style="{ left: `${band.startPct}%`, width: `${band.endPct - band.startPct}%` }"
-          >
-            {{ band.label }}<span class="axis-band-ratio">({{ band.ratioText }})</span>
-          </div>
-        </template>
-        <template v-else>
-          <div 
-            v-for="num in [1, 2, 3, 4, 5, 6, 7, 8, 9]" 
-            :key="num"
-            class="axis-num-label"
-            :class="{
-              'axis-num-first': num === 1,
-              'axis-num-last': num === 9
-            }"
-            :style="{ left: `${((num - 1) / 8) * 100}%` }"
-          >
-            {{ num }}
-          </div>
-        </template>
+        <div
+          v-for="band in activeGradeBands"
+          :key="`band-${targetGradeSystem}-${band.grade}`"
+          class="axis-band-label"
+          :class="{
+            'axis-band-divider': band.grade < activeGradeBands.length,
+            'is-narrow-band': targetGradeSystem === '9' && (band.grade === 1 || band.grade === 9)
+          }"
+          :style="{ left: `${band.startPct}%`, width: `${band.endPct - band.startPct}%` }"
+        >
+          <span>{{ band.label }}</span><span class="axis-band-ratio">({{ band.ratioText }})</span>
+        </div>
       </div>
     </div>
 
@@ -67,39 +54,20 @@
 
       <!-- Right Column: 20 Chart Rows with Grid Lines & Markers -->
       <div class="chart-canvas-column flex-1 relative flex flex-col">
-        <!-- Background Vertical Grid Lines (9등급제 1~9 or 5등급제 비율 경계선) -->
+        <!-- Background Vertical Grid Lines (등급 구간 경계선 + 중앙 보조선) -->
         <div class="grid-lines-overlay absolute inset-0 pointer-events-none">
-          <template v-if="targetGradeSystem === '5'">
-            <div
-              v-for="pct in FIVE_GRADE_DIVIDERS"
-              :key="`vline5-${pct}`"
-              class="v-line"
-              :style="{ left: `${pct}%` }"
-            ></div>
-            <div
-              v-for="mid in FIVE_GRADE_MIDPOINTS"
-              :key="`half5-${mid}`"
-              class="v-line-half"
-              :style="{ left: `${mid}%` }"
-            ></div>
-          </template>
-          <template v-else>
-            <!-- Main integer vertical lines (1 to 9) -->
-            <div
-              v-for="num in [1, 2, 3, 4, 5, 6, 7, 8, 9]"
-              :key="`vline-${num}`"
-              class="v-line"
-              :style="{ left: `${((num - 1) / 8) * 100}%` }"
-            ></div>
-
-            <!-- Half lines (1.5, 2.5, ... 8.5) -->
-            <div
-              v-for="half in [1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5, 8.5]"
-              :key="`half-${half}`"
-              class="v-line-half"
-              :style="{ left: `${((half - 1) / 8) * 100}%` }"
-            ></div>
-          </template>
+          <div
+            v-for="pct in activeGradeDividers"
+            :key="`vline-${targetGradeSystem}-${pct}`"
+            class="v-line"
+            :style="{ left: `${pct}%` }"
+          ></div>
+          <div
+            v-for="mid in activeGradeMidpoints"
+            :key="`half-${targetGradeSystem}-${mid}`"
+            class="v-line-half"
+            :style="{ left: `${mid}%` }"
+          ></div>
         </div>
 
         <!-- 20 University Data Rows -->
@@ -156,6 +124,9 @@
 import { computed } from 'vue'
 import { maskName } from '../../composables/useStatData'
 import {
+  NINE_GRADE_BANDS,
+  NINE_GRADE_DIVIDERS,
+  NINE_GRADE_MIDPOINTS,
   FIVE_GRADE_BANDS,
   FIVE_GRADE_DIVIDERS,
   FIVE_GRADE_MIDPOINTS,
@@ -199,6 +170,16 @@ const props = defineProps({
 })
 
 const emit = defineEmits(['point-hover', 'univ-hover'])
+
+const activeGradeBands = computed(() =>
+  props.targetGradeSystem === '5' ? FIVE_GRADE_BANDS : NINE_GRADE_BANDS
+)
+const activeGradeDividers = computed(() =>
+  props.targetGradeSystem === '5' ? FIVE_GRADE_DIVIDERS : NINE_GRADE_DIVIDERS
+)
+const activeGradeMidpoints = computed(() =>
+  props.targetGradeSystem === '5' ? FIVE_GRADE_MIDPOINTS : NINE_GRADE_MIDPOINTS
+)
 
 // Always pad universities to exactly 20 rows to keep identical page proportions
 const paddedUniversities = computed(() => {
@@ -449,9 +430,9 @@ function handleUnivMouseLeave() {
   font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", "Pretendard", sans-serif;
 }
 
-/* Header Row with 1 ~ 9 Axis numbers */
+/* Header Row with Grade Band Labels */
 .grid-header-row {
-  height: 26px;
+  height: 28px;
   margin-bottom: 2px;
 }
 
@@ -464,27 +445,12 @@ function handleUnivMouseLeave() {
   overflow: visible;
 }
 
-.axis-num-label {
-  position: absolute;
-  bottom: 2px;
-  transform: translateX(-50%);
-  font-size: 11px;
-  font-weight: 700;
-  color: #1e293b;
-  line-height: 1;
-}
-
-.axis-num-label.axis-num-first {
-  transform: translateX(0%);
-}
-
-.axis-num-label.axis-num-last {
-  transform: translateX(-100%);
-}
-
 .axis-band-label {
   position: absolute;
   bottom: 2px;
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
   text-align: center;
   font-size: 10.5px;
   font-weight: 800;
@@ -496,15 +462,26 @@ function handleUnivMouseLeave() {
   box-sizing: border-box;
 }
 
+.axis-band-label.is-narrow-band {
+  flex-direction: column;
+  align-items: center;
+  font-size: 9.5px;
+  line-height: 1.05;
+  padding: 0 1px;
+}
+
 .axis-band-divider {
   border-right: 1px solid #cbd5e1;
 }
 
 .axis-band-ratio {
-  margin-left: 2px;
   font-size: 9.5px;
   font-weight: 600;
   color: #64748b;
+}
+
+.axis-band-label.is-narrow-band .axis-band-ratio {
+  font-size: 8.5px;
 }
 
 /* Outer Chart Box */

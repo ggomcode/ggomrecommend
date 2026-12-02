@@ -1417,22 +1417,29 @@ export const RollbookModel = {
   },
 
   /**
-   * 재업로드 파일(entries)의 대상 반·월 기준으로 기존 출결기록(overridesMap) 중 파일에 없는 삭제 대상 산출
+   * 재업로드 파일(entries)의 대상 반·파일별 일자 구간(첫날~마지막 날) 기준으로 기존 출결기록(overridesMap) 중 파일에 없는 삭제 대상 산출
    */
   findCsvSyncDeleteTargets(entries = [], overridesMap = null, targetBan = 1, allStudents = [], monthFilter = 'ALL') {
     const matchedEntries = (entries || []).filter(e =>
-      e.matched && e.studentId && (monthFilter === 'ALL' || e.month === monthFilter)
+      e.matched && e.studentId && e.date && (monthFilter === 'ALL' || e.month === monthFilter)
     );
-    const targetMonths = monthFilter !== 'ALL'
-      ? new Set([monthFilter])
-      : new Set(matchedEntries.map(e => e.month).filter(Boolean));
 
-    if (!overridesMap || targetMonths.size === 0) {
+    if (!overridesMap || matchedEntries.length === 0) {
       return { staleRecords: [], groupedSummary: [] };
     }
 
+    const sourceRangeMap = new Map();
     const uploadedKeySet = new Set();
     matchedEntries.forEach(entry => {
+      const srcKey = String(entry.source || '__default__');
+      const range = sourceRangeMap.get(srcKey);
+      if (!range) {
+        sourceRangeMap.set(srcKey, [entry.date, entry.date]);
+      } else {
+        if (entry.date < range[0]) range[0] = entry.date;
+        if (entry.date > range[1]) range[1] = entry.date;
+      }
+
       (entry.periods || []).forEach(p => {
         uploadedKeySet.add(`${entry.date}_${p}_${entry.studentId}`);
       });
@@ -1440,6 +1447,7 @@ export const RollbookModel = {
         uploadedKeySet.add(`${entry.date}_구분_${entry.studentId}`);
       }
     });
+    const sourceRanges = Array.from(sourceRangeMap.values());
 
     const banStudentMap = new Map();
     (allStudents || []).forEach(s => {
@@ -1452,8 +1460,9 @@ export const RollbookModel = {
     for (const [key, rec] of overridesMap.entries()) {
       if (!rec) continue;
       const recDate = String(rec.date || '').trim();
-      const recMonth = recDate.slice(0, 7);
-      if (!targetMonths.has(recMonth)) continue;
+      if (!recDate) continue;
+      if (monthFilter !== 'ALL' && recDate.slice(0, 7) !== monthFilter) continue;
+      if (!sourceRanges.some(([minD, maxD]) => recDate >= minD && recDate <= maxD)) continue;
 
       const sid = String(rec.studentId || '').trim();
       const st = banStudentMap.get(sid);
