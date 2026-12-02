@@ -206,7 +206,7 @@
       <div class="flex-1 min-h-0 flex flex-col overflow-y-auto" style="scrollbar-gutter: stable;">
         <div class="max-w-7xl w-full mx-auto p-4 sm:p-6 lg:p-8">
           <!-- 1. 구글 시트 탭 데이터 실시간 로딩 중 -->
-          <div v-if="isLoadingYearData && currentTab !== 'csatTarget' && currentTab !== 'grade2Analysis' && currentTab !== 'grade1Analysis' && currentTab !== 'preExamineeStrategy'" class="flex flex-col items-center justify-center py-24 text-center">
+          <div v-if="(isLoadingYearData || !hasLoadedYearData) && currentTab !== 'csatTarget' && currentTab !== 'grade2Analysis' && currentTab !== 'grade1Analysis' && currentTab !== 'preExamineeStrategy'" class="flex flex-col items-center justify-center py-24 text-center">
             <div class="w-14 h-14 rounded-2xl bg-indigo-50 border border-indigo-200/60 flex items-center justify-center mb-4 text-indigo-600 shadow-sm">
               <svg class="animate-spin w-7 h-7" fill="none" viewBox="0 0 24 24">
                 <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
@@ -336,8 +336,11 @@ const {
   selectedAcademicYear, 
   applications, 
   isLoadingYearData, 
+  hasLoadedYearData,
   yearDataError, 
   reloadCurrentYear,
+  ensureStatDataInitialized,
+  resetStatSessionData,
   setAcademicYear
 } = useStatData()
 
@@ -357,6 +360,7 @@ async function checkRuralSheetConfig() {
 }
 
 onMounted(() => {
+  ensureStatDataInitialized()
   checkRuralSheetConfig()
 })
 
@@ -456,6 +460,7 @@ function goToPortal() {
 
 function lockAndExit() {
   clearStatSessionPassword()
+  resetStatSessionData()
   if (auth.isGuest) {
     handleGuestExit()
     return
@@ -465,12 +470,14 @@ function lockAndExit() {
 
 async function handleGuestExit() {
   clearStatSessionPassword()
+  resetStatSessionData()
   await auth.logout()
   router.push('/login')
 }
 
 async function handleLogout() {
   clearStatSessionPassword()
+  resetStatSessionData()
   await auth.logout()
   router.push('/login')
 }

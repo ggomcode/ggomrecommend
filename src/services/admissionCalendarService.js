@@ -32,36 +32,56 @@ export function extractSheetId(input) {
 }
 
 /**
- * 관리자 설정된 시트 ID 조회 (DB -> localStorage)
- * @param {boolean} allowDefault - 커스텀 설정이 없을 때 반환 여부 (하드코딩 제거로 미등록 시 빈 문자열 반환)
+ * 관리자 설정 시트 ID 등록 여부를 DB에서 명시적으로 확인
+ * - DB 조회 오류 발생 시 미설정으로 오인하지 않고 예외(또는 로컬 캐시 사용)로 처리
  */
-export async function getAdmissionSheetId(allowDefault = false) {
+export async function checkAdmissionSheetStatus() {
   const localVal = localStorage.getItem('pcm_admission_sheet_id')
   const cleanLocal = extractSheetId(localVal)
-  if (!supabase) return cleanLocal || ''
+  if (!supabase) {
+    return { configured: !!cleanLocal, sheetId: cleanLocal || '', confirmed: true }
+  }
 
   try {
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from('config')
       .select('value')
       .eq('key', 'admission_calendar_sheet_id')
       .maybeSingle()
 
+    if (error) throw error
+
     if (data && data.value) {
       const clean = extractSheetId(data.value)
       if (clean) {
         localStorage.setItem('pcm_admission_sheet_id', clean)
-        return clean
+        return { configured: true, sheetId: clean, confirmed: true }
       }
-    } else if (data && !data.value) {
-      localStorage.removeItem('pcm_admission_sheet_id')
-      return ''
     }
-  } catch (e) {
-    console.warn('Failed to load admission_calendar_sheet_id from DB:', e)
-  }
 
-  return cleanLocal || ''
+    // DB 정상 응답으로 미등록/공란이 확인된 경우에만 미설정 반환
+    localStorage.removeItem('pcm_admission_sheet_id')
+    return { configured: false, sheetId: '', confirmed: true }
+  } catch (e) {
+    console.warn('Failed to verify admission_calendar_sheet_id from DB:', e)
+    if (cleanLocal) {
+      return { configured: true, sheetId: cleanLocal, confirmed: false }
+    }
+    throw new Error('구글 스프레드시트 설정 여부를 확인하지 못했습니다. 네트워크 상태를 확인한 뒤 다시 시도해 주세요.')
+  }
+}
+
+/**
+ * 관리자 설정된 시트 ID 조회 (DB -> localStorage)
+ * @param {boolean} allowDefault - 커스텀 설정이 없을 때 반환 여부 (하드코딩 제거로 미등록 시 빈 문자열 반환)
+ */
+export async function getAdmissionSheetId(allowDefault = false) {
+  try {
+    const status = await checkAdmissionSheetStatus()
+    return status.sheetId || ''
+  } catch {
+    return extractSheetId(localStorage.getItem('pcm_admission_sheet_id')) || ''
+  }
 }
 
 /**
@@ -282,10 +302,33 @@ const FALLBACK_MAJOR_SCHEDULE = [
   { group: '공통', title: '추가모집 원서접수 및 전형', startDate: '2027-02-19', endDate: '2027-02-26', time: '', note: '' },
 ]
 
+export function getCachedAdmissionCalendarData() {
+  try {
+    const cachedData = localStorage.getItem(CACHE_KEY)
+    const cachedTime = localStorage.getItem(CACHE_TIME_KEY)
+    if (cachedData && cachedTime) {
+      const age = Date.now() - parseInt(cachedTime, 10)
+      if (age < CACHE_TTL_MS) {
+        const parsed = JSON.parse(cachedData)
+        if (
+          parsed &&
+          parsed.academicByDate && Object.keys(parsed.academicByDate).length > 0 &&
+          parsed.fourYearByDate && Object.keys(parsed.fourYearByDate).length > 0
+        ) {
+          return parsed
+        }
+      }
+    }
+  } catch {
+    // ignore error
+  }
+  return null
+}
+
 /**
  * 전체 5개 시트 데이터 통합 조회 및 가공
  */
-export async function fetchAdmissionCalendarData({ forceRefresh = false } = {}) {
+export async function fetchAdmissionCalendarData({ forceRefresh = false, sheetId: knownSheetId = null } = {}) {
   // 이전 버전의 깨지거나 빈 캐시 완벽 제거
   try {
     ['pcm_admission_calendar_cache_v5', 'pcm_admission_calendar_cache_time_v5',
@@ -297,28 +340,11 @@ export async function fetchAdmissionCalendarData({ forceRefresh = false } = {}) 
 
   // 1. 캐시 확인 (유효 데이터 존재 여부 엄격 검증)
   if (!forceRefresh) {
-    const cachedData = localStorage.getItem(CACHE_KEY)
-    const cachedTime = localStorage.getItem(CACHE_TIME_KEY)
-    if (cachedData && cachedTime) {
-      const age = Date.now() - parseInt(cachedTime, 10)
-      if (age < CACHE_TTL_MS) {
-        try {
-          const parsed = JSON.parse(cachedData)
-          if (
-            parsed &&
-            parsed.academicByDate && Object.keys(parsed.academicByDate).length > 0 &&
-            parsed.fourYearByDate && Object.keys(parsed.fourYearByDate).length > 0
-          ) {
-            return parsed
-          }
-        } catch {
-          // ignore error
-        }
-      }
-    }
+    const cached = getCachedAdmissionCalendarData()
+    if (cached) return cached
   }
 
-  const rawSheetId = await getAdmissionSheetId()
+  const rawSheetId = knownSheetId || await getAdmissionSheetId()
   const sheetId = extractSheetId(rawSheetId)
   if (!sheetId) {
     // 관리자 설정에서 시트 ID를 반드시 입력해야 동작하며, 미등록 시 기본 데이터 자동 실행 안 함

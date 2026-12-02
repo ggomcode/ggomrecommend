@@ -464,6 +464,7 @@ import { useStatData } from '../../composables/useStatData'
 const auth = useAuthStore()
 import { schoolName } from '../../../utils/schoolConfig'
 import { calculateSatamRunStats } from '../../utils/satamRunCalculator'
+import { isMedicalDept } from '../../utils/medicalDept'
 
 const { officialStats, applications, selectedAcademicYear, schoolMinScoreStats, mockExamRecords } = useStatData()
 
@@ -518,7 +519,7 @@ const targetGroupStats = computed(() => {
   const nationalKeywords = ['강원대', '경북대', '경상국립대', '부산대', '전남대', '전북대', '제주대', '충남대', '충북대']
   
   const topTierCount = apps.filter(a => topTierKeywords.some(k => a.univName?.includes(k))).length
-  const medicalApps = apps.filter(a => /의예|치의|한의|수의|약학/.test(a.dept || ''))
+  const medicalApps = apps.filter(a => isMedicalDept(a.dept))
   const nationalCount = apps.filter(a => nationalKeywords.some(k => a.univName?.includes(k))).length
   const recApps = apps.filter(a => a.isRecommendation)
   const recStudents = new Set(recApps.map(a => a.studentKey)).size

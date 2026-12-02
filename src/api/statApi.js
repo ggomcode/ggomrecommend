@@ -2,6 +2,7 @@ import { ref } from 'vue'
 import { supabase } from '../utils/supabaseClient'
 import * as XLSX from 'xlsx'
 import CryptoJS from 'crypto-js'
+import { isMedicalDept } from '../stat/utils/medicalDept.js'
 
 export const latestSheetSyncedAt = ref('')
 
@@ -596,6 +597,8 @@ export function parseKcueRows(csvText, customPassword = null) {
   }
 
   const result = []
+  let encryptedRowCount = 0
+  let decryptedSuccessCount = 0
 
   for (let i = 1; i < rows.length; i++) {
     const r = rows[i]
@@ -606,11 +609,15 @@ export function parseKcueRows(csvText, customPassword = null) {
     if (isEncrypted) {
       const cipherText = String(r[encColIdx] || '').trim()
       if (!cipherText) continue
+      if (cipherText.startsWith('U2FsdGVkX1')) {
+        encryptedRowCount++
+      }
       
       const decryptedStr = decryptAES(cipherText, password)
       if (decryptedStr) {
         try {
           rowData = JSON.parse(decryptedStr)
+          decryptedSuccessCount++
         } catch (e) {
           console.warn(`[statApi] ${i}행 JSON 파싱 실패:`, e)
         }
@@ -941,6 +948,16 @@ export function parseKcueRows(csvText, customPassword = null) {
     })
   }
 
+  if (isEncrypted && encryptedRowCount > 0 && decryptedSuccessCount === 0) {
+    const decryptErr = new Error(
+      password
+        ? '통계 시트 복호화 비밀번호가 일치하지 않거나 데이터가 손상되었습니다.'
+        : '통계 시트 복호화 비밀번호가 설정되지 않았습니다.'
+    )
+    decryptErr.code = 'STAT_DECRYPT_FAILED'
+    throw decryptErr
+  }
+
   return result
 }
 
@@ -950,9 +967,11 @@ export function parseKcueRows(csvText, customPassword = null) {
  * @param {string} year 예: '2026', '2027'
  * @param {string} type 예: '수시', '정시'
  * @param {string|null} customPassword
+ * @param {{ throwOnError?: boolean }} options
  */
-export async function fetchAndParseKcueYearData(sheetId, year, type = '수시', customPassword = null) {
+export async function fetchAndParseKcueYearData(sheetId, year, type = '수시', customPassword = null, options = {}) {
   const tabName = getKcueTabName(year, type)
+  const { throwOnError = false } = options || {}
   
   // 실제 구글 스프레드시트에 존재하는 탭 목록 확인 (XLSX 목록이 확보된 경우에만 필터링)
   const actualTabs = await getActualGoogleSheetTabs(sheetId)
@@ -966,6 +985,9 @@ export async function fetchAndParseKcueYearData(sheetId, year, type = '수시', 
     return parseKcueRows(csv, customPassword)
   } catch (err) {
     console.warn(`[statApi] '${tabName}' 탭 로드 실패:`, err)
+    if (throwOnError) {
+      throw err
+    }
     return []
   }
 }
@@ -2328,8 +2350,7 @@ export function determineGradeBand(univName, dept, admissionType, initialRate = 
   if (a.includes('논술')) return 'essay'
 
   // 2) 의치한약수 계열은 무조건 1~2등급 최상위권
-  const isMed = ['의예', '의학', '치의', '한의', '약학', '제약', '수의'].some(m => d.includes(m) || u.includes(m))
-  if (isMed) return '1_2'
+  if (isMedicalDept(d)) return '1_2'
 
   // 3) 최상위권 대학 (SKY, 서성한, 이화, 카이스트, 포스텍, 과학기술원)
   const isSkyTop = [

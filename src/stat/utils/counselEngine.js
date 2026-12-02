@@ -12,6 +12,7 @@
 
 import { parseCsatRequirement, evaluateCsatRequirement } from './csatMinScoreEvaluator.js'
 import { maskName, MASK_MODES } from '../composables/useStatData.js'
+import { isMedicalDept } from './medicalDept.js'
 
 /**
  * 1. 학생의 모의고사 성적을 바탕으로 정시 지원 가능 대학 라인(정시 기대선) 산출
@@ -382,7 +383,7 @@ export function getHistoricalPassCut(card, allApplications = []) {
   // 2) 전국 주요 대학 및 전형별 표준 70% 컷 벤치마크 사전
   let baseCut = 4.20 // 기본 경기권 4년제 기준선
 
-  if (/의예|의학|치의|한의|약학|수의/.test(dName) || /의학|의예/.test(uName)) {
+  if (isMedicalDept(dName)) {
     baseCut = 1.15
   } else if (/서울대/.test(uName)) {
     baseCut = /지균|지역균형/.test(aType) ? 1.18 : 1.35
@@ -814,7 +815,7 @@ export function calculateCsatAndSatamOptimization(cards = [], mockRecord = null,
   cards.forEach(card => {
     const reqText = String(card.minScoreReq || '')
     const isScienceMandatory = /과탐\s*(?:필수|2과목|2개)/.test(reqText) || 
-      (/의예|의학|약학|치의|수의/.test(String(card.dept || '')) && /과탐/.test(reqText))
+      (isMedicalDept(card.dept) && /과탐/.test(reqText))
 
     if (isSatamTaker && isScienceMandatory) {
       killerErrors.push(`[${card.univName} ${card.dept}] 사탐 응시자 지원 불가 (과탐 필수 지정 대학으로 100% 수능최저 미달)`)

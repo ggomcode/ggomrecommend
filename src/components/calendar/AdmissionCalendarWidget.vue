@@ -2,7 +2,7 @@
   <div class="w-full space-y-8 no-print text-slate-800">
 
     <!-- 0. 대입 일정 섹션 상단 헤더 -->
-    <div class="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white rounded-3xl p-5 sm:p-6 shadow-xl relative overflow-hidden border border-slate-700/50">
+    <div class="bg-linear-to-r from-slate-900 via-indigo-950 to-slate-900 text-white rounded-3xl p-5 sm:p-6 shadow-xl relative overflow-hidden border border-slate-700/50">
       <!-- 배경 장식 글로우 -->
       <div class="absolute -top-24 -right-24 w-80 h-80 rounded-full bg-blue-500/20 blur-3xl pointer-events-none"></div>
       <div class="absolute -bottom-24 -left-24 w-80 h-80 rounded-full bg-emerald-500/20 blur-3xl pointer-events-none"></div>
@@ -14,9 +14,44 @@
       </div>
     </div>
 
-    <!-- 0-0. 대입 일정 구글 시트 ID 미등록 안내 배너 -->
+    <!-- 0-0-1. 구글 시트 ID 확인 및 데이터 로딩 스피너 -->
     <div
-      v-if="isUnconfigured"
+      v-if="loading && (!rawData || isUnconfigured)"
+      class="bg-white border border-slate-200 rounded-3xl p-10 text-center shadow-sm flex flex-col items-center justify-center space-y-3"
+    >
+      <div class="w-11 h-11 border-4 border-indigo-200 border-t-indigo-600 rounded-full animate-spin"></div>
+      <h3 class="text-base sm:text-lg font-black text-slate-800 tracking-tight m-0">
+        {{ loadingPhase === 'loading_sheets' ? '2027 대입·학사 일정 구글 스프레드시트를 불러오는 중입니다...' : '구글 스프레드시트 연동 설정을 확인하는 중입니다...' }}
+      </h3>
+      <p class="text-xs sm:text-sm text-slate-500 max-w-md mx-auto leading-relaxed m-0">
+        {{ loadingPhase === 'loading_sheets'
+          ? '시트 ID 확인이 완료되어 5개 일정 탭을 순차적으로 읽어오고 있습니다. 완료될 때까지 잠시만 기다려 주세요.'
+          : '등록된 구글 스프레드시트 ID를 확인하고 있습니다. 잠시만 기다려 주세요.' }}
+      </p>
+    </div>
+
+    <!-- 0-0-2. 데이터 로딩 오류 안내 -->
+    <div
+      v-else-if="loadError && !rawData"
+      class="bg-rose-50 border border-rose-200 rounded-3xl p-8 text-center text-rose-900 shadow-sm space-y-3"
+    >
+      <div class="text-4xl">⚠️</div>
+      <h3 class="text-lg font-black tracking-tight m-0">대입 일정 데이터를 불러오지 못했습니다</h3>
+      <p class="text-xs sm:text-sm text-rose-700 max-w-xl mx-auto leading-relaxed m-0">
+        {{ loadError }}
+      </p>
+      <button
+        type="button"
+        @click="refreshData(true)"
+        class="px-4 py-2 rounded-xl text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 border-none cursor-pointer shadow-xs transition-colors"
+      >
+        🔄 다시 시도
+      </button>
+    </div>
+
+    <!-- 0-0. 대입 일정 구글 시트 ID 미등록 안내 배너 (ID 미설정이 확실히 확인된 경우에만 표시) -->
+    <div
+      v-else-if="isUnconfigured"
       class="bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded-3xl p-8 text-center text-amber-900 dark:text-amber-200 shadow-sm space-y-3"
     >
       <div class="text-4xl">📅</div>
@@ -56,7 +91,7 @@
             <select
               v-model="selectedClass"
               @change="handleClassChange"
-              class="px-2.5 py-1.5 rounded-xl text-xs font-bold text-slate-800 bg-slate-50 hover:bg-slate-100 border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer"
+              class="min-w-35 sm:min-w-40 px-3 py-1.5 rounded-xl text-xs font-bold text-slate-800 bg-slate-50 hover:bg-slate-100 border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer"
             >
               <option value="ALL">전체 학급</option>
               <option v-for="cls in availableClasses" :key="cls" :value="cls">
@@ -71,7 +106,7 @@
             <label class="text-xs font-bold text-slate-600 shrink-0">학생:</label>
             <select
               v-model="selectedStudentId"
-              class="px-2.5 py-1.5 rounded-xl text-xs font-bold text-slate-800 bg-slate-50 hover:bg-slate-100 border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer min-w-[130px]"
+              class="px-2.5 py-1.5 rounded-xl text-xs font-bold text-slate-800 bg-slate-50 hover:bg-slate-100 border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer min-w-32.5"
             >
               <option value="ALL">전체 학생</option>
               <option v-for="st in filteredStudentsForDropdown" :key="st.id" :value="st.id">
@@ -127,7 +162,7 @@
         </div>
 
         <!-- 오늘 일정 목록 -->
-        <div class="flex-1 space-y-3 overflow-y-auto max-h-[360px] pr-1">
+        <div class="flex-1 space-y-3 overflow-y-auto max-h-90 pr-1">
           <!-- 0) 오늘의 학교 학사일정 -->
           <div v-if="todayAcademic.length > 0" class="space-y-1.5">
             <p class="text-[11px] font-bold text-sky-700 m-0 flex items-center gap-1">
@@ -328,7 +363,7 @@
         </div>
 
         <!-- 주요 입시일정 전체 리스트 (스크롤) -->
-        <div class="flex-1 space-y-2.5 overflow-y-auto max-h-[360px] pr-1.5">
+        <div class="flex-1 space-y-2.5 overflow-y-auto max-h-90 pr-1.5">
           <div
             v-for="ev in filteredMajorScheduleList"
             :key="ev.id"
@@ -420,7 +455,7 @@
               >
                 ‹
               </button>
-              <h3 class="text-center min-w-[70px] sm:min-w-[80px] m-0 px-1.5 leading-tight flex flex-col items-center justify-center">
+              <h3 class="text-center min-w-17.5 sm:min-w-20 m-0 px-1.5 leading-tight flex flex-col items-center justify-center">
                 <span class="text-xs sm:text-sm font-bold text-slate-500 tracking-tight leading-none mb-1">{{ currentYear }}년</span>
                 <span class="text-lg sm:text-2xl font-black text-slate-900 leading-none">{{ currentMonth }}월</span>
               </h3>
@@ -470,14 +505,14 @@
               :key="qm.key"
               @click="setYearMonth(qm.year, qm.month)"
               :class="[
-                'w-full h-[42px] px-1 py-1 rounded-xl text-xs font-bold transition-all cursor-pointer border flex flex-col items-center justify-center text-center',
+                'w-full h-10.5 px-1 py-1 rounded-xl text-xs font-bold transition-all cursor-pointer border flex flex-col items-center justify-center text-center',
                 currentYear === qm.year && currentMonth === qm.month
                   ? 'bg-slate-900 text-white border-slate-900 shadow-md ring-2 ring-slate-900/20'
                   : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200 hover:border-slate-300'
               ]"
             >
               <span class="font-extrabold text-[11px] sm:text-xs leading-none whitespace-nowrap">{{ qm.label }}</span>
-              <span class="text-[10px] opacity-70 whitespace-nowrap min-h-[14px] mt-0.5 flex items-center justify-center">
+              <span class="text-[10px] opacity-70 whitespace-nowrap min-h-3.5 mt-0.5 flex items-center justify-center">
                 {{ qm.desc || '\u00A0' }}
               </span>
             </button>
@@ -514,7 +549,7 @@
           style="min-height: 232px;"
         >
           <!-- [Row 0] 날짜 번호 + 마감 배지 (고정 높이 22px) -->
-          <div class="h-[22px] flex items-center justify-between mb-1 shrink-0 px-0.5">
+          <div class="h-5.5 flex items-center justify-between mb-1 shrink-0 px-0.5">
             <div class="flex items-center gap-1.5">
               <span
                 :class="[
@@ -548,7 +583,7 @@
           </div>
 
           <!-- ── 1-A. 학사일정 1행 (고정 높이 20px) ── -->
-          <div class="h-[20px] mb-1 shrink-0 flex items-center overflow-hidden">
+          <div class="h-5 mb-1 shrink-0 flex items-center overflow-hidden">
             <div
               v-if="cell.academicLines && cell.academicLines[0]"
               class="w-full h-full py-0.5 px-1.5 rounded text-[10px] sm:text-[11px] font-bold truncate flex items-center gap-1 border shadow-2xs"
@@ -562,7 +597,7 @@
           </div>
 
           <!-- ── 1-B. 학사일정 2행 (고정 높이 20px) ── -->
-          <div class="h-[20px] mb-1 shrink-0 flex items-center overflow-hidden">
+          <div class="h-5 mb-1 shrink-0 flex items-center overflow-hidden">
             <div
               v-if="cell.academicLines && cell.academicLines[1]"
               class="w-full h-full py-0.5 px-1.5 rounded text-[10px] sm:text-[11px] font-bold truncate flex items-center gap-1 border shadow-2xs"
@@ -576,7 +611,7 @@
           </div>
 
           <!-- ── 1-C. 학사일정 3행 (고정 높이 20px) ── -->
-          <div class="h-[20px] mb-1 shrink-0 flex items-center overflow-hidden">
+          <div class="h-5 mb-1 shrink-0 flex items-center overflow-hidden">
             <div
               v-if="cell.academicLines && cell.academicLines[2]"
               class="w-full h-full py-0.5 px-1.5 rounded text-[10px] sm:text-[11px] font-bold truncate flex items-center gap-1 border shadow-2xs"
@@ -593,13 +628,13 @@
           </div>
 
           <!-- ── 2. 주요일정 트랙 (항상 두 번째 줄, 고정 높이 22px) ── -->
-          <div class="h-[22px] mb-1 shrink-0 flex items-center overflow-hidden">
+          <div class="h-5.5 mb-1 shrink-0 flex items-center overflow-hidden">
             <template v-if="cell.majorRange">
-              <!-- 시작일 또는 마감일: 텍스트 배지 (h-[20px]) -->
+              <!-- 시작일 또는 마감일: 텍스트 배지 (h-5) -->
               <div
                 v-if="cell.majorRange.isStart || cell.majorRange.isEnd"
                 :class="[
-                  'w-full h-[20px] px-1.5 text-[10px] sm:text-[11px] leading-tight font-extrabold flex items-center justify-between border shadow-2xs transition-all',
+                  'w-full h-5 px-1.5 text-[10px] sm:text-[11px] leading-tight font-extrabold flex items-center justify-between border shadow-2xs transition-all',
                   cell.majorRange.isStart ? 'rounded-l-md' : '',
                   cell.majorRange.isEnd ? 'rounded-r-md' : ''
                 ]"
@@ -627,7 +662,7 @@
                 :title="`${cell.majorRange.title} (${cell.majorRange.startDate} ~ ${cell.majorRange.endDate})`"
               >
                 <div
-                  class="w-full h-[10px] border-y transition-all hover:brightness-95"
+                  class="w-full h-2.5 border-y transition-all hover:brightness-95"
                   :style="{
                     backgroundColor: `${cell.majorRange.palette.bar}30`,
                     borderColor: cell.majorRange.palette.border
@@ -648,7 +683,7 @@
           </div>
 
           <!-- ── 3. 4년제일정 [실기] 트랙 (항상 세 번째 줄, 고정 높이 20px) ── -->
-          <div class="h-[20px] mb-1 shrink-0 flex items-center overflow-hidden">
+          <div class="h-5 mb-1 shrink-0 flex items-center overflow-hidden">
             <div
               v-if="cell.fourYearData && cell.fourYearData.practicalCount > 0"
               class="w-full h-full py-0.5 px-1.5 rounded-md text-[10px] font-bold bg-purple-50 hover:bg-purple-100 text-purple-900 border border-purple-200 truncate flex items-center justify-between"
@@ -663,7 +698,7 @@
           </div>
 
           <!-- ── 4. 4년제일정 [면접] 트랙 (항상 네 번째 줄, 고정 높이 20px) ── -->
-          <div class="h-[20px] mb-1 shrink-0 flex items-center overflow-hidden">
+          <div class="h-5 mb-1 shrink-0 flex items-center overflow-hidden">
             <div
               v-if="cell.fourYearData && cell.fourYearData.interviewCount > 0"
               class="w-full h-full py-0.5 px-1.5 rounded-md text-[10px] font-bold bg-indigo-50 hover:bg-indigo-100 text-indigo-900 border border-indigo-200 truncate flex items-center justify-between"
@@ -678,7 +713,7 @@
           </div>
 
           <!-- ── 5. 4년제일정 [기타/논술/합격] 트랙 (항상 다섯 번째 줄, 고정 높이 20px) ── -->
-          <div class="h-[20px] mb-1 shrink-0 flex items-center overflow-hidden">
+          <div class="h-5 mb-1 shrink-0 flex items-center overflow-hidden">
             <div
               v-if="cell.fourYearData && cell.fourYearData.otherCount > 0"
               class="w-full h-full py-0.5 px-1.5 rounded-md text-[10px] font-bold bg-fuchsia-50 hover:bg-fuchsia-100 text-fuchsia-900 border border-fuchsia-200 truncate flex items-center justify-between"
@@ -693,7 +728,7 @@
           </div>
 
           <!-- ── 6. 전문대일정 트랙 (항상 여섯 번째 줄, 고정 높이 22px) ── -->
-          <div class="h-[22px] shrink-0 flex items-center overflow-hidden">
+          <div class="h-5.5 shrink-0 flex items-center overflow-hidden">
             <div
               v-if="cell.juniorData && cell.juniorData.items.length > 0"
               class="w-full h-full py-0.5 px-1.5 rounded-md text-[10px] font-bold bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 truncate flex items-center justify-between"
@@ -1284,7 +1319,11 @@
 
 <script setup>
 import { ref, computed, onMounted } from 'vue'
-import { fetchAdmissionCalendarData } from '../../services/admissionCalendarService.js'
+import {
+  fetchAdmissionCalendarData,
+  checkAdmissionSheetStatus,
+  getCachedAdmissionCalendarData
+} from '../../services/admissionCalendarService.js'
 import defaultCalendarData from '../../data/admissionCalendarDefault.json'
 import { useAuthStore } from '../../stores/auth.js'
 import { supabase } from '../../utils/supabaseClient.js'
@@ -1300,9 +1339,11 @@ import {
 
 const auth = useAuthStore()
 
-const loading = ref(false)
+const loading = ref(true)
+const loadingPhase = ref('checking') // 'checking' | 'loading_sheets' | ''
+const loadError = ref('')
 const rawData = ref(null)
-const isUnconfigured = computed(() => !rawData.value || rawData.value.unconfigured === true)
+const isUnconfigured = computed(() => rawData.value?.unconfigured === true)
 
 // ── 학급 및 학생별 대입일정 맞춤 필터 상태 ────────────────────────
 const selectedClass = ref('ALL') // 'ALL' | 1 | 2 ... | 'GRAD'
@@ -1834,14 +1875,51 @@ const currentYearMonthLabel = computed(() => {
 
 // ── 데이터 로딩 ───────────────────────────────────────────────
 async function refreshData(force = false) {
+  loadError.value = ''
+
+  if (!force) {
+    const cached = getCachedAdmissionCalendarData()
+    if (cached) {
+      rawData.value = cached
+      loading.value = false
+      loadingPhase.value = ''
+      return
+    }
+  }
+
   loading.value = true
+  loadingPhase.value = 'checking'
   try {
-    const res = await fetchAdmissionCalendarData({ forceRefresh: force })
+    // 1) 구글 시트 ID 등록 여부만 먼저 빠르게 확인 (진짜 미설정 확인 시에만 안내 문구 표시)
+    const status = await checkAdmissionSheetStatus()
+    if (!status.configured || !status.sheetId) {
+      rawData.value = {
+        unconfigured: true,
+        majorList: [],
+        deadlineByDate: {},
+        fourYearByDate: {},
+        juniorByDate: {},
+        academicByDate: {},
+        academicEvents: [],
+        rangeEvents: [],
+        lastUpdated: null
+      }
+      return
+    }
+
+    // 2) 시트 ID 확인 완료 -> 로딩 원반 표시 후 실제 구글 스프레드시트 데이터 로드
+    loadingPhase.value = 'loading_sheets'
+    const res = await fetchAdmissionCalendarData({
+      forceRefresh: force,
+      sheetId: status.sheetId
+    })
     rawData.value = res
   } catch (err) {
     console.error('Admission data fetch failed:', err)
+    loadError.value = err?.message || '구글 스프레드시트 데이터를 불러오는 중 오류가 발생했습니다.'
   } finally {
     loading.value = false
+    loadingPhase.value = ''
   }
 }
 

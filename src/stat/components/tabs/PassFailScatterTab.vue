@@ -3,26 +3,23 @@
     <!-- Top Action & Filter Bar (Screen only) -->
     <div class="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/80 shadow-xs space-y-4 no-print">
       <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <!-- Title & Stats Summary -->
+        <!-- Title -->
         <div>
-          <div class="flex items-center gap-2">
+          <div class="flex flex-wrap items-center gap-2">
             <span class="text-xl">📈</span>
             <h2 class="text-base sm:text-lg font-black text-slate-900 m-0">
               대학별 대입 합불 산점도 (Scatter Plot)
             </h2>
             <span class="px-2 py-0.5 rounded-full text-xs font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
-              {{ selectedAcademicYear }}학년도
+              {{ chartYearBadgeLabel }}
+            </span>
+            <span
+              v-if="activeGradeSystem === '5'"
+              class="px-2 py-0.5 rounded-full text-xs font-bold bg-violet-50 text-violet-700 border border-violet-200"
+            >
+              5등급제 기준
             </span>
           </div>
-          <p class="text-xs text-slate-500 mt-1 m-0">
-            대학별 수시 지원 학생들의 내신 등급 분포 및 
-            <span class="inline-flex items-center gap-1 font-bold text-blue-600"><span class="w-2.5 h-2.5 rounded-full bg-blue-600 inline-block"></span> 합격</span> / 
-            <span class="inline-flex items-center gap-1 font-bold text-rose-500"><span class="font-black text-sm leading-none">✕</span> 불합격</span> 
-            결과 시각화 차트입니다.
-            <span class="inline-flex items-center gap-1 text-indigo-700 font-extrabold ml-1 bg-indigo-50 px-2 py-0.5 rounded-full border border-indigo-200">
-              💡 대학명 마우스 호버 시 1·2차 합격률 상세 분석
-            </span>
-          </p>
         </div>
 
         <!-- Print & Mode Controls -->
@@ -43,9 +40,35 @@
               :class="viewMode === 'all' ? 'bg-white text-indigo-700 shadow-2xs' : 'text-slate-600 hover:text-slate-900'"
               class="px-3 py-1.5 rounded-lg border-none cursor-pointer transition-all"
             >
-              📜 전체 174개 대학 연속
+              📜 전체 {{ filteredUnivNames.length || 174 }}개 대학 연속
             </button>
           </div>
+
+          <!-- 내신 등급제 변환 버튼 (2027 이하: 내신 5등급제 변환 / 2028 이상: 내신 9등급제 변환) -->
+          <button
+            type="button"
+            @click="toggleGradeSystemConversion"
+            :class="isGradeSystemConverted
+              ? 'bg-violet-600 text-white border-violet-600 shadow-xs hover:bg-violet-700'
+              : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'"
+            class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-bold cursor-pointer transition-all"
+          >
+            <span>{{ gradeToggleButtonLabel }}</span>
+          </button>
+
+          <!-- 최근 5개년 누적 버튼 -->
+          <button
+            type="button"
+            @click="toggleMultiYearCumulative"
+            :disabled="isLoadingMultiYear"
+            :class="isMultiYearCumulative
+              ? 'bg-blue-600 text-white border-blue-600 shadow-xs hover:bg-blue-700'
+              : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'"
+            class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-bold cursor-pointer transition-all disabled:opacity-60 disabled:cursor-wait"
+          >
+            <span v-if="isLoadingMultiYear" class="inline-block w-3 h-3 border-2 border-current border-t-transparent rounded-full animate-spin"></span>
+            <span>{{ isLoadingMultiYear ? '5개년 불러오는 중...' : '최근 5개년 누적' }}</span>
+          </button>
 
           <!-- Print / PDF Button -->
           <button
@@ -87,7 +110,7 @@
           <!-- Admission Type Filter -->
           <select
             v-model="filterAdmissionType"
-            class="bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 px-3 py-2 focus:outline-none"
+            class="min-w-30 sm:min-w-34 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 px-3 py-2 focus:outline-none"
           >
             <option value="ALL">전형 전체</option>
             <option value="교과">학생부교과</option>
@@ -132,7 +155,7 @@
         </div>
 
         <!-- Legend and Count Info -->
-        <div class="flex items-center gap-3 text-xs">
+        <div class="flex flex-wrap items-center gap-2 text-xs">
           <div class="flex items-center gap-2 bg-slate-50 px-3 py-1.5 rounded-xl border border-slate-200 text-slate-700">
             <span class="inline-flex items-center gap-1 font-bold text-blue-700" title="최종 합격 또는 등록">
               <span class="w-3 h-3 rounded-full bg-blue-600 inline-block"></span> 최종합격 {{ totalPassCount }}건
@@ -151,6 +174,23 @@
             </span>
             <span class="text-slate-300">|</span>
             <span class="text-slate-500">총 {{ totalPlotItemsCount }}건 ({{ filteredUnivNames.length }}개교)</span>
+          </div>
+
+          <!-- 5개년 연도별 색상 농도 범례 -->
+          <div
+            v-if="isMultiYearCumulative"
+            class="flex items-center gap-2 bg-blue-50/70 px-3 py-1.5 rounded-xl border border-blue-200/80 text-[11px] font-bold text-slate-700"
+            title="현재 학년도에서 멀어질수록 같은 톤에서 점점 옅어집니다"
+          >
+            <span class="text-slate-500">연도 농도:</span>
+            <span
+              v-for="yrItem in multiYearLegendItems"
+              :key="yrItem.year"
+              class="inline-flex items-center gap-1"
+            >
+              <span class="w-2.5 h-2.5 rounded-full inline-block" :style="{ backgroundColor: yrItem.color }"></span>
+              <span :class="yrItem.hasData ? 'text-slate-700' : 'text-slate-400 line-through'">{{ yrItem.year }}</span>
+            </span>
           </div>
         </div>
       </div>
@@ -220,16 +260,19 @@
           <!-- Page Header -->
           <div class="text-center pb-4 border-b border-slate-200 mb-4">
             <h1 class="text-xl sm:text-2xl font-black text-slate-900 tracking-tight m-0">
-              {{ selectedAcademicYear }}학년도 {{ displaySchoolName }} 대입 합불 산점도({{ currentPage }})
+              {{ chartYearBadgeLabel }} {{ displaySchoolName }} 대입 합불 산점도({{ currentPage }})
             </h1>
           </div>
 
           <!-- Scatter Chart Grid for this Page -->
           <ScatterPlotGrid 
             :universities="currentPageUnivs"
-            :applications="applications"
+            :applications="currentFilteredApplications"
             :isPrivacyMasked="isPrivacyMasked"
             :showStage1Pass="showStage1Pass"
+            :targetGradeSystem="activeGradeSystem"
+            :baseAcademicYear="String(selectedAcademicYear)"
+            :isMultiYearCumulative="isMultiYearCumulative"
             @point-hover="handlePointHover"
             @univ-hover="handleUnivHover"
           />
@@ -246,16 +289,19 @@
           <!-- Page Header -->
           <div class="text-center pb-4 border-b border-slate-200 mb-4">
             <h1 class="text-xl sm:text-2xl font-black text-slate-900 tracking-tight m-0">
-              {{ selectedAcademicYear }}학년도 {{ displaySchoolName }} 대입 합불 산점도({{ pageIdx + 1 }})
+              {{ chartYearBadgeLabel }} {{ displaySchoolName }} 대입 합불 산점도({{ pageIdx + 1 }})
             </h1>
           </div>
 
           <!-- Scatter Chart Grid for this Page -->
           <ScatterPlotGrid 
             :universities="pageUnivs"
-            :applications="applications"
+            :applications="currentFilteredApplications"
             :isPrivacyMasked="isPrivacyMasked"
             :showStage1Pass="showStage1Pass"
+            :targetGradeSystem="activeGradeSystem"
+            :baseAcademicYear="String(selectedAcademicYear)"
+            :isMultiYearCumulative="isMultiYearCumulative"
             @point-hover="handlePointHover"
             @univ-hover="handleUnivHover"
           />
@@ -263,7 +309,7 @@
       </template>
     </div>
 
-    <!-- Print ONLY Container: Renders ALL 9 pages sequentially with page-break-after: always for flawless A4 Landscape output -->
+    <!-- Print ONLY Container: Renders ALL pages sequentially with page-break-after: always for flawless A4 Landscape output -->
     <div class="print-only-container hidden">
       <div 
         v-for="(pageUnivs, pIdx) in chunkedAllPages" 
@@ -272,16 +318,19 @@
       >
         <div class="print-page-header">
           <h1 class="print-page-title">
-            {{ selectedAcademicYear }}학년도 {{ displaySchoolName }} 대입 합불 산점도({{ pIdx + 1 }})
+            {{ chartYearBadgeLabel }} {{ displaySchoolName }} 대입 합불 산점도({{ pIdx + 1 }})
           </h1>
         </div>
 
         <ScatterPlotGrid 
           :universities="pageUnivs"
-          :applications="applications"
+          :applications="currentFilteredApplications"
           :isPrintMode="true"
           :isPrivacyMasked="true"
           :showStage1Pass="showStage1Pass"
+          :targetGradeSystem="activeGradeSystem"
+          :baseAcademicYear="String(selectedAcademicYear)"
+          :isMultiYearCumulative="isMultiYearCumulative"
         />
       </div>
     </div>
@@ -294,10 +343,18 @@
         class="fixed z-50 pointer-events-none bg-slate-900 text-white rounded-xl p-3 shadow-2xl text-xs space-y-1.5 border border-slate-700 max-w-xs animate-in fade-in duration-100"
       >
         <div class="flex items-center justify-between gap-2 border-b border-slate-700/80 pb-1.5">
-          <span class="font-black text-sm text-amber-300">{{ hoveredPoint.univName }}</span>
+          <div class="flex items-center gap-1.5 min-w-0">
+            <span class="font-black text-sm text-amber-300 truncate">{{ hoveredPoint.univName }}</span>
+            <span
+              v-if="hoveredPoint.academicYear"
+              class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-slate-800 text-slate-300 border border-slate-700 shrink-0"
+            >
+              {{ hoveredPoint.academicYear }}
+            </span>
+          </div>
           <span 
             :class="[
-              'px-1.5 py-0.5 rounded text-[10px] font-black',
+              'px-1.5 py-0.5 rounded text-[10px] font-black shrink-0',
               hoveredPoint.isPass ? 'bg-blue-500 text-white' : (hoveredPoint.isStage1Pass ? 'bg-emerald-600 text-white' : 'bg-rose-500 text-white')
             ]"
           >
@@ -308,7 +365,13 @@
           <div><strong class="text-white">모집단위:</strong> {{ hoveredPoint.dept || '-' }}</div>
           <div><strong class="text-white">전형명:</strong> {{ hoveredPoint.admissionMajorType }} {{ hoveredPoint.admissionDetailType ? `(${hoveredPoint.admissionDetailType})` : '' }}</div>
           <div><strong class="text-white">학생:</strong> {{ hoveredPoint.studentName }} ({{ hoveredPoint.classNum }}반 {{ hoveredPoint.studentNum }}번)</div>
-          <div><strong class="text-white">내신등급:</strong> <span class="font-bold text-amber-300 text-xs">{{ hoveredPoint.grade }}등급</span></div>
+          <div>
+            <strong class="text-white">내신등급:</strong>
+            <span class="font-bold text-amber-300 text-xs ml-1">{{ hoveredPoint.grade }}등급</span>
+            <span v-if="hoveredPoint.wasConverted" class="text-[10px] text-slate-400 ml-1">
+              ({{ hoveredPoint.targetSystem }}등급제 환산 · 원내신 {{ hoveredPoint.rawGrade }}등급)
+            </span>
+          </div>
           <div v-if="hoveredPoint.stage1">
             <strong class="text-white">1단계:</strong> 
             <span :class="hoveredPoint.stage1.includes('합격') ? 'text-amber-300 font-bold' : 'text-slate-300'">
@@ -354,7 +417,7 @@
               {{ hoveredUnivData.stats.appliedFilterType }}
             </span>
             <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-indigo-500/20 text-indigo-300 border border-indigo-400/30">
-              {{ selectedAcademicYear }}학년도
+              {{ chartYearBadgeLabel }}
             </span>
           </div>
         </div>
@@ -450,17 +513,24 @@
 </template>
 
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { useAuthStore } from '../../../stores/auth'
 import { useData } from '../../composables/useStatData'
-
-const auth = useAuthStore()
 import { schoolName } from '../../../utils/schoolConfig'
 import ScatterPlotGrid from './ScatterPlotGrid.vue'
+import {
+  getDefaultGradeSystemForYear,
+  resolveScatterPointPosition,
+  MULTI_YEAR_COLOR_PALETTES
+} from '../../utils/gradeSystemConverter'
+
+const auth = useAuthStore()
 
 const { 
   applications, 
   selectedAcademicYear,
+  selectedScope,
+  loadPeriodData,
   isPrivacyMasked 
 } = useData()
 
@@ -477,7 +547,159 @@ const itemsPerPage = 20
 const univSearchQuery = ref('')
 const filterAdmissionType = ref('ALL') // ALL, 교과, 종합, 실기, 논술
 const filterResult = ref('ALL') // ALL, PASS, STAGE1, FAIL
-const showStage1Pass = ref(false) // 1차합격 후 불합격 사례를 주황색 원으로 표시하는 옵션
+const showStage1Pass = ref(false) // 1차합격 후 불합격 사례를 녹색 세모로 표시하는 옵션
+
+// 내신 등급제 변환 (2027 이하: 디폴트 9등급 + '내신 5등급제 변환' / 2028 이상: 디폴트 5등급 + '내신 9등급제 변환')
+const isGradeSystemConverted = ref(false)
+const defaultGradeSystem = computed(() => getDefaultGradeSystemForYear(selectedAcademicYear.value))
+const activeGradeSystem = computed(() => {
+  if (!isGradeSystemConverted.value) return defaultGradeSystem.value
+  return defaultGradeSystem.value === '9' ? '5' : '9'
+})
+const gradeToggleButtonLabel = computed(() => {
+  return defaultGradeSystem.value === '9' ? '내신 5등급제 변환' : '내신 9등급제 변환'
+})
+
+function toggleGradeSystemConversion() {
+  isGradeSystemConverted.value = !isGradeSystemConverted.value
+  currentPage.value = 1
+}
+
+// 최근 5개년 누적 모드
+const isMultiYearCumulative = ref(false)
+const isLoadingMultiYear = ref(false)
+const multiYearCache = ref({}) // { `${baseYear}_${scope}`: { years: string[], loadedYears: string[], apps: any[] } }
+
+const targetFiveYears = computed(() => {
+  const base = Number(selectedAcademicYear.value || 2027)
+  return [0, 1, 2, 3, 4].map(offset => String(base - offset))
+})
+
+async function fetchAppsForYearAndScope(yr, scope) {
+  if (scope === 'ALL') {
+    const [susi, jungsi] = await Promise.all([
+      loadPeriodData(yr, '수시').catch(() => []),
+      loadPeriodData(yr, '정시').catch(() => [])
+    ])
+    return [...(susi || []), ...(jungsi || [])]
+  }
+  if (scope.startsWith('JUNGSI')) {
+    return await loadPeriodData(yr, '정시').catch(() => [])
+  }
+  return await loadPeriodData(yr, '수시').catch(() => [])
+}
+
+async function ensureMultiYearLoaded(force = false) {
+  const baseYear = String(selectedAcademicYear.value || '2027')
+  const scope = String(selectedScope.value || 'SUSI_ALL')
+  const key = `${baseYear}_${scope}`
+  if (!force && multiYearCache.value[key]) {
+    return multiYearCache.value[key]
+  }
+
+  isLoadingMultiYear.value = true
+  try {
+    const years = targetFiveYears.value
+    const pastYears = years.slice(1)
+    const pastResults = await Promise.all(
+      pastYears.map(yr => fetchAppsForYearAndScope(yr, scope))
+    )
+
+    const merged = []
+    const loadedYears = []
+
+    const baseApps = applications.value || []
+    if (baseApps.length > 0) loadedYears.push(baseYear)
+    for (const app of baseApps) {
+      merged.push({ ...app, academicYear: baseYear })
+    }
+
+    pastYears.forEach((yr, idx) => {
+      const list = pastResults[idx] || []
+      if (list.length > 0) loadedYears.push(yr)
+      for (const app of list) {
+        merged.push({ ...app, academicYear: yr })
+      }
+    })
+
+    multiYearCache.value[key] = {
+      years,
+      loadedYears,
+      apps: merged
+    }
+    return multiYearCache.value[key]
+  } finally {
+    isLoadingMultiYear.value = false
+  }
+}
+
+async function toggleMultiYearCumulative() {
+  if (!isMultiYearCumulative.value) {
+    isMultiYearCumulative.value = true
+    currentPage.value = 1
+    await ensureMultiYearLoaded()
+  } else {
+    isMultiYearCumulative.value = false
+    currentPage.value = 1
+  }
+}
+
+watch(selectedAcademicYear, () => {
+  isGradeSystemConverted.value = false
+  currentPage.value = 1
+  if (isMultiYearCumulative.value) {
+    ensureMultiYearLoaded()
+  }
+})
+
+watch(selectedScope, () => {
+  currentPage.value = 1
+  if (isMultiYearCumulative.value) {
+    ensureMultiYearLoaded()
+  }
+})
+
+watch(applications, () => {
+  // 현재 연도 원자료가 새로고침된 경우 누적 캐시 무효화
+  multiYearCache.value = {}
+  if (isMultiYearCumulative.value) {
+    ensureMultiYearLoaded(true)
+  }
+})
+
+const currentMultiYearEntry = computed(() => {
+  const key = `${selectedAcademicYear.value}_${selectedScope.value}`
+  return multiYearCache.value[key] || null
+})
+
+const scatterSourceApplications = computed(() => {
+  const baseYear = String(selectedAcademicYear.value || '2027')
+  if (isMultiYearCumulative.value) {
+    if (currentMultiYearEntry.value?.apps?.length) {
+      return currentMultiYearEntry.value.apps
+    }
+  }
+  return (applications.value || []).map(app => ({ ...app, academicYear: baseYear }))
+})
+
+const multiYearLegendItems = computed(() => {
+  const loadedSet = new Set(currentMultiYearEntry.value?.loadedYears || [String(selectedAcademicYear.value)])
+  return targetFiveYears.value.map((yr, idx) => ({
+    year: yr,
+    color: MULTI_YEAR_COLOR_PALETTES.pass[idx] || MULTI_YEAR_COLOR_PALETTES.pass[4],
+    hasData: loadedSet.has(yr)
+  }))
+})
+
+const chartYearBadgeLabel = computed(() => {
+  if (!isMultiYearCumulative.value) {
+    return `${selectedAcademicYear.value}학년도`
+  }
+  const years = targetFiveYears.value
+  const oldest = years[years.length - 1]
+  const newest = years[0]
+  return `${oldest}~${newest}학년도 5개년 누적`
+})
 
 // Helper: Determine Pass, Stage 1 Pass, and Fail status
 function evaluateResult(app) {
@@ -512,10 +734,10 @@ function resetScatterFilters() {
   currentPage.value = 1
 }
 
-// 1. Gather all unique university names from current applications
+// 1. Gather all unique university names from current source applications
 const allUniversityNames = computed(() => {
   const set = new Set()
-  applications.value.forEach(app => {
+  scatterSourceApplications.value.forEach(app => {
     if (app.univName && app.univName.trim()) {
       set.add(app.univName.trim())
     }
@@ -534,21 +756,22 @@ const filteredUnivNames = computed(() => {
 
   // If type or result filter is active, only show universities that have matching applications
   if (filterAdmissionType.value !== 'ALL' || filterResult.value !== 'ALL') {
-    list = list.filter(u => {
-      return applications.value.some(app => {
-        if (app.univName !== u) return false
-        if (filterAdmissionType.value !== 'ALL') {
-          if (!app.admissionType || !app.admissionType.includes(filterAdmissionType.value)) return false
-        }
-        if (filterResult.value !== 'ALL') {
-          const res = evaluateResult(app)
-          if (filterResult.value === 'PASS' && !res.isFinalPass) return false
-          if (filterResult.value === 'STAGE1' && !res.isStage1PassFinalFail) return false
-          if (filterResult.value === 'FAIL' && !res.isFail) return false
-        }
-        return true
-      })
-    })
+    const univHasMatch = new Set()
+    for (const app of scatterSourceApplications.value) {
+      const uName = (app.univName || '').trim()
+      if (!uName) continue
+      if (filterAdmissionType.value !== 'ALL') {
+        if (!app.admissionType || !app.admissionType.includes(filterAdmissionType.value)) continue
+      }
+      if (filterResult.value !== 'ALL') {
+        const res = evaluateResult(app)
+        if (filterResult.value === 'PASS' && !res.isFinalPass) continue
+        if (filterResult.value === 'STAGE1' && !res.isStage1PassFinalFail) continue
+        if (filterResult.value === 'FAIL' && !res.isFail) continue
+      }
+      univHasMatch.add(uName)
+    }
+    list = list.filter(u => univHasMatch.has(u))
   }
 
   return list
@@ -589,8 +812,10 @@ function nextPage() {
 
 // Summary Statistics for current filtered view
 const currentFilteredApplications = computed(() => {
-  return applications.value.filter(app => {
-    if (!filteredUnivNames.value.includes(app.univName)) return false
+  const allowedUnivs = new Set(filteredUnivNames.value)
+  return scatterSourceApplications.value.filter(app => {
+    const uName = (app.univName || '').trim()
+    if (!allowedUnivs.has(uName)) return false
     if (filterAdmissionType.value !== 'ALL') {
       if (!app.admissionType || !app.admissionType.includes(filterAdmissionType.value)) return false
     }
@@ -633,7 +858,7 @@ function getUnivAdmissionStats(univName) {
   const uName = univName.trim()
 
   // 해당 대학의 지원 건 (전형 필터가 적용되어 있다면 해당 전형 기준)
-  const univApps = applications.value.filter(app => {
+  const univApps = scatterSourceApplications.value.filter(app => {
     if ((app.univName || '').trim() !== uName) return false
     if (filterAdmissionType.value !== 'ALL') {
       if (!app.admissionType || !app.admissionType.includes(filterAdmissionType.value)) return false
@@ -680,8 +905,9 @@ function getUnivAdmissionStats(univName) {
       }
       const rawGrade = app.allSubjectGrade || app.score9Grade || app.mainSubjectGrade
       if (rawGrade != null && !isNaN(rawGrade)) {
-        const g = Number(rawGrade)
-        if (g >= 1.0 && g <= 9.0) passGrades.push(g)
+        const appYear = String(app.academicYear || selectedAcademicYear.value || '2027')
+        const pos = resolveScatterPointPosition(rawGrade, appYear, activeGradeSystem.value)
+        if (pos) passGrades.push(pos.displayGrade)
       }
     }
 

@@ -339,6 +339,7 @@ import {
 } from 'chart.js'
 import { Bar } from 'vue-chartjs'
 import { useData } from '../composables/useStatData'
+import { isMedicalDept } from '../utils/medicalDept'
 
 ChartJS.register(
   CategoryScale,
@@ -425,8 +426,7 @@ const UNIV_GROUPS_CONFIG = [
       const d = String(dept || '')
       // 카이스트 및 포스텍은 SKYSSHE로 분리/이동 완료
       const isTech = ['GIST', '광주과학기술원', 'UNIST', '울산과학기술원', 'DGIST', '대구경북과학기술원', '한국에너지공과대'].some(k => u.includes(k))
-      const isMed = !d.includes('스포츠의학') && !d.includes('식물의학') && !d.includes('바이오의약') && !d.includes('창의') &&
-                    ['의예', '치의', '한의', '약학', '수의', '의학'].some(m => d.includes(m))
+      const isMed = isMedicalDept(d)
       return isTech || isMed
     }
   }

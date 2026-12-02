@@ -3,6 +3,8 @@
  * 실제 데이터가 등록되지 않은 연도는 null로 보관하며, UI에서 '-'로 정직하게 표시합니다.
  */
 
+import { isMedicalDept } from '../utils/medicalDept.js'
+
 export const MULTI_YEAR_STATS = {
   // 연도 목록 (오름차순)
   years: ['2023', '2024', '2025', '2026', '2027'],
@@ -324,9 +326,8 @@ export function computeYearMultiYearStats(year, rows, totalStudents = null) {
     const u = String(r.univName || '').trim()
     const d = String(r.dept || '').trim()
     
-    // 의치한약수 엄격 필터링 (스포츠의학, 식물의학, 바이오의약, 문화창의학 등 비의료계열 제외)
-    const isMed = !d.includes('스포츠의학') && !d.includes('식물의학') && !d.includes('바이오의약') && !d.includes('창의') &&
-                  ['의예', '치의', '한의', '약학', '수의', '의학'].some(m => d.includes(m))
+    // 의치한약수 엄격 필터링 (앞에 수식어가 붙은 수산생명의학, 스포츠의학, 식물의학, 바이오의약, 창의 등 제외)
+    const isMed = isMedicalDept(d)
 
     // KAIST 식별
     const isKaist = u.includes('한국과학기술원') || u.includes('KAIST')

@@ -2,7 +2,7 @@
   <div class="min-h-screen w-full" style="background: #eeecea;">
     <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
       <!-- 1. 데이터 로딩 중 -->
-      <div v-if="isLoadingYearData" class="flex flex-col items-center justify-center py-24 text-center">
+      <div v-if="isLoadingYearData || !hasLoadedYearData" class="flex flex-col items-center justify-center py-24 text-center">
         <div class="w-10 h-10 border-4 border-indigo-600 border-t-transparent rounded-full animate-spin mb-4"></div>
         <p class="text-sm font-bold text-slate-700 m-0">
           {{ selectedAcademicYear }}학년도 합격자 통계를 불러오는 중입니다...
@@ -37,6 +37,7 @@
 </template>
 
 <script setup>
+import { onMounted } from 'vue'
 import StatOverviewKpiGrid from '../stat/components/StatOverviewKpiGrid.vue'
 import UnivPassCountTableWidget from '../stat/components/UnivPassCountTableWidget.vue'
 import { useStatData } from '../stat/composables/useStatData'
@@ -45,9 +46,15 @@ const {
   selectedAcademicYear,
   applications,
   isLoadingYearData,
+  hasLoadedYearData,
   yearDataError,
-  reloadCurrentYear
+  reloadCurrentYear,
+  ensureStatDataInitialized
 } = useStatData()
+
+onMounted(() => {
+  ensureStatDataInitialized()
+})
 </script>
 
 <style>

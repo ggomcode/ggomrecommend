@@ -335,6 +335,7 @@ import { ref, computed } from 'vue'
 import { useRoute } from 'vue-router'
 import { Printer } from 'lucide-vue-next'
 import { useData, maskName, maskStudentGradeClass } from '../composables/useStatData'
+import { isMedicalDept } from '../utils/medicalDept'
 import { useAuthStore } from '../../stores/auth'
 import { schoolName } from '../../utils/schoolConfig'
 
@@ -369,18 +370,7 @@ function getStudentKey(app) {
 // 2. 의치한약수 계열 판정 헬퍼
 // -------------------------------------------------------------
 function isMedical(app) {
-  const d = String(app.dept || '').trim()
-  if (
-    d.includes('스포츠의학') ||
-    d.includes('식물의학') ||
-    d.includes('바이오의약') ||
-    d.includes('창의') ||
-    d.includes('의약생명') ||
-    d.includes('한약자원')
-  ) {
-    return false
-  }
-  return ['의예', '치의', '한의', '약학', '수의', '의학'].some(m => d.includes(m))
+  return isMedicalDept(app?.dept)
 }
 
 // -------------------------------------------------------------

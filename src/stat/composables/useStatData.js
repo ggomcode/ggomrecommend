@@ -79,7 +79,7 @@ export const SCOPE_OPTIONS = [
 ]
 
 // Global state
-export const applications = ref(rawAppsData)
+export const applications = ref([])
 const officialStats = ref(officialStatsData)
 
 // 학생별 모의고사 성적 전역 상태 (2027모의가채점 탭 연계)
@@ -531,8 +531,36 @@ const kcueYearSheets = ref({ ...DEFAULT_KCUE_YEAR_SHEETS })
 // 연도 및 시기별 인메모리 캐시 (예: '2027_수시', '2026_수시', '2027_정시')
 const yearlyApplicationsCache = ref({})
 const isLoadingYearData = ref(false)
+const hasLoadedYearData = ref(false)
 const yearDataError = ref(null)
 const basicSchoolStats = ref({})
+
+let cachedPasswordSignature = getStatSessionPassword()
+let activeLoadSeq = 0
+let initInFlightPromise = null
+
+function syncAuthCacheState() {
+  const currentPw = getStatSessionPassword()
+  if (currentPw !== cachedPasswordSignature) {
+    yearlyApplicationsCache.value = {}
+    applications.value = []
+    yearDataError.value = null
+    hasLoadedYearData.value = false
+    initInFlightPromise = null
+    cachedPasswordSignature = currentPw
+  }
+}
+
+export function resetStatSessionData() {
+  activeLoadSeq++
+  yearlyApplicationsCache.value = {}
+  applications.value = []
+  yearDataError.value = null
+  isLoadingYearData.value = false
+  hasLoadedYearData.value = false
+  initInFlightPromise = null
+  cachedPasswordSignature = ''
+}
 
 // 5개년 반응형 통계 상태 및 사용자 동기화 영구 저장소
 const reactiveMultiYearStats = reactive(JSON.parse(JSON.stringify(MULTI_YEAR_STATS)))
@@ -680,6 +708,7 @@ function updateOfficialStats(strYear, appsList) {
  * 특정 연도와 모집시기의 데이터 로드 (캐시 우선)
  */
 export async function loadPeriodData(year, period = '수시', forceReload = false) {
+  syncAuthCacheState()
   const strYear = String(year)
   const cacheKey = `${strYear}_${period}`
 
@@ -692,33 +721,15 @@ export async function loadPeriodData(year, period = '수시', forceReload = fals
 
   // 1. 구글 시트 ID가 전혀 없는 경우
   if (!sheetId) {
-    if (strYear === '2027' && period === '수시') {
-      yearlyApplicationsCache.value[cacheKey] = rawAppsData
-      return rawAppsData
-    }
     return []
   }
 
-  try {
-    const loaded = await fetchAndParseKcueYearData(sheetId, strYear, period)
-    if (loaded && loaded.length > 0) {
-      yearlyApplicationsCache.value[cacheKey] = loaded
-      return loaded
-    }
-    // 시트에서 데이터를 찾지 못한 경우: 2027 수시는 번들 원자료로 안전 복구 (캐시 오염 방지 위해 캐시 저장은 생략)
-    if (strYear === '2027' && period === '수시') {
-      return rawAppsData
-    }
-    return []
-  } catch (e) {
-    console.warn(`[useStatData] Failed to load ${strYear}${period} tab:`, e)
-    // 네트워크 404나 오류 발생 시에도 2027 수시는 정상 번들 데이터로 100% 안전 복구
-    if (strYear === '2027' && period === '수시') {
-      yearlyApplicationsCache.value[cacheKey] = rawAppsData
-      return rawAppsData
-    }
-    return []
+  const loaded = await fetchAndParseKcueYearData(sheetId, strYear, period, null, { throwOnError: true })
+  if (loaded && loaded.length > 0) {
+    yearlyApplicationsCache.value[cacheKey] = loaded
+    return loaded
   }
+  return []
 }
 
 /**
@@ -793,6 +804,7 @@ export async function getSeniorApplications(currentYear = '2027', forceReload = 
  * 특정 대입 학년도의 전체 지원자 데이터(수시+정시) 독립 조회
  */
 export async function getApplicationsForAcademicYear(targetYear = '2027', forceReload = false) {
+  syncAuthCacheState()
   const strYear = String(targetYear)
   const combinedKey = `${strYear}_ALL_COMBINED`
 
@@ -802,7 +814,7 @@ export async function getApplicationsForAcademicYear(targetYear = '2027', forceR
 
   try {
     const susiApps = await loadPeriodData(strYear, '수시', forceReload)
-    const jungsiApps = await loadPeriodData(strYear, '정시', forceReload)
+    const jungsiApps = await loadPeriodData(strYear, '정시', forceReload).catch(() => [])
     const combined = [...(susiApps || []), ...(jungsiApps || [])]
     if (combined.length > 0) {
       yearlyApplicationsCache.value[combinedKey] = combined
@@ -812,8 +824,8 @@ export async function getApplicationsForAcademicYear(targetYear = '2027', forceR
     console.warn(`[getApplicationsForAcademicYear] Failed for ${strYear}:`, e)
   }
 
-  if (strYear === '2027') {
-    yearlyApplicationsCache.value[combinedKey] = rawAppsData
+  // 비로그인(캘린더 등) 환경에서 2027 기본 참고용만 메모리 캐시 오염 없이 반환
+  if (strYear === '2027' && !getStatSessionPassword()) {
     return rawAppsData
   }
 
@@ -1013,6 +1025,8 @@ export async function compileComprehensiveStatPayload(academicYear) {
 }
 
 async function applyYearAndScope(year, scope, forceReload = false) {
+  syncAuthCacheState()
+  const seq = ++activeLoadSeq
   const strYear = String(year)
   selectedAcademicYear.value = strYear
   selectedScope.value = scope
@@ -1026,15 +1040,13 @@ async function applyYearAndScope(year, scope, forceReload = false) {
 
   // 무한 로딩 방지 비상 타임아웃 세이프가드 (30초 초과 시 강제 해제 - fetchWithTimeout 30초와 정합)
   const safeguardTimer = setTimeout(() => {
-    if (isLoadingYearData.value) {
+    if (seq === activeLoadSeq && isLoadingYearData.value) {
       console.warn('[useStatData] Safeguard timer triggered: force clearing isLoadingYearData')
-      if (!applications.value || applications.value.length === 0) {
-        if (selectedAcademicYear.value === '2027') {
-          applications.value = rawAppsData
-          updateOfficialStats('2027', rawAppsData)
-        }
-      }
+      applications.value = []
+      updateOfficialStats(strYear, [])
+      yearDataError.value = '데이터 응답 시간이 초과되었습니다. 네트워크 상태를 확인한 뒤 [다시 불러오기]를 눌러 주세요.'
       isLoadingYearData.value = false
+      hasLoadedYearData.value = true
     }
   }, 30000)
 
@@ -1044,6 +1056,7 @@ async function applyYearAndScope(year, scope, forceReload = false) {
       try {
         const sheetId = await getKcueSheetId()
         const basic = await fetchBasicSchoolStats(sheetId, forceReload)
+        if (seq !== activeLoadSeq) return
         if (basic && typeof basic === 'object') {
           basicSchoolStats.value = basic
         }
@@ -1055,7 +1068,7 @@ async function applyYearAndScope(year, scope, forceReload = false) {
     let combined = []
     if (scope === 'ALL') {
       const susiApps = await loadPeriodData(strYear, '수시', forceReload)
-      const jungsiApps = await loadPeriodData(strYear, '정시', forceReload)
+      const jungsiApps = await loadPeriodData(strYear, '정시', forceReload).catch(() => [])
       combined = [...susiApps, ...jungsiApps]
     } else if (scope.startsWith('JUNGSI')) {
       combined = await loadPeriodData(strYear, '정시', forceReload)
@@ -1064,10 +1077,7 @@ async function applyYearAndScope(year, scope, forceReload = false) {
       combined = await loadPeriodData(strYear, '수시', forceReload)
     }
 
-    // 2027학년도인데 비어있는 경우 안전 복구
-    if (combined.length === 0 && strYear === '2027') {
-      combined = rawAppsData
-    }
+    if (seq !== activeLoadSeq) return
 
     applications.value = combined
     updateOfficialStats(strYear, combined)
@@ -1079,15 +1089,17 @@ async function applyYearAndScope(year, scope, forceReload = false) {
       yearDataError.value = `구글 스프레드시트에 '${strYear}${periodLabel}' 탭이 없거나 데이터가 비어 있습니다.`
     }
   } catch (e) {
+    if (seq !== activeLoadSeq) return
     console.warn(`[useStatData] applyYearAndScope failed:`, e)
-    if (strYear === '2027') {
-      applications.value = rawAppsData
-      updateOfficialStats('2027', rawAppsData)
-    }
+    applications.value = []
+    updateOfficialStats(strYear, [])
     yearDataError.value = e.message || '데이터를 불러오는 중 오류가 발생했습니다.'
   } finally {
     clearTimeout(safeguardTimer)
-    isLoadingYearData.value = false
+    if (seq === activeLoadSeq) {
+      isLoadingYearData.value = false
+      hasLoadedYearData.value = true
+    }
   }
 }
 
@@ -1099,12 +1111,13 @@ async function setScope(scope) {
   await applyYearAndScope(selectedAcademicYear.value, scope, false)
 }
 
-async function initYearSheets() {
+async function initYearSheets(forceReload = false) {
+  syncAuthCacheState()
   isLoadingYearData.value = true
   try {
     const sheetId = await getKcueSheetId()
     const [basic, sheets] = await Promise.all([
-      fetchBasicSchoolStats(sheetId).catch(() => ({})),
+      fetchBasicSchoolStats(sheetId, forceReload).catch(() => ({})),
       getKcueYearSheets().catch(() => ({})),
       loadRemoteMultiYearStats().catch(() => {})
     ])
@@ -1121,13 +1134,31 @@ async function initYearSheets() {
     }
 
     // 초기 로드 실행
-    await applyYearAndScope(selectedAcademicYear.value, selectedScope.value)
+    await applyYearAndScope(selectedAcademicYear.value, selectedScope.value, forceReload)
   } catch (e) {
     console.warn('Failed to load KCUE year sheets in useStatData:', e)
+    yearDataError.value = e?.message || '통계 시트 초기화 중 오류가 발생했습니다.'
     isLoadingYearData.value = false
+    hasLoadedYearData.value = true
   }
 }
-initYearSheets()
+
+async function ensureStatDataInitialized(forceReload = false) {
+  syncAuthCacheState()
+  if (forceReload) {
+    return initYearSheets(true)
+  }
+  if (hasLoadedYearData.value && applications.value.length > 0 && !yearDataError.value) {
+    return
+  }
+  if (initInFlightPromise) {
+    return initInFlightPromise
+  }
+  initInFlightPromise = initYearSheets(false).finally(() => {
+    initInFlightPromise = null
+  })
+  return initInFlightPromise
+}
 
 /**
  * 특정 학년도의 구글 시트 원자료를 읽어와 5개년 비교 통계에 자동 집계 및 등록
@@ -1888,8 +1919,11 @@ export function useStatData() {
     scopeOptions: SCOPE_OPTIONS,
     setAcademicYear,
     setScope,
-    refreshYearSheets: initYearSheets,
+    refreshYearSheets: () => initYearSheets(true),
+    ensureStatDataInitialized,
+    resetStatSessionData,
     isLoadingYearData,
+    hasLoadedYearData,
     yearDataError,
     reloadCurrentYear: () => applyYearAndScope(selectedAcademicYear.value, selectedScope.value, true),
     multiYearStats: reactiveMultiYearStats,
