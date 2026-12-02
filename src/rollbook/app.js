@@ -1536,7 +1536,7 @@ class App {
 
     // Schedule background GAS save / delete
     if (isBackToOriginal) {
-      this.scheduleSaveToGas({
+      const savePayload = [{
         key,
         date,
         period,
@@ -1548,7 +1548,28 @@ class App {
         status: '',
         reason: '',
         action: 'delete'
-      });
+      }];
+      const gubunKey = `${date}_구분_${studentId}`;
+      const hasRemainingPeriod = ['조', 1, 2, 3, 4, 5, 6, 7, '종']
+        .some(p => this.state.attendanceOverrides.has(`${date}_${p}_${studentId}`));
+      if (!hasRemainingPeriod && this.state.attendanceOverrides.has(gubunKey)) {
+        const gubunRec = this.state.attendanceOverrides.get(gubunKey);
+        this.state.attendanceOverrides.delete(gubunKey);
+        savePayload.push({
+          key: gubunKey,
+          date,
+          period: '구분',
+          studentId,
+          ban: gubunRec?.ban || ban,
+          num: gubunRec?.num || num,
+          name: gubunRec?.name || name,
+          room: gubunRec?.room || room || '',
+          status: '',
+          reason: '',
+          action: 'delete'
+        });
+      }
+      this.scheduleSaveToGas(savePayload);
     } else {
       this.scheduleSaveToGas({
         key,
@@ -1641,6 +1662,26 @@ class App {
 
     this.updateRemarkDom(studentId);
     this.updateStatsDom(cellEl);
+
+    // 일괄 수동 변경 시 기존 NEIS 업로드 일일 구분 메타('구분')는 함께 정리
+    const gubunKey = `${date}_구분_${studentId}`;
+    if (this.state.attendanceOverrides.has(gubunKey)) {
+      const gubunRec = this.state.attendanceOverrides.get(gubunKey);
+      this.state.attendanceOverrides.delete(gubunKey);
+      recordsToSave.push({
+        key: gubunKey,
+        date,
+        period: '구분',
+        studentId,
+        ban: gubunRec?.ban || ban,
+        num: gubunRec?.num || num,
+        name: gubunRec?.name || name,
+        room: gubunRec?.room || '',
+        status: '',
+        reason: '',
+        action: 'delete'
+      });
+    }
 
     this.undoStack.push({ type: 'batch', records: undoBatch });
     if (this.undoStack.length > 50) this.undoStack.shift();
@@ -2191,6 +2232,7 @@ class App {
     }
 
     this._statsLoading = true;
+    this._statsLoadingView = view;
     this._statsLoadError = '';
     if (view === 'stats' || view === 'unexcused' || view === 'audit') {
       this.renderContent();
@@ -2239,6 +2281,7 @@ class App {
       this._statsLoadError = (err && err.message) ? err.message : '출결 기록 조회 실패';
     } finally {
       this._statsLoading = false;
+      this._statsLoadingView = '';
       if (this.state.view === 'stats' || this.state.view === 'unexcused' || this.state.view === 'audit') {
         this.renderContent();
       }
@@ -2247,10 +2290,17 @@ class App {
 
   async ensureDateRangeLoaded(startDate, endDate, options = {}) {
     if (!startDate || !endDate) return;
-    if (this.isDateRangeLoaded(startDate, endDate)) return;
+    if (!options.force && this.isDateRangeLoaded(startDate, endDate)) return;
     try {
       this.updateSaveIndicator('출결기록 불러오는 중... ☁️', true);
       const rows = await SheetAPI.fetchAttendanceRecordsByRange(startDate, endDate);
+      if (options.force || options.reconcile) {
+        for (const [k, rec] of Array.from(this.state.attendanceOverrides.entries())) {
+          if (rec && rec.date >= startDate && rec.date <= endDate) {
+            this.state.attendanceOverrides.delete(k);
+          }
+        }
+      }
       RollbookModel.parseSupabaseRecords(rows, this.state.attendanceOverrides);
       this.recordLoadedDateRange(startDate, endDate);
       this.updateSaveIndicator('불러오기 완료 ✅', false);
@@ -2540,6 +2590,7 @@ class App {
           { val: 'missing_reason', label: '구분 있음 · 사유 누락 (체크됨·사유 공란)' },
           { val: 'pending_missing', label: "구분·사유 모두 미입력 ('미' 임시표시)" },
           { val: 'approved_review', label: '인(체험)·인(공결) 세부 분류 의심' },
+          { val: 'full_day_non_absence', label: '조회~종례 전교시 결시 · 지각/조퇴/결과' },
           { val: 'withdrawn_after', label: '제적(자퇴·전출·유예)일 이후 출결 잔존' }
         ];
         const targetOptions = auditTargets.map(t =>
@@ -2834,76 +2885,118 @@ class App {
       html = AbsenceRegistryView.render(this.state.absenceRegistryRecords || [], this.state.absenceFilters || {});
     } else if (view === 'stats') {
       const hasQueried = this.isCurrentStatsQueried();
-      this._latestStatsResult = RollbookModel.calculateExperienceLearningStats(
-        allStudents,
-        holidaysMap,
-        this.state.attendanceOverrides,
-        null,
-        {
-          grade: this.state.statsGrade,
-          ban: this.state.statsBan,
-          startDate: this.state.statsStartDate,
-          endDate: this.state.statsEndDate,
-          limitDays: this.state.experienceLimitDays,
-          todayStr: this.todayInfo.dateStr,
-          includeWithdrawn: this.state.statsIncludeWithdrawn
-        }
-      );
+      const isStatsLoading = !!(this._statsLoading && this._statsLoadingView === 'stats');
+      this._latestStatsResult = (hasQueried || isStatsLoading)
+        ? RollbookModel.calculateExperienceLearningStats(
+            allStudents,
+            holidaysMap,
+            this.state.attendanceOverrides,
+            null,
+            {
+              grade: this.state.statsGrade,
+              ban: this.state.statsBan,
+              startDate: this.state.statsStartDate,
+              endDate: this.state.statsEndDate,
+              limitDays: this.state.experienceLimitDays,
+              todayStr: this.todayInfo.dateStr,
+              includeWithdrawn: this.state.statsIncludeWithdrawn
+            }
+          )
+        : {
+            limitDays: this.state.experienceLimitDays || 20,
+            academicYear: this.state.statsAcademicYear || this.autoAcademicYear,
+            yearStart: `${this.state.statsAcademicYear || this.autoAcademicYear}-03-01`,
+            yearEnd: `${(this.state.statsAcademicYear || this.autoAcademicYear) + 1}-02-28`,
+            isPartialPeriod: false,
+            startDate: this.state.statsStartDate,
+            endDate: this.state.statsEndDate,
+            includeWithdrawn: !!this.state.statsIncludeWithdrawn,
+            summary: { totalStudentsCount: 0, currentEnrolledCount: 0, withdrawnCount: 0, totalWithWithdrawnCount: 0, overLimitCount: 0, nearLimitCount: 0, applicantCount: 0 },
+            rows: []
+          };
       html = AttendanceStatsView.render(this._latestStatsResult, {
         ban: this.state.statsBan,
         subTab: this.state.statsSubTab,
         statusFilter: this.state.statsStatusFilter,
         expandedStudentIds: this.state.expandedStatsStudentIds,
-        isLoading: !!this._statsLoading,
+        isLoading: isStatsLoading,
         loadError: this._statsLoadError || '',
         hasQueried
       });
     } else if (view === 'unexcused') {
       const hasQueried = this.isCurrentStatsQueried();
-      this._latestUnexcusedResult = RollbookModel.calculateUnexcusedAbsenceStats(
-        allStudents,
-        holidaysMap,
-        this.state.attendanceOverrides,
-        {
-          grade: this.state.statsGrade,
-          ban: this.state.statsBan,
-          startDate: this.state.statsStartDate,
-          endDate: this.state.statsEndDate,
-          academicDays: this.state.academicDays,
-          todayStr: this.todayInfo.dateStr,
-          includeWithdrawn: this.state.statsIncludeWithdrawn
-        }
-      );
+      const isUnexcusedLoading = !!(this._statsLoading && this._statsLoadingView === 'unexcused');
+      this._latestUnexcusedResult = (hasQueried || isUnexcusedLoading)
+        ? RollbookModel.calculateUnexcusedAbsenceStats(
+            allStudents,
+            holidaysMap,
+            this.state.attendanceOverrides,
+            {
+              grade: this.state.statsGrade,
+              ban: this.state.statsBan,
+              startDate: this.state.statsStartDate,
+              endDate: this.state.statsEndDate,
+              academicDays: this.state.academicDays,
+              todayStr: this.todayInfo.dateStr,
+              includeWithdrawn: this.state.statsIncludeWithdrawn
+            }
+          )
+        : {
+            academicYear: this.state.statsAcademicYear || this.autoAcademicYear,
+            yearStart: `${this.state.statsAcademicYear || this.autoAcademicYear}-03-01`,
+            yearEnd: `${(this.state.statsAcademicYear || this.autoAcademicYear) + 1}-02-28`,
+            isPartialPeriod: false,
+            startDate: this.state.statsStartDate,
+            endDate: this.state.statsEndDate,
+            academicDays: this.state.academicDays || 190,
+            allowedDays: Math.floor((this.state.academicDays || 190) / 3),
+            retentionDays: Math.floor((this.state.academicDays || 190) / 3) + 1,
+            includeWithdrawn: !!this.state.statsIncludeWithdrawn,
+            summary: { totalStudentsCount: 0, currentEnrolledCount: 0, withdrawnCount: 0, totalWithWithdrawnCount: 0, hasAbsenceCount: 0, retentionCount: 0, nearCount: 0, totalAbsenceDaysSum: 0, loadedOverridesInPeriod: 0 },
+            rows: []
+          };
       html = AttendanceStatsView.renderUnexcused(this._latestUnexcusedResult, {
         ban: this.state.statsBan,
         statusFilter: this.state.unexcusedStatusFilter,
         expandedStudentIds: this.state.expandedUnexcusedStudentIds,
-        isLoading: !!this._statsLoading,
+        isLoading: isUnexcusedLoading,
         loadError: this._statsLoadError || '',
         hasQueried
       });
     } else if (view === 'audit') {
       const hasQueried = this.isCurrentStatsQueried();
+      const isAuditLoading = !!(this._statsLoading && this._statsLoadingView === 'audit');
       const { startDate, endDate, month } = this.getAuditDateRange();
-      this._latestAuditResult = RollbookModel.calculateAttendanceAuditErrors(
-        allStudents,
-        holidaysMap,
-        this.state.attendanceOverrides,
-        this.state.registryMap,
-        {
-          target: this.state.auditTarget || 'missing_reason',
-          grade: this.state.statsGrade,
-          ban: this.state.statsBan,
-          startDate,
-          endDate,
-          month,
-          todayStr: this.todayInfo.dateStr,
-          includeWithdrawn: this.state.statsIncludeWithdrawn
-        }
-      );
+      this._latestAuditResult = (hasQueried || isAuditLoading)
+        ? RollbookModel.calculateAttendanceAuditErrors(
+            allStudents,
+            holidaysMap,
+            this.state.attendanceOverrides,
+            this.state.registryMap,
+            {
+              target: this.state.auditTarget || 'missing_reason',
+              grade: this.state.statsGrade,
+              ban: this.state.statsBan,
+              startDate,
+              endDate,
+              month,
+              todayStr: this.todayInfo.dateStr,
+              includeWithdrawn: this.state.statsIncludeWithdrawn
+            }
+          )
+        : {
+            target: this.state.auditTarget || 'missing_reason',
+            startDate,
+            endDate,
+            monthFilter: month,
+            todayStr: this.todayInfo.dateStr,
+            includeWithdrawn: !!this.state.statsIncludeWithdrawn,
+            summary: { totalErrors: 0, affectedStudentCount: 0, currentEnrolledCount: 0, withdrawnCount: 0, totalWithWithdrawnCount: 0, loadedOverridesInPeriod: 0 },
+            rows: []
+          };
       html = AttendanceStatsView.renderAudit(this._latestAuditResult, {
         ban: this.state.statsBan,
-        isLoading: !!this._statsLoading,
+        isLoading: isAuditLoading,
         loadError: this._statsLoadError || '',
         hasQueried
       });
@@ -3025,7 +3118,7 @@ class App {
       const a = document.createElement('a');
       a.href = url;
       a.download = isAudit
-        ? `출결기록_오류점검_${activeResult.startDate}_${activeResult.endDate}.csv`
+        ? `출결기록_점검사항_${activeResult.startDate}_${activeResult.endDate}.csv`
         : (isUnexcused
             ? `결석유급관리_${this.state.statsStartDate}_${this.state.statsEndDate}.csv`
             : `교외체험학습_통계_${this.state.statsStartDate}_${this.state.statsEndDate}.csv`);
@@ -3504,9 +3597,12 @@ class App {
       }
 
       fileInput?.addEventListener('change', (e) => {
-        this.handleCsvFilesSelected(e.target.files);
+        const picked = Array.from(e.target.files || []);
+        e.target.value = '';
+        this.handleCsvFilesSelected(picked);
       });
       document.getElementById('csvTargetBanSelect')?.addEventListener('change', () => {
+        this._csvBanManuallySelected = true;
         if (this._selectedCsvFiles && this._selectedCsvFiles.length > 0) {
           this.handleCsvFilesSelected(this._selectedCsvFiles);
         }
@@ -3673,6 +3769,7 @@ class App {
     this._parsedCsvEntries = [];
     this._csvParseIssues = [];
     this._isCsvSaving = false;
+    this._csvBanManuallySelected = false;
     const fileNamesEl = document.getElementById('csvDropFileNames');
     if (fileNamesEl) fileNamesEl.textContent = '여러 달의 .xlsx (또는 .xls/.csv) 파일을 한 번에 드롭하거나 클릭해 선택할 수 있습니다.';
     const monthSel = document.getElementById('csvMonthFilterSelect');
@@ -3764,7 +3861,7 @@ class App {
     if (this._csvParseSeq !== parseSeq) return;
 
     const banSel = document.getElementById('csvTargetBanSelect');
-    const targetBan = parseInt(banSel?.value || '1', 10);
+    let targetBan = parseInt(banSel?.value || '1', 10);
 
     try {
       const parsedSources = [];
@@ -3774,6 +3871,26 @@ class App {
       if (hasExcelFile) {
         xlsxModule = await import('xlsx');
       }
+
+      const expandWorksheetMerges = (ws, sheetRows) => {
+        const merges = ws?.['!merges'];
+        if (!Array.isArray(merges) || merges.length === 0 || !Array.isArray(sheetRows)) return sheetRows;
+        merges.forEach(m => {
+          const topVal = sheetRows[m.s.r]?.[m.s.c];
+          if (topVal === undefined || topVal === null || String(topVal).trim() === '') return;
+          for (let r = m.s.r; r <= m.e.r; r++) {
+            if (!Array.isArray(sheetRows[r])) continue;
+            for (let c = m.s.c; c <= m.e.c; c++) {
+              if (r === m.s.r && c === m.s.c) continue;
+              const cur = sheetRows[r][c];
+              if (cur === undefined || cur === null || String(cur).trim() === '') {
+                sheetRows[r][c] = topVal;
+              }
+            }
+          }
+        });
+        return sheetRows;
+      };
 
       for (const file of files) {
         try {
@@ -3785,7 +3902,10 @@ class App {
             for (const sheetName of wb.SheetNames || []) {
               const ws = wb.Sheets[sheetName];
               if (!ws) continue;
-              const sheetRows = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: '' });
+              const sheetRows = expandWorksheetMerges(
+                ws,
+                XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: '' })
+              );
               if (Array.isArray(sheetRows) && sheetRows.some(r => Array.isArray(r) && r.some(c => String(c || '').trim()))) {
                 parsedSources.push({ fileName: file.name, sheetName, rows: sheetRows });
                 pushedSheet = true;
@@ -3816,12 +3936,43 @@ class App {
       }
       if (this._csvParseSeq !== parseSeq) return;
 
-      // 1차 파싱으로 CSV 날짜 범위를 파악하고 해당 기간 기존 출석부 DB 기록을 동기화
+      // 대상 반 미수동 지정 시 파일명·내용(학번/반/학생명 매칭률)으로 실제 반 자동 감지
+      if (!this._csvBanManuallySelected && parsedSources.length > 0 && Array.isArray(this.allBans)) {
+        const countMatchesForBan = (banNum) => {
+          let matched = 0;
+          let total = 0;
+          for (const src of parsedSources) {
+            const testEntries = RollbookModel.parseHomeroomCsv(src.rows, banNum, this.state.allStudents);
+            total += testEntries.length;
+            matched += testEntries.filter(e => e.matched).length;
+          }
+          return { matched, total };
+        };
+        const currentRes = countMatchesForBan(targetBan);
+        if (currentRes.total > 0 && currentRes.matched < currentRes.total) {
+          let bestBan = targetBan;
+          let bestMatched = currentRes.matched;
+          for (const candidateBan of this.allBans) {
+            if (candidateBan === targetBan) continue;
+            const res = countMatchesForBan(candidateBan);
+            if (res.matched > bestMatched) {
+              bestMatched = res.matched;
+              bestBan = candidateBan;
+            }
+          }
+          if (bestBan !== targetBan && bestMatched > currentRes.matched) {
+            targetBan = bestBan;
+            if (banSel) banSel.value = String(bestBan);
+          }
+        }
+      }
+
+      // 1차 파싱으로 CSV 날짜 범위를 파악하고 해당 기간 기존 출석부 DB 기록을 강제 동기화
       const rawEntries = [];
       for (const src of parsedSources) {
         rawEntries.push(...RollbookModel.parseHomeroomCsv(src.rows, targetBan, this.state.allStudents));
       }
-      // 해당 파일에 포함된 모든 월의 1일~말일 전체 범위 DB 기록을 동기화 (월말 누락/삭제 비교 포함)
+      // 해당 파일에 포함된 모든 월의 1일~말일 전체 범위 DB 기록을 강제 재조회 (수정본 재업로드 누락 방지)
       const rawMonths = Array.from(new Set(rawEntries.map(e => e.month).filter(Boolean))).sort();
       for (let mIdx = 0; mIdx < rawMonths.length; mIdx++) {
         const ym = rawMonths[mIdx];
@@ -3831,7 +3982,10 @@ class App {
         );
         const [yStr, mStr] = ym.split('-');
         const lastDay = new Date(Number(yStr), Number(mStr), 0).getDate();
-        await this.ensureDateRangeLoaded(`${ym}-01`, `${ym}-${String(lastDay).padStart(2, '0')}`);
+        await this.ensureDateRangeLoaded(`${ym}-01`, `${ym}-${String(lastDay).padStart(2, '0')}`, {
+          force: true,
+          suppressRender: true
+        });
         if (this._csvParseSeq !== parseSeq) return;
       }
 
@@ -3842,6 +3996,7 @@ class App {
         allEntries.push(...RollbookModel.parseHomeroomCsv(src.rows, targetBan, this.state.allStudents, {
           overridesMap: this.state.attendanceOverrides,
           registryMap: this.state.registryMap,
+          holidaysMap: this.state.holidaysMap,
           parseIssues,
           fileName: src.fileName,
           sheetName: src.sheetName
@@ -4143,6 +4298,7 @@ class App {
       });
     }
 
+    const dailyCategoryMap = new Map();
     entries.forEach(entry => {
       entry.periods.forEach(p => {
         const key = `${entry.date}_${p}_${entry.studentId}`;
@@ -4163,6 +4319,38 @@ class App {
         upsertRecs.push(rec);
         recordsToSave.push(rec);
       });
+
+      if (RollbookModel.extractNeisAttendanceKinds(entry.catText).length > 0) {
+        const gubunKey = `${entry.date}_구분_${entry.studentId}`;
+        let group = dailyCategoryMap.get(gubunKey);
+        if (!group) {
+          group = { entry, cats: [] };
+          dailyCategoryMap.set(gubunKey, group);
+        }
+        const cleanCat = String(entry.catText || '').replace(/\s+/g, '').trim();
+        if (cleanCat && !group.cats.includes(cleanCat)) {
+          group.cats.push(cleanCat);
+        }
+      }
+    });
+
+    dailyCategoryMap.forEach(({ entry, cats }, gubunKey) => {
+      if (cats.length === 0) return;
+      const gubunRec = {
+        key: gubunKey,
+        date: entry.date,
+        period: '구분',
+        studentId: entry.studentId,
+        ban: String(entry.ban),
+        num: String(entry.num),
+        name: entry.name,
+        room: `${entry.ban}반`,
+        status: cats.join(','),
+        reason: '',
+        updatedAt: nowIso
+      };
+      upsertRecs.push(gubunRec);
+      recordsToSave.push(gubunRec);
     });
 
     const modal = document.getElementById('homeroomCsvUploadModal');
@@ -4184,6 +4372,7 @@ class App {
 
       deleteKeys.forEach(k => this.state.attendanceOverrides.delete(k));
       upsertRecs.forEach(rec => this.state.attendanceOverrides.set(rec.key, rec));
+      this._loadedBanQueries.clear();
 
       this._setCsvModalSaveUi('saved', '✅ 저장 완료!');
       this.renderContent();

@@ -873,31 +873,71 @@ export const RollbookModel = {
     if (m) {
       return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
     }
-    const usShort = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2})$/);
-    if (usShort) {
-      return `20${usShort[3]}-${usShort[1].padStart(2, '0')}-${usShort[2].padStart(2, '0')}`;
+    const shortYearDot = s.match(/^(\d{2})[-./](\d{1,2})[-./](\d{1,2})/);
+    if (shortYearDot) {
+      return `20${shortYearDot[1]}-${shortYearDot[2].padStart(2, '0')}-${shortYearDot[3].padStart(2, '0')}`;
+    }
+    const usSlash = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})$/);
+    if (usSlash) {
+      const yr = usSlash[3].length === 2 ? `20${usSlash[3]}` : usSlash[3];
+      return `${yr}-${usSlash[1].padStart(2, '0')}-${usSlash[2].padStart(2, '0')}`;
     }
     return '';
   },
 
   /**
-   * CSV 결시교시 문자열("조회,1교시,2교시,...,종례,")을 교시 배열(['조', 1, 2, ..., '종'])로 변환
+   * CSV/XLSX 결시교시 문자열("조회,1교시,2교시,...,종례", "조회~2교시", "1~3교시", 공백 구분 등)을 교시 배열로 변환
    */
   parseCsvPeriods(rawPeriods) {
-    const tokens = String(rawPeriods || '').split(',').map(t => t.trim()).filter(Boolean);
+    const raw = String(rawPeriods || '').trim();
+    if (!raw || raw === '-') return [];
+
+    const orderedSlots = ['조', 1, 2, 3, 4, 5, 6, 7, '종'];
+    const parseSingleSlot = (token) => {
+      const t = String(token || '').replace(/\s+/g, '').trim();
+      if (!t) return null;
+      if (t.includes('조회') || t === '조') return '조';
+      if (t.includes('종례') || t === '종') return '종';
+      const m = t.match(/(\d+)/);
+      if (m) {
+        const p = parseInt(m[1], 10);
+        if (p >= 1 && p <= 7) return p;
+      }
+      return null;
+    };
+
+    const tokens = raw.split(/[,/\n·•|]+|\s+/).map(t => t.trim()).filter(Boolean);
     const result = [];
-    for (const t of tokens) {
-      if (t.includes('조회') || t === '조') {
-        if (!result.includes('조')) result.push('조');
-      } else if (t.includes('종례') || t === '종') {
-        if (!result.includes('종')) result.push('종');
-      } else {
-        const m = t.match(/(\d+)/);
-        if (m) {
-          const p = parseInt(m[1], 10);
-          if (p >= 1 && p <= 7 && !result.includes(p)) result.push(p);
+    const addSlot = (slot) => {
+      if (slot !== null && !result.includes(slot)) result.push(slot);
+    };
+
+    for (const token of tokens) {
+      if (/[~～\-]/.test(token)) {
+        const parts = token.split(/[~～\-]+/).map(p => p.trim()).filter(Boolean);
+        if (parts.length >= 2) {
+          const startSlot = parseSingleSlot(parts[0]);
+          const endSlot = parseSingleSlot(parts[parts.length - 1]);
+          const sIdx = orderedSlots.indexOf(startSlot);
+          const eIdx = orderedSlots.indexOf(endSlot);
+          if (sIdx !== -1 && eIdx !== -1) {
+            const lo = Math.min(sIdx, eIdx);
+            const hi = Math.max(sIdx, eIdx);
+            for (let k = lo; k <= hi; k++) addSlot(orderedSlots[k]);
+            continue;
+          }
         }
       }
+
+      if (token.includes('조회') || token === '조') addSlot('조');
+      const numMatches = token.match(/\d+/g);
+      if (numMatches) {
+        for (const numStr of numMatches) {
+          const p = parseInt(numStr, 10);
+          if (p >= 1 && p <= 7) addSlot(p);
+        }
+      }
+      if (token.includes('종례') || token === '종') addSlot('종');
     }
     return result;
   },
@@ -1004,6 +1044,20 @@ export const RollbookModel = {
   },
 
   /**
+   * NEIS 출결구분 문자열에서 일일 근태 종류('결석'·'지각'·'조퇴'·'결과') 추출
+   */
+  extractNeisAttendanceKinds(rawText) {
+    const clean = String(rawText || '').replace(/\s+/g, '').trim();
+    if (!clean) return [];
+    const kinds = [];
+    if (clean.includes('결석')) kinds.push('결석');
+    if (clean.includes('지각')) kinds.push('지각');
+    if (clean.includes('조퇴')) kinds.push('조퇴');
+    if (clean.includes('결과')) kinds.push('결과');
+    return kinds;
+  },
+
+  /**
    * CSV 출결구분 + 사유(F열)를 시스템 표준 상태코드로 자동 분류
    * - 교사가 출결구분을 '출석인정'으로 기록한 경우에만 인정(체험)/인정(공결) 세부 분류 적용
    * - 출결구분과 사유가 모두 공란인 경우 '미(미입력)'으로 분류 ('미' 표시, 통계 제외)
@@ -1087,8 +1141,9 @@ export const RollbookModel = {
 
     const headers = (csvRows[headerRowIdx] || []).map(h => String(h || '').replace(/\s+/g, '').trim());
     const idxDate = headers.findIndex(h => h.includes('일자') || h.includes('날짜'));
-    const idxBan = headers.findIndex(h => h === '반' || h === '학급');
-    const idxNum = headers.findIndex(h => h === '번호');
+    const idxBan = headers.findIndex(h => h === '반' || h === '학급' || h === '학년반');
+    const idxStudentId = headers.findIndex(h => h === '학번');
+    const idxNum = headers.findIndex(h => h === '번호' || h === '출석번호');
     const idxName = headers.findIndex(h => h.includes('성명') || h.includes('이름'));
     const idxCat = headers.findIndex(h => h.includes('출결구분') || h.includes('구분'));
     const idxPeriods = headers.findIndex(h => h.includes('결시교시') || h.includes('교시'));
@@ -1106,27 +1161,35 @@ export const RollbookModel = {
       if (!s) return NaN;
       const banMatch = s.match(/(\d+)\s*반/);
       if (banMatch) return parseInt(banMatch[1], 10);
-      const hyphenMatch = s.match(/^\d+\s*-\s*(\d+)$/);
+      const hyphenMatch = s.match(/^\d+\s*-\s*(\d+)/);
       if (hyphenMatch) return parseInt(hyphenMatch[1], 10);
+      if (/^[1-3]\d{4}$/.test(s)) return parseInt(s.slice(1, 3), 10);
       return parseInt(s, 10);
     };
 
     const classStudents = (allStudents || []).filter(s => Number(s.ban) === Number(targetBan));
     const overridesMap = context?.overridesMap instanceof Map ? context.overridesMap : null;
     const registryMap = context?.registryMap instanceof Map ? context.registryMap : null;
+    const holidaysMap = context?.holidaysMap || null;
     const entries = [];
 
     for (let i = headerRowIdx + 1; i < csvRows.length; i++) {
       const row = csvRows[i];
       if (!row || row.length < 4) continue;
-      if (idxBan !== -1) {
-        const rowBanNum = extractBanNum(row[idxBan]);
-        if (!isNaN(rowBanNum) && rowBanNum !== Number(targetBan)) continue;
+      const rowStudentIdRaw = idxStudentId !== -1 ? String(row[idxStudentId] || '').replace(/\s+/g, '').trim() : '';
+      let rowBanNum = idxBan !== -1 ? extractBanNum(row[idxBan]) : NaN;
+      if (isNaN(rowBanNum) && /^[1-3]\d{4}$/.test(rowStudentIdRaw)) {
+        rowBanNum = parseInt(rowStudentIdRaw.slice(1, 3), 10);
       }
+      if (!isNaN(rowBanNum) && rowBanNum !== Number(targetBan)) continue;
       const rawDateVal = row[dIdx];
       const dateStr = this.parseCsvDateString(rawDateVal);
-      const numVal = parseInt(String(row[nIdx] || '').trim(), 10);
+      let numVal = parseInt(String(row[nIdx] || '').trim(), 10);
+      if (isNaN(numVal) && /^[1-3]\d{4}$/.test(rowStudentIdRaw)) {
+        numVal = parseInt(rowStudentIdRaw.slice(3), 10);
+      }
       const nameVal = String(row[nmIdx] || '').trim();
+      const cleanNameVal = nameVal.replace(/\s+/g, '').trim();
       const catText = String(row[cIdx] || '').trim();
       if (!dateStr) {
         const looksLikeAttendanceRow = /결석|지각|조퇴|결과|질병|미인정|무단|인정|기타/.test(catText) || (!isNaN(numVal) && !!nameVal);
@@ -1142,20 +1205,43 @@ export const RollbookModel = {
         continue;
       }
 
-      const rawPeriodsText = String(row[pIdx] || '').trim();
-      const periods = this.parseCsvPeriods(rawPeriodsText);
-      const periodFallbackWarning = !!(rawPeriodsText && rawPeriodsText !== '-' && periods.length === 0);
-      const targetPeriods = periods.length > 0 ? periods : ['조', 1, 2, 3, 4, 5, 6, 7, '종'];
-      let reason = String(row[rIdx] || '').trim();
-      if (reason === '-') reason = '';
-
-      let matchedStudent = classStudents.find(s => s.num === numVal && (!nameVal || s.name === nameVal));
-      if (!matchedStudent && nameVal) {
-        matchedStudent = classStudents.find(s => s.name === nameVal);
+      let matchedStudent = rowStudentIdRaw
+        ? classStudents.find(s => String(s.studentId) === rowStudentIdRaw)
+        : null;
+      if (!matchedStudent) {
+        matchedStudent = classStudents.find(s => s.num === numVal && (!cleanNameVal || String(s.name || '').replace(/\s+/g, '') === cleanNameVal));
+      }
+      if (!matchedStudent && cleanNameVal) {
+        matchedStudent = classStudents.find(s => String(s.name || '').replace(/\s+/g, '') === cleanNameVal);
       }
       if (!matchedStudent && !isNaN(numVal)) {
         matchedStudent = classStudents.find(s => s.num === numVal && (s.isPlaceholderName || /자퇴|전출|유예/.test(s.pRemark || '')));
       }
+
+      const rawPeriodsText = String(row[pIdx] || '').trim();
+      const periods = this.parseCsvPeriods(rawPeriodsText);
+      const periodFallbackWarning = !!(rawPeriodsText && rawPeriodsText !== '-' && periods.length === 0);
+      const cleanCatForAction = catText.replace(/\s+/g, '').trim();
+      const isLateCat = cleanCatForAction.includes('지각') && !cleanCatForAction.includes('결석');
+      const isEarlyCat = cleanCatForAction.includes('조퇴') && !cleanCatForAction.includes('결석');
+      const isSkipCat = cleanCatForAction.includes('결과') && !cleanCatForAction.includes('결석');
+
+      let targetPeriods;
+      if (periods.length > 0) {
+        // xlsx/csv에 명시된 결시교시는 원문 그대로 보존 ('조회~종례' 전체여도 수정하지 않음)
+        targetPeriods = [...periods];
+      } else if (isLateCat) {
+        targetPeriods = ['조', 1];
+      } else if (isEarlyCat) {
+        targetPeriods = [6, 7, '종'];
+      } else if (isSkipCat) {
+        targetPeriods = [1];
+      } else {
+        targetPeriods = ['조', 1, 2, 3, 4, 5, 6, 7, '종'];
+      }
+
+      let reason = String(row[rIdx] || '').trim();
+      if (reason === '-') reason = '';
 
       const studentId = matchedStudent ? matchedStudent.studentId : '';
       let status = this.classifyCsvAttendanceStatus(catText, reason, matchedStudent);
@@ -1350,6 +1436,9 @@ export const RollbookModel = {
       (entry.periods || []).forEach(p => {
         uploadedKeySet.add(`${entry.date}_${p}_${entry.studentId}`);
       });
+      if (this.extractNeisAttendanceKinds(entry.catText).length > 0) {
+        uploadedKeySet.add(`${entry.date}_구분_${entry.studentId}`);
+      }
     });
 
     const banStudentMap = new Map();
@@ -1368,7 +1457,8 @@ export const RollbookModel = {
 
       const sid = String(rec.studentId || '').trim();
       const st = banStudentMap.get(sid);
-      if (!st && Number(rec.ban) !== Number(targetBan)) continue;
+      const recBanNum = parseInt(String(rec.ban || '').trim(), 10);
+      if (!st && recBanNum !== Number(targetBan)) continue;
 
       const recStatus = String(rec.status || '').trim();
       if (!recStatus || recStatus === '출석') continue;
@@ -2208,9 +2298,62 @@ export const RollbookModel = {
       return Object.keys(counts).sort((a, b) => counts[b] - counts[a])[0] || '';
     };
 
+    // 0. NEIS 업로드에서 저장한 일일 공식 구분(지각·조퇴·결과·결석)이 있으면 교시 표기와 무관하게 해당 구분을 우선 적용
+    const hasRegistryOverride = !!(registryMap instanceof Map && student?.studentId && activePeriods.some(p => registryMap.has(`${dateStr}_${p}_${student.studentId}`)));
+    const neisCatRec = (!hasRegistryOverride && overridesMap instanceof Map && student?.studentId)
+      ? overridesMap.get(`${dateStr}_구분_${student.studentId}`)
+      : null;
+    const neisKinds = neisCatRec ? this.extractNeisAttendanceKinds(neisCatRec.status) : [];
+    const mainAbsentReason = getMainReason(absentSessions);
+
+    if (neisKinds.length > 0) {
+      if (neisKinds.includes('결석')) {
+        return {
+          isNormal: false,
+          hasPendingMissing,
+          isAbsence: true,
+          isLate: false,
+          isEarlyLeave: false,
+          isClassSkipped: false,
+          absenceReason: mainAbsentReason,
+          summary: `결석(${mainAbsentReason})`,
+          sessions: sessionResults
+        };
+      }
+
+      if (neisKinds.length === 1 || absentSessions.length === totalCount) {
+        const isLate = neisKinds.includes('지각');
+        const isEarlyLeave = neisKinds.includes('조퇴');
+        const isClassSkipped = neisKinds.includes('결과');
+        const lateReason = isLate ? mainAbsentReason : '';
+        const earlyLeaveReason = isEarlyLeave ? mainAbsentReason : '';
+        const skipReason = isClassSkipped ? mainAbsentReason : '';
+        const skipPeriods = isClassSkipped ? absentSessions.map(s => s.period).join(',') : '';
+
+        const parts = [];
+        if (isLate) parts.push(`지각(${lateReason})`);
+        if (isEarlyLeave) parts.push(`조퇴(${earlyLeaveReason})`);
+        if (isClassSkipped) parts.push(`결과(${skipReason} ${skipPeriods}T)`);
+
+        return {
+          isNormal: false,
+          hasPendingMissing,
+          isAbsence: false,
+          isLate,
+          isEarlyLeave,
+          isClassSkipped,
+          lateReason,
+          earlyLeaveReason,
+          skipReason,
+          summary: parts.join('·'),
+          sessions: sessionResults
+        };
+      }
+    }
+
     // 2. Full Day Absence: ALL countable sessions are absent
     if (absentSessions.length === totalCount) {
-      const mainReason = getMainReason(absentSessions);
+      const mainReason = mainAbsentReason;
       return {
         isNormal: false,
         hasPendingMissing,
@@ -2236,14 +2379,14 @@ export const RollbookModel = {
     }
 
     // 지각: starting sessions up to first present are absent
-    const isLate = firstPresentIdx > 0;
-    const lateSessions = isLate ? statsSessions.slice(0, firstPresentIdx) : [];
-    const lateReason = isLate ? getMainReason(lateSessions) : '';
+    const isLate = (firstPresentIdx > 0) || neisKinds.includes('지각');
+    const lateSessions = firstPresentIdx > 0 ? statsSessions.slice(0, firstPresentIdx) : [];
+    const lateReason = isLate ? (lateSessions.length > 0 ? getMainReason(lateSessions) : mainAbsentReason) : '';
 
     // 조퇴: sessions after last present up to end are absent
-    const isEarlyLeave = lastPresentIdx < totalCount - 1;
-    const earlyLeaveSessions = isEarlyLeave ? statsSessions.slice(lastPresentIdx + 1) : [];
-    const earlyLeaveReason = isEarlyLeave ? getMainReason(earlyLeaveSessions) : '';
+    const isEarlyLeave = (lastPresentIdx < totalCount - 1) || neisKinds.includes('조퇴');
+    const earlyLeaveSessions = lastPresentIdx < totalCount - 1 ? statsSessions.slice(lastPresentIdx + 1) : [];
+    const earlyLeaveReason = isEarlyLeave ? (earlyLeaveSessions.length > 0 ? getMainReason(earlyLeaveSessions) : mainAbsentReason) : '';
 
     // 결과: middle sessions between first present and last present that are absent
     const skippedSessions = [];
@@ -2254,9 +2397,9 @@ export const RollbookModel = {
         }
       }
     }
-    const isClassSkipped = skippedSessions.length > 0;
-    const skipReason = isClassSkipped ? getMainReason(skippedSessions) : '';
-    const skipPeriods = skippedSessions.map(s => s.period).join(',');
+    const isClassSkipped = skippedSessions.length > 0 || neisKinds.includes('결과');
+    const skipReason = isClassSkipped ? (skippedSessions.length > 0 ? getMainReason(skippedSessions) : mainAbsentReason) : '';
+    const skipPeriods = (skippedSessions.length > 0 ? skippedSessions : (isClassSkipped ? absentSessions : [])).map(s => s.period).join(',');
 
     // Formulate concise summary text
     const parts = [];
@@ -3924,11 +4067,12 @@ export const RollbookModel = {
   },
 
   /**
-   * 출결기록 오류점검:
-   * 선택한 단일 점검 타겟(options.target)에 맞춰 오류를 빠르게 집중 집계
+   * 출결기록 점검사항:
+   * 선택한 단일 점검 타겟(options.target)에 맞춰 점검 대상을 빠르게 집중 집계
    * - 'missing_reason' (기본): 출결구분은 체크되어 있으나 사유가 누락된 건
    * - 'pending_missing': 출결구분·사유가 모두 미입력('미(미입력)')된 건
    * - 'approved_review': 인(체험)·인(공결) 세부 분류 오분류/사유 누락 의심 건
+   * - 'full_day_non_absence': 조회~종례 전체 유효 교시가 빠졌으나 결석이 아닌 지각·조퇴·결과로 처리된 건
    * - 'withdrawn_after': 자퇴·전출·유예 변동일 이후 출결 기록 잔존 건
    */
   calculateAttendanceAuditErrors(allStudents, holidaysMap, overridesMap, registryMap = null, options = {}) {
@@ -3967,6 +4111,7 @@ export const RollbookModel = {
 
     let loadedOverridesInPeriod = 0;
     const groupedByStudentDate = new Map();
+    const neisCatByGroupKey = new Map();
 
     if (overridesMap instanceof Map) {
       overridesMap.forEach((rec) => {
@@ -3991,13 +4136,18 @@ export const RollbookModel = {
         const rawStatus = String(rec.status || '').trim();
         if (!rawStatus || rawStatus === '출석' || rawStatus === '현' || isChangcheMarker(rawStatus)) return;
 
+        if (String(rec.period || '').trim() === '구분') {
+          neisCatByGroupKey.set(`${studentId}|${dateStr}`, rawStatus);
+          return;
+        }
+
         const periodVal = (rec.period === '조' || rec.period === '종')
           ? rec.period
           : parseInt(rec.period, 10);
         if (!periodOrder.includes(periodVal)) return;
 
         const stGrade = this.getStudentGrade(st);
-        if (holidaysMap && (this.isHoliday(holidaysMap, dateStr, stGrade) || this.isPeriodCancelled(holidaysMap, dateStr, periodVal, stGrade))) {
+        if (holidaysMap && (this.isNonSchoolHoliday(holidaysMap, dateStr, stGrade) || this.isPeriodCancelled(holidaysMap, dateStr, periodVal, stGrade))) {
           return;
         }
 
@@ -4077,6 +4227,41 @@ export const RollbookModel = {
         }
         errorType = 'approved_review';
         targetSessions = approvedSessions;
+      } else if (target === 'full_day_non_absence') {
+        const neisCatRaw = neisCatByGroupKey.get(`${student.studentId}|${date}`) || '';
+        const neisKinds = this.extractNeisAttendanceKinds(neisCatRaw);
+        if (neisKinds.length === 0 || neisKinds.includes('결석')) return;
+
+        const dObjCheck = new Date(`${date}T00:00:00`);
+        if (isNaN(dObjCheck.getTime())) return;
+        const dowIdxCheck = dObjCheck.getDay();
+        if (dowIdxCheck === 0 || dowIdxCheck === 6) return;
+        const dowCheck = dayNames[dowIdxCheck];
+        const stGradeCheck = this.getStudentGrade(student);
+        if (holidaysMap && this.isNonSchoolHoliday(holidaysMap, date, stGradeCheck)) return;
+
+        const maxPCheck = AcademicConfig.periodsPerDay[dowCheck] || 6;
+        const daySlots = ['조'];
+        for (let p = 1; p <= maxPCheck; p++) daySlots.push(p);
+        daySlots.push('종');
+        const activeSlots = holidaysMap
+          ? daySlots.filter(p => !this.isPeriodCancelled(holidaysMap, date, p, stGradeCheck))
+          : daySlots;
+        if (activeSlots.length === 0) return;
+
+        const hasReg = !!(registryMap instanceof Map && activeSlots.some(p => registryMap.has(`${date}_${p}_${student.studentId}`)));
+        if (hasReg) return;
+
+        const allActiveAbsent = activeSlots.every(p => {
+          const eff = this.getEffectiveStudentPeriodStatus(student, dowCheck, p, date, false, overridesMap, registryMap);
+          return eff && !eff.isPresent && !eff.isPendingMissing;
+        });
+        if (!allActiveAbsent) return;
+
+        errorType = 'full_day_non_absence';
+        errorLabel = `${neisCatRaw || neisKinds.join('·')} (전교시 결시)`;
+        errorDetail = `조회~종례 전체 유효 교시(${activeSlots.length}교시)가 모두 결시로 체크되어 있으나 NEIS 구분은 '${neisCatRaw || neisKinds.join('·')}'(으)로 처리되어 있습니다.`;
+        targetSessions = markedSessions.length > 0 ? markedSessions : sessions;
       } else if (target === 'withdrawn_after') {
         errorType = 'withdrawn_after';
         errorLabel = '변동일 이후 기록';

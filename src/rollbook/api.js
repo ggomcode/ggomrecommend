@@ -338,12 +338,14 @@ export const SheetAPI = {
         return await fetchTwoStepCandidates(
           (query) => query
             .or(`reason.is.null,reason.eq.${quoteOrVal('')},reason.eq.${quoteOrVal('-')}`)
+            .neq('period', '구분')
             .neq('status', '')
             .neq('status', '출석')
             .neq('status', '미(미입력)')
             .neq('status', '미입력'),
           [],
           (r) => {
+            if (String(r.period || '').trim() === '구분') return false;
             const st = String(r.status || '').replace(/\s+/g, '').trim();
             return st !== '미(미입력)' && st !== '미입력' && !/^(창|자|동|봉|진|현)$/.test(st);
           }
@@ -351,6 +353,26 @@ export const SheetAPI = {
       } catch (err) {
         if (isAuthError(err)) throw err;
         console.warn('Audit missing-reason 2-step RPC query failed, falling back to full RPC:', err);
+      }
+    }
+
+    if (statusMode === 'audit_full_day_non_absence') {
+      try {
+        // 1단계: period='구분' 행 중 지각·조퇴·결과가 포함된 후보 학생 추출
+        // 2단계: 해당 학생들의 전체 교시 기록을 조회해 전교시 결시 여부 판별
+        return await fetchTwoStepCandidates(
+          (query) => query
+            .eq('period', '구분')
+            .or('status.ilike.*지각*,status.ilike.*조퇴*,status.ilike.*결과*'),
+          [],
+          (r) => {
+            const st = String(r.status || '').replace(/\s+/g, '').trim();
+            return /(지각|조퇴|결과)/.test(st) && !st.includes('결석');
+          }
+        );
+      } catch (err) {
+        if (isAuthError(err)) throw err;
+        console.warn('Audit full-day non-absence 2-step RPC query failed, falling back to full RPC:', err);
       }
     }
 

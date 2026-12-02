@@ -607,7 +607,7 @@ export const AttendanceStatsView = {
   },
 
   /**
-   * 출결기록 오류점검 화면 렌더링 (세부 타겟 드롭다운별 집중 점검)
+   * 출결기록 점검사항 화면 렌더링 (세부 타겟 드롭다운별 집중 점검)
    */
   renderAudit(auditResult, options = {}) {
     const isLoading = !!options.isLoading;
@@ -619,14 +619,14 @@ export const AttendanceStatsView = {
       missing_reason: {
         title: '구분 있음 · 사유 누락',
         hint: '교시별 출결 구분(병·미·기·인 등)은 체크되어 있으나 일일 사유가 비어 있는 기록만 집중 점검합니다.',
-        emptyOk: '✅ 선택한 조건에서 구분 체크 후 사유가 누락된 오류가 없습니다.',
+        emptyOk: '✅ 선택한 조건에서 구분 체크 후 사유가 누락된 점검 사항이 없습니다.',
         badgeClass: 'stats-badge-over',
         rowClass: 'row-over'
       },
       pending_missing: {
         title: "구분·사유 모두 미입력 ('미' 임시표시)",
         hint: "NEIS 업로드 시 결시교시만 있고 출결구분·사유가 모두 공란('미(미입력)')인 기록만 빠르게 조회합니다.",
-        emptyOk: '✅ 선택한 조건에서 구분·사유가 미입력된 오류가 없습니다.',
+        emptyOk: '✅ 선택한 조건에서 구분·사유가 미입력된 점검 사항이 없습니다.',
         badgeClass: 'stats-badge-near',
         rowClass: 'row-near'
       },
@@ -634,6 +634,13 @@ export const AttendanceStatsView = {
         title: '인(체험)·인(공결) 세부 분류 의심',
         hint: "인(체험) 내 공결/미인정 키워드 혼입, 체험 사유 공란, 출석인정('인(기타)'/'인') 미확정 기록을 점검합니다.",
         emptyOk: '✅ 선택한 조건에서 출석인정 세부 분류 의심 항목이 없습니다.',
+        badgeClass: 'stats-badge-near',
+        rowClass: 'row-near'
+      },
+      full_day_non_absence: {
+        title: '조회~종례 전교시 결시 · 지각/조퇴/결과',
+        hint: '조회부터 전체 수업교시·종례까지 모두 빠졌으나 결석이 아닌 지각·조퇴·결과로 처리된 기록을 확인용으로 조회합니다.',
+        emptyOk: '✅ 선택한 조건에서 전교시 결시 · 지각/조퇴/결과 점검 대상이 없습니다.',
         badgeClass: 'stats-badge-near',
         rowClass: 'row-near'
       },
@@ -664,7 +671,7 @@ export const AttendanceStatsView = {
         <div class="print-page a4-landscape stats-page">
           <div class="page-header">
             <div class="page-title-group">
-              <h2 class="page-title">🔎 출결기록 오류점검 · ${escapeHtml(meta.title)}</h2>
+              <h2 class="page-title">🔎 출결기록 점검사항 · ${escapeHtml(meta.title)}</h2>
               <span class="page-period-tag">${escapeHtml(periodLabel)}</span>
             </div>
           </div>
@@ -768,11 +775,11 @@ export const AttendanceStatsView = {
       <div class="print-page a4-landscape stats-page">
         <div class="page-header">
           <div class="page-title-group">
-            <h2 class="page-title">🔎 출석 통계 · 출결기록 오류점검 (${escapeHtml(meta.title)})</h2>
+            <h2 class="page-title">🔎 출석 통계 · 출결기록 점검사항 (${escapeHtml(meta.title)})</h2>
             <span class="page-period-tag">${escapeHtml(periodLabel)}</span>
           </div>
           <div class="page-meta">
-            <span class="meta-item">오류 <strong>${summary.totalErrors}건</strong> (${summary.affectedStudentCount}명)</span>
+            <span class="meta-item">점검 대상 <strong>${summary.totalErrors}건</strong> (${summary.affectedStudentCount}명)</span>
             <span class="meta-item print-timestamp"></span>
           </div>
         </div>
@@ -793,7 +800,7 @@ export const AttendanceStatsView = {
                 <th>일자</th>
                 <th>체크 교시</th>
                 <th>출결 상태</th>
-                <th>오류 내용</th>
+                <th>점검 내용</th>
                 <th class="no-print">조치</th>
               </tr>
             </thead>
@@ -807,10 +814,10 @@ export const AttendanceStatsView = {
   },
 
   /**
-   * 출결기록 오류점검 결과를 엑셀 호환 CSV 문자열로 변환
+   * 출결기록 점검사항 결과를 엑셀 호환 CSV 문자열로 변환
    */
   toAuditCsv(auditResult) {
-    const headers = ['연번', '학년', '반', '번호', '학번', '성명', '일자', '요일', '체크교시', '교시수', '출결상태', '사유', '오류유형', '오류설명'];
+    const headers = ['연번', '학년', '반', '번호', '학번', '성명', '일자', '요일', '체크교시', '교시수', '출결상태', '사유', '점검유형', '점검설명'];
     const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
     const lines = [headers.map(esc).join(',')];
 
