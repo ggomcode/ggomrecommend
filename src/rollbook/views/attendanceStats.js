@@ -739,9 +739,9 @@ export const AttendanceStatsView = {
               <td>${idx + 1}</td>
               <td>${escapeHtml(`${r.grade}학년 ${r.ban}반`)}</td>
               <td class="col-id-num">${r.num}번 <span style="color:#64748b;font-size:11px;">(${escapeHtml(r.studentId)})</span></td>
-              <td class="col-name"><strong>${escapeHtml(r.name)}</strong>${withdrawnBadge}</td>
+              <td class="font-bold">${escapeHtml(r.name)}${withdrawnBadge}</td>
               <td>${escapeHtml(r.date)}${r.dayOfWeek ? ` <span style="color:#64748b;">(${escapeHtml(r.dayOfWeek)})</span>` : ''}</td>
-              <td><strong>${escapeHtml(r.periodsLabel)}</strong> <span style="color:#64748b;font-size:11px;">(${r.periodCount}교시)</span></td>
+              <td><strong>${escapeHtml(r.periodsLabel)}</strong> <span style="color:#64748b;font-size:11px;">(${r.dayMaxClassPeriod > 0 ? `${r.dayMaxClassPeriod}교시 수업` : '수업 없음'})</span></td>
               <td><span class="stats-detail-status">${escapeHtml(r.statusLabel)}</span></td>
               <td title="${escapeHtml(r.errorDetail)}">
                 <span class="stats-badge ${meta.badgeClass}">${escapeHtml(r.errorLabel || meta.title)}</span>
@@ -817,7 +817,7 @@ export const AttendanceStatsView = {
    * 출결기록 점검사항 결과를 엑셀 호환 CSV 문자열로 변환
    */
   toAuditCsv(auditResult) {
-    const headers = ['연번', '학년', '반', '번호', '학번', '성명', '일자', '요일', '체크교시', '교시수', '출결상태', '사유', '점검유형', '점검설명'];
+    const headers = ['연번', '학년', '반', '번호', '학번', '성명', '일자', '요일', '체크교시', '당일수업교시', '출결상태', '사유', '점검유형', '점검설명'];
     const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
     const lines = [headers.map(esc).join(',')];
 
@@ -832,7 +832,7 @@ export const AttendanceStatsView = {
         r.date,
         r.dayOfWeek,
         r.periodsLabel,
-        r.periodCount,
+        r.dayMaxClassPeriod > 0 ? `${r.dayMaxClassPeriod}교시` : '수업 없음',
         r.statusLabel,
         r.reason || '',
         r.errorLabel || r.errorType,

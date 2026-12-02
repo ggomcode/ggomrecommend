@@ -4282,19 +4282,80 @@ export const RollbookModel = {
 
       const dObj = new Date(`${date}T00:00:00`);
       const dayOfWeek = !isNaN(dObj.getTime()) ? dayNames[dObj.getDay()] : '';
+      const stGrade = this.getStudentGrade(student);
+      let dayMaxClassPeriod = 0;
+      if (dayOfWeek && dayOfWeek !== '토' && dayOfWeek !== '일') {
+        if (!(holidaysMap && this.isNonSchoolHoliday(holidaysMap, date, stGrade))) {
+          const maxP = AcademicConfig.periodsPerDay[dayOfWeek] || 6;
+          for (let p = 1; p <= maxP; p++) {
+            if (!(holidaysMap && this.isPeriodCancelled(holidaysMap, date, p, stGrade))) {
+              dayMaxClassPeriod = p;
+            }
+          }
+        }
+      }
+
+      const neisCatRaw = neisCatByGroupKey.get(`${student.studentId}|${date}`) || '';
+      const neisKinds = this.extractNeisAttendanceKinds(neisCatRaw);
+      const dailyAnalysis = (dayOfWeek && dayOfWeek !== '토' && dayOfWeek !== '일')
+        ? this.analyzeDailyAttendance(student, dayOfWeek, date, overridesMap, false, registryMap, holidaysMap)
+        : null;
+
+      let attendanceKinds = [];
+      if (dailyAnalysis && !dailyAnalysis.isNormal && !dailyAnalysis.isExcluded) {
+        if (dailyAnalysis.isAbsence) {
+          attendanceKinds = ['결석'];
+        } else {
+          if (dailyAnalysis.isLate) attendanceKinds.push('지각');
+          if (dailyAnalysis.isEarlyLeave) attendanceKinds.push('조퇴');
+          if (dailyAnalysis.isClassSkipped) attendanceKinds.push('결과');
+        }
+      } else if (neisKinds.length > 0) {
+        attendanceKinds = [...neisKinds];
+      } else if (targetSessions.some(s => !s.isPendingMissing)) {
+        const nonPendingPeriods = targetSessions.filter(s => !s.isPendingMissing).map(s => s.period);
+        const dayAllSlots = ['조'];
+        for (let p = 1; p <= (dayMaxClassPeriod || 6); p++) dayAllSlots.push(p);
+        dayAllSlots.push('종');
+        const activeSlots = holidaysMap
+          ? dayAllSlots.filter(p => !this.isPeriodCancelled(holidaysMap, date, p, stGrade))
+          : dayAllSlots;
+        if (activeSlots.length > 0) {
+          const allAbsent = activeSlots.every(p => nonPendingPeriods.includes(p));
+          if (allAbsent) {
+            attendanceKinds = ['결석'];
+          } else {
+            const firstSlot = activeSlots[0];
+            const lastSlot = activeSlots[activeSlots.length - 1];
+            const startsAtFirst = nonPendingPeriods.includes(firstSlot);
+            const endsAtLast = nonPendingPeriods.includes(lastSlot);
+            if (startsAtFirst) attendanceKinds.push('지각');
+            if (endsAtLast) attendanceKinds.push('조퇴');
+            if (!startsAtFirst && !endsAtLast) attendanceKinds.push('결과');
+          }
+        }
+      }
+
       const statusCounts = new Map();
       targetSessions.forEach(s => {
-        const label = s.isPendingMissing ? '미(미입력)' : (this.getStatusDisplayText(s.rawStatus) || s.rawStatus);
+        const raw = String(s.rawStatus || '').trim();
+        const label = s.isPendingMissing
+          ? '미(미입력)'
+          : (raw.startsWith('인(') ? raw : (this.getStatusDisplayText(raw) || raw));
         statusCounts.set(label, (statusCounts.get(label) || 0) + 1);
       });
       const statusLabels = Array.from(statusCounts.entries())
         .sort((a, b) => b[1] - a[1])
         .map(([label]) => label);
+      const baseStatusText = statusLabels.join(', ');
+      const statusLabel = attendanceKinds.length > 0
+        ? `${attendanceKinds.join('·')} (${baseStatusText})`
+        : baseStatusText;
 
       affectedStudentSet.add(student.studentId);
       rows.push({
         studentId: student.studentId,
-        grade: this.getStudentGrade(student),
+        grade: stGrade,
         ban: student.ban,
         num: student.num,
         name: student.name,
@@ -4303,10 +4364,12 @@ export const RollbookModel = {
         date,
         month: date.slice(0, 7),
         dayOfWeek,
+        dayMaxClassPeriod,
+        attendanceKind: attendanceKinds.join('·'),
         periods: targetSessions.map(s => s.period),
         periodsLabel: targetSessions.map(s => s.period).join(','),
         periodCount: targetSessions.length,
-        statusLabel: statusLabels.join(', '),
+        statusLabel,
         reason: dailyReason || '',
         errorType,
         errorLabel,
