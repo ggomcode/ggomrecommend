@@ -1,5 +1,6 @@
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
+import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 
 // GitHub Actions 환경에서는 저장소 이름(ggomrecommend 또는 pogokrecommend)을 자동 감지
@@ -10,6 +11,8 @@ export default defineConfig({
   base: basePath,
   plugins: [
     vue(),
+    // 꼼스카(ggomsca)는 React 앱이므로 sca/ 폴더의 .jsx 파일에만 React 변환을 적용
+    react({ include: /[\\/]sca[\\/].*\.jsx$/ }),
     tailwindcss(),
     {
       name: 'redirect-base-middleware',
@@ -18,6 +21,13 @@ export default defineConfig({
           const cleanBase = basePath.replace(/\/$/, '')
           if (req.url === cleanBase) {
             res.writeHead(302, { Location: basePath })
+            res.end()
+            return
+          }
+          // 꼼스카: /sca 처럼 끝 슬래시 없이 들어오면 /sca/ 로 보내 React 앱(sca/index.html)이 열리게 함
+          const scaMatch = req.url && req.url.match(new RegExp(`^${cleanBase}/sca(\\?.*)?$`))
+          if (scaMatch) {
+            res.writeHead(302, { Location: `${cleanBase}/sca/${scaMatch[1] || ''}` })
             res.end()
             return
           }
@@ -35,6 +45,7 @@ export default defineConfig({
     rollupOptions: {
       input: {
         main: 'index.html',
+        sca: 'sca/index.html', // 꼼스카 → 배포 주소 /<저장소명>/sca/
       },
     },
   },

@@ -1080,8 +1080,61 @@
                 </div>
               </div>
 
+              <!-- ☕ 꼼스카 전용: 스터디카페 이름 (비워 두면 '꼼스카') -->
+              <div
+                v-if="m.id === 'sca'"
+                class="mt-3 p-3 rounded-xl border bg-amber-50/70 dark:bg-amber-950/20 border-amber-200 dark:border-amber-800"
+              >
+                <div class="flex items-center justify-between mb-1.5">
+                  <span class="text-xs font-bold text-amber-900 dark:text-amber-200">☕ 스터디카페 이름</span>
+                  <span v-if="scaCafeNameSaving" class="text-[10px] text-amber-700">저장 중…</span>
+                  <span v-else-if="scaCafeNameSaved" class="text-[10px] font-bold text-emerald-600">✓ 저장됨</span>
+                </div>
+                <input
+                  type="text"
+                  :value="m.extraConfig?.cafeName || ''"
+                  :placeholder="`비워 두면 '${DEFAULT_SCA_CAFE_NAME}'로 표시됩니다 (예: 청람재)`"
+                  maxlength="20"
+                  draggable="false"
+                  @keydown.enter="$event.target.blur()"
+                  @blur="saveScaCafeName(m, $event.target.value)"
+                  class="w-full text-sm font-semibold bg-white dark:bg-slate-800 border border-amber-200 dark:border-amber-700 rounded-md px-2.5 py-1.5 focus:outline-none focus:ring-1 focus:ring-amber-400"
+                />
+                <p class="text-[10px] text-amber-800/80 dark:text-amber-300/80 mt-1.5 leading-relaxed">
+                  대문 제목, 꼼스카 화면 상단, 서약서·감독 명부에 표시됩니다. 입력 후 Enter 또는 다른 곳을 클릭하면 저장됩니다.
+                </p>
+
+                <!-- 로그인 화면 아래 대문 노출 토글 (기본: 숨김) -->
+                <div class="mt-3 pt-2.5 border-t border-amber-200/80 dark:border-amber-800/60 flex items-center justify-between gap-2">
+                  <div class="min-w-0">
+                    <div class="text-xs font-bold text-amber-900 dark:text-amber-200">🔐 로그인 화면 아래 대문</div>
+                    <div class="text-[10px] text-amber-800/80 dark:text-amber-300/80 leading-snug">
+                      로그인 카드 아래에 '{{ m.extraConfig?.cafeName || DEFAULT_SCA_CAFE_NAME }}' 바로가기를 표시합니다.
+                    </div>
+                  </div>
+                  <div class="flex items-center gap-1.5 shrink-0">
+                    <span class="text-[11px] font-bold" :class="m.extraConfig?.showOnLoginPage ? 'text-amber-700' : 'text-slate-400'">
+                      {{ m.extraConfig?.showOnLoginPage ? '노출' : '숨김' }}
+                    </span>
+                    <button
+                      type="button"
+                      @click="toggleScaLoginGate(m)"
+                      class="relative w-9 h-5 rounded-full transition-colors border-none cursor-pointer shrink-0"
+                      :class="m.extraConfig?.showOnLoginPage ? 'bg-amber-500' : 'bg-slate-300 dark:bg-slate-700'"
+                      :title="m.extraConfig?.showOnLoginPage ? '로그인 화면에서 숨기기' : '로그인 화면에 노출하기'"
+                    >
+                      <span
+                        class="absolute top-0.5 left-0.5 w-4 h-4 bg-white rounded-full shadow transition-transform"
+                        :class="m.extraConfig?.showOnLoginPage ? 'translate-x-4' : 'translate-x-0'"
+                      ></span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+
               <!-- 🔑 학교 관리자 Secret 접속경로 (비밀번호 없는 임시 게스트 열람) -->
-              <div 
+              <div
+                v-if="m.id !== 'sca'"
                 class="mt-3 p-3 rounded-xl border transition-all"
                 :class="m.secretAccessEnabled
                   ? (isSecretExpired(m) 
@@ -1603,7 +1656,8 @@ import {
   getIsoDateFromTimestamp,
   MODULE_CODE_MAP,
   RECOMMENDED_SYSTEM_NAMES,
-  SUITE_TARGET_GROUPS
+  SUITE_TARGET_GROUPS,
+  DEFAULT_SCA_CAFE_NAME
 } from '../../api/suiteModulesApi.js'
 import {
   GraduationCap,
@@ -1613,7 +1667,8 @@ import {
   BookOpen,
   BarChart3,
   GripVertical,
-  Grid
+  Grid,
+  Coffee
 } from 'lucide-vue-next'
 
 const auth = useAuthStore()
@@ -1788,6 +1843,40 @@ async function toggleModuleEnabled(m) {
     await saveSuiteModules(suiteModules.value)
   } catch (err) {
     console.error('Failed to auto-save module enabled state:', err)
+  }
+}
+
+// ── 꼼스카: 스터디카페 이름 저장 (비워 두면 '꼼스카'로 표시) ──────────
+const scaCafeNameSaving = ref(false)
+const scaCafeNameSaved = ref(false)
+async function saveScaCafeName(m, rawValue) {
+  const value = String(rawValue || '').trim()
+  if (!m.extraConfig) m.extraConfig = {}
+  if ((m.extraConfig.cafeName || '') === value) return
+  m.extraConfig = { ...m.extraConfig, cafeName: value }
+  scaCafeNameSaving.value = true
+  try {
+    localStorage.setItem('suite_modules_cache', JSON.stringify(suiteModules.value))
+    localStorage.setItem('pcm_sca_cafe_name', value || DEFAULT_SCA_CAFE_NAME)
+    await saveSuiteModules(suiteModules.value)
+    scaCafeNameSaved.value = true
+    setTimeout(() => { scaCafeNameSaved.value = false }, 2000)
+  } catch (err) {
+    console.error('Failed to save sca cafe name:', err)
+  } finally {
+    scaCafeNameSaving.value = false
+  }
+}
+
+// ── 꼼스카: 로그인 화면 아래 대문 노출 토글 (기본 숨김) ────────────────
+async function toggleScaLoginGate(m) {
+  const next = !(m.extraConfig?.showOnLoginPage === true)
+  m.extraConfig = { ...(m.extraConfig || {}), showOnLoginPage: next }
+  try {
+    localStorage.setItem('suite_modules_cache', JSON.stringify(suiteModules.value))
+    await saveSuiteModules(suiteModules.value)
+  } catch (err) {
+    console.error('Failed to save sca login gate toggle:', err)
   }
 }
 
@@ -2299,7 +2388,8 @@ const iconMap = {
   exam_intent: ClipboardList,
   junior_college: School,
   rollbook: BookOpen,
-  stat: BarChart3
+  stat: BarChart3,
+  sca: Coffee
 }
 
 function getModuleThemeClasses(m) {
@@ -2316,6 +2406,8 @@ function getModuleThemeClasses(m) {
       return { iconBox: 'bg-teal-50 text-teal-600 dark:bg-teal-900/30 dark:text-teal-400', categoryBadge: 'bg-teal-50 text-teal-700' }
     case 'stat':
       return { iconBox: 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300', categoryBadge: 'bg-slate-100 text-slate-700' }
+    case 'sca':
+      return { iconBox: 'bg-amber-50 text-amber-600 dark:bg-amber-900/30 dark:text-amber-400', categoryBadge: 'bg-amber-50 text-amber-700' }
     default:
       return { iconBox: 'bg-slate-100 text-slate-700', categoryBadge: 'bg-slate-100 text-slate-700' }
   }

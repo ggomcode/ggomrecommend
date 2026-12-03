@@ -427,6 +427,48 @@
           </div>
         </div>
 
+        <!-- 카드 8: 꼼스카 - 학교 스터디카페 (제목은 관리자 설정 카페 이름, 없으면 '꼼스카') -->
+        <div
+          v-else-if="mod.id === 'sca' && isModuleVisible('sca')"
+          @click="enterScaSystem"
+          class="group relative bg-white rounded-3xl p-6 sm:p-7 border border-slate-200/80 shadow-md hover:shadow-xl hover:border-amber-500 transition-all duration-300 cursor-pointer flex flex-col justify-between overflow-hidden"
+        >
+          <div class="absolute -top-20 -right-20 w-40 h-40 bg-amber-500/10 rounded-full blur-2xl group-hover:scale-150 transition-transform duration-500"></div>
+
+          <div>
+            <div class="flex items-center justify-between gap-3 mb-6">
+              <div class="w-13 h-13 rounded-2xl bg-amber-50 text-amber-600 flex items-center justify-center shrink-0 group-hover:bg-amber-500 group-hover:text-white transition-all duration-300 shadow-xs border border-amber-100">
+                <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M10 2v2"/><path d="M14 2v2"/><path d="M6 2v2"/>
+                  <path d="M16 8a1 1 0 0 1 1 1v8a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1h14a4 4 0 1 1 0 8h-1"/>
+                </svg>
+              </div>
+              <span class="-mr-6 sm:-mr-7 pl-3.5 pr-5 sm:pr-6 py-1.5 rounded-l-full rounded-r-none text-xs font-bold shadow-xs whitespace-nowrap shrink-0 bg-amber-100 text-amber-800 border-y border-l border-r-0 border-amber-200">
+                {{ mod.badge || '좌석 예약 · 출석' }}
+              </span>
+            </div>
+
+            <div class="inline-block px-2.5 py-1 rounded-md text-xs font-extrabold bg-amber-100 text-amber-700 mb-3">
+              {{ mod.name || '학교 스터디카페' }}
+            </div>
+
+            <h3 class="text-xl sm:text-2xl font-bold text-slate-900 group-hover:text-amber-600 transition-colors mb-3">
+              {{ getScaCafeName(mod) }}
+            </h3>
+
+            <p class="text-xs sm:text-sm text-slate-600 leading-relaxed">
+              {{ mod.description }}
+            </p>
+          </div>
+
+          <div class="mt-8 pt-6 border-t border-slate-100 flex items-center justify-between text-sm font-bold text-amber-600">
+            <span>스터디카페 바로가기</span>
+            <svg class="w-5 h-5 group-hover:translate-x-1.5 transition-transform" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M14 5l7 7m0 0l-7 7m7-7H3" />
+            </svg>
+          </div>
+        </div>
+
         </template>
       </div>
     </main>
@@ -601,7 +643,9 @@ import {
   fetchSuiteModules,
   getModuleStatus,
   DEFAULT_SUITE_MODULES,
-  saveSealedStatSheetPassword
+  saveSealedStatSheetPassword,
+  getScaCafeName,
+  getScaUrl
 } from '../api/suiteModulesApi.js'
 
 const router = useRouter()
@@ -754,6 +798,7 @@ const portalGridClass = computed(() => {
   if (isModuleVisible('junior_college')) cardCount++
   if (isModuleVisible('rollbook')) cardCount++
   if (isModuleVisible('stat')) cardCount++
+  if (isModuleVisible('sca')) cardCount++
 
   if (cardCount >= 6) return 'grid-cols-1 md:grid-cols-2 lg:grid-cols-3 max-w-7xl'
   if (cardCount === 5) return 'grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 max-w-7xl'
@@ -884,6 +929,12 @@ async function submitStatPassword() {
 function enterRollbookSystem() {
   if (!checkModuleScheduleAccess("rollbook")) return
   router.push('/rollbook')
+}
+
+// 꼼스카는 별도 앱(/sca/)이므로 페이지 이동. 교사·관리자는 로그인 세션이 공유되어 자동 로그인됩니다.
+function enterScaSystem() {
+  if (!checkModuleScheduleAccess("sca")) return
+  window.location.href = getScaUrl()
 }
 
 async function enterPrincipalSystem() {

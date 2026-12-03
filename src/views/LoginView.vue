@@ -616,6 +616,25 @@
         </button>
       </div>
       <p v-if="success" class="text-sm font-semibold text-center mt-4 text-emerald-600 bg-emerald-50 p-2.5 rounded-lg border border-emerald-200">{{ success }}</p>
+
+      <!-- ☕ 꼼스카 대문: 학교 스터디카페 (로그인 없이 이동 → 꼼스카 자체 학생/학부모/교사 로그인) -->
+      <a
+        v-if="showScaGate"
+        :href="scaUrl"
+        class="mt-6 flex items-center gap-3 p-3.5 rounded-2xl border border-amber-200/80 bg-amber-50/70 hover:bg-amber-100/80 hover:border-amber-400 transition-all no-underline group relative"
+      >
+        <div class="w-10 h-10 rounded-xl bg-white text-amber-600 border border-amber-100 flex items-center justify-center shrink-0 shadow-2xs group-hover:bg-amber-500 group-hover:text-white transition-colors">
+          <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M10 2v2"/><path d="M14 2v2"/><path d="M6 2v2"/>
+            <path d="M16 8a1 1 0 0 1 1 1v8a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1h14a4 4 0 1 1 0 8h-1"/>
+          </svg>
+        </div>
+        <div class="flex-1 min-w-0 text-left">
+          <div class="text-sm font-black text-slate-900 leading-tight">{{ scaCafeName }}</div>
+          <div class="text-[11px] font-semibold text-amber-700 mt-0.5">학교 스터디카페 · 좌석 예약 및 출석</div>
+        </div>
+        <span class="text-amber-600 font-black group-hover:translate-x-1 transition-transform">→</span>
+      </a>
       </div>
     </main>
 
@@ -672,7 +691,7 @@ import { useAuthStore } from '../stores/auth'
 import { schoolName, fetchSchoolName } from '../utils/schoolConfig'
 import { checkRuralSystemOpenStatus } from '../api/ruralApi.js'
 import { checkExamIntentSystemEnabled } from '../api/examIntentApi.js'
-import { fetchLoginSystemName, loginSystemName, fetchSuiteModules, getModuleStatus, DEFAULT_SYSTEM_NAME } from '../api/suiteModulesApi.js'
+import { fetchLoginSystemName, loginSystemName, fetchSuiteModules, getModuleStatus, DEFAULT_SYSTEM_NAME, getScaCafeName, getScaUrl, isScaLoginGateEnabled } from '../api/suiteModulesApi.js'
 import { setStatSessionPassword } from '../api/statApi.js'
 import { supabase } from '../utils/supabaseClient'
 import { fetchRoundSchedulesMap, parseKstDate } from '../utils/roundSchedule'
@@ -870,6 +889,18 @@ const cleanPhoneInput = computed(() => {
 })
 
 const suiteModules = ref([])
+
+// ☕ 꼼스카 대문(로그인 화면 아래): 관리자 설정의 '로그인 화면 대문' 토글이 켜져 있고,
+//    꼼스카 모듈 자체가 '노출' + 운영 기간 중일 때만 표시 (기본값: 숨김)
+const scaModule = computed(() => suiteModules.value.find(m => m.id === 'sca') || null)
+const showScaGate = computed(() => {
+  const m = scaModule.value
+  if (!m || m.isEnabled === false || m.isEnabled === 'false') return false
+  if (!isScaLoginGateEnabled(m)) return false
+  return getModuleStatus(m).isOpen
+})
+const scaCafeName = computed(() => getScaCafeName(scaModule.value))
+const scaUrl = getScaUrl()
 const displaySystemName = computed(() => loginSystemName.value || '')
 
 const activeModuleBadges = computed(() => {

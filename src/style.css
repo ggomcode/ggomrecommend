@@ -1,4 +1,6 @@
 @import "tailwindcss";
+/* 꼼스카(React, sca/)는 자체 CSS로 별도 빌드되므로 Vue 스타일 스캔 대상에서 제외 */
+@source not "../sca";
 @import "pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css";
 
 @plugin "@tailwindcss/forms";

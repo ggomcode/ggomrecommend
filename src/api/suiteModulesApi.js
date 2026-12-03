@@ -151,8 +151,51 @@ export const DEFAULT_SUITE_MODULES = [
     simpleSecretAccessExpiresAt: null,
     simpleSecretAccessDate: '',
     simpleSecretAccessToken: ''
+  },
+  {
+    // 꼼스카(ggomsca): 별도 React 앱(/sca/)으로 이동. 대문 제목은 extraConfig.cafeName (없으면 '꼼스카')
+    id: 'sca',
+    name: '학교 스터디카페',
+    category: '학습 공간',
+    badge: '좌석 예약 · 출석',
+    description: '자기주도학습실 좌석 예약, GPS 출석 인증, 실시간 출석 현황, 안전 감독 명부 및 이용 서약서 관리',
+    icon: 'Coffee',
+    colorTheme: 'amber',
+    isEnabled: true,
+    alwaysOpen: true,
+    startAt: '',
+    endAt: '',
+    sortOrder: 7,
+    targetRoles: ['student', 'parent', 'teacher', 'admin'],
+    // cafeName: 대문/화면에 표시할 카페 이름, showOnLoginPage: 로그인 화면 아래 대문 노출 여부(기본 숨김)
+    extraConfig: { cafeName: '', showOnLoginPage: false },
+    secretAccessEnabled: false,
+    secretAccessExpireDate: '',
+    secretAccessExpiresAt: null,
+    secretAccessDate: '',
+    secretAccessToken: ''
   }
 ]
+
+// ── 꼼스카(학교 스터디카페) ───────────────────────────────────────────
+export const DEFAULT_SCA_CAFE_NAME = '꼼스카'
+
+/** 대문에 표시할 스터디카페 이름 (설정이 없으면 '꼼스카') */
+export function getScaCafeName(module) {
+  const name = String(module?.extraConfig?.cafeName || '').trim()
+  return name || DEFAULT_SCA_CAFE_NAME
+}
+
+/** 로그인 화면 아래 꼼스카 대문 노출 여부 (기본값: 노출 안 함) */
+export function isScaLoginGateEnabled(module) {
+  return module?.extraConfig?.showOnLoginPage === true
+}
+
+/** 꼼스카 앱 주소 (/ggomrecommend/sca/ 또는 /pogokrecommend/sca/) */
+export function getScaUrl() {
+  const base = import.meta.env.BASE_URL || '/'
+  return `${base.endsWith('/') ? base : base + '/'}sca/`
+}
 
 // ── 모듈별 내부 라우트 경로 매핑 ─────────────────────────────────────
 export const MODULE_ROUTE_MAP = {
