@@ -2,57 +2,55 @@
  * 내신 9등급제 ↔ 5등급제(2028 대입 개편) 누적 백분위 기반 환산 및 산점도 축/색상 유틸리티
  */
 
-// 9등급제 표준 누적 백분위 경계 (정수 k등급을 해당 등급 구간의 중앙에 배치, .5를 등급 경계로 보간)
+// 9등급제 누적 백분위 경계 (정수 k ~ k+1 구간의 폭을 해당 등급 비율 4/7/12/17/20/17/12/7/4%로 배치)
 const GRADE_9_CURVE = [
   { grade: 1.0, pct: 0 },
-  { grade: 1.5, pct: 4 },
-  { grade: 2.5, pct: 11 },
-  { grade: 3.5, pct: 23 },
-  { grade: 4.5, pct: 40 },
-  { grade: 5.5, pct: 60 },
-  { grade: 6.5, pct: 77 },
-  { grade: 7.5, pct: 89 },
-  { grade: 8.5, pct: 96 },
-  { grade: 9.0, pct: 100 }
+  { grade: 2.0, pct: 4 },
+  { grade: 3.0, pct: 11 },
+  { grade: 4.0, pct: 23 },
+  { grade: 5.0, pct: 40 },
+  { grade: 6.0, pct: 60 },
+  { grade: 7.0, pct: 77 },
+  { grade: 8.0, pct: 89 },
+  { grade: 9.0, pct: 96 }
 ]
 
-// 5등급제 표준 누적 백분위 경계 (1등급 10%, 2등급 24%, 3등급 32%, 4등급 24%, 5등급 10%)
+// 5등급제 누적 백분위 경계 (정수 k ~ k+1 구간의 폭을 10/24/32/24/10%로 배치)
 const GRADE_5_CURVE = [
   { grade: 1.0, pct: 0 },
-  { grade: 1.5, pct: 10 },
-  { grade: 2.5, pct: 34 },
-  { grade: 3.5, pct: 66 },
-  { grade: 4.5, pct: 90 },
-  { grade: 5.0, pct: 100 }
+  { grade: 2.0, pct: 10 },
+  { grade: 3.0, pct: 34 },
+  { grade: 4.0, pct: 66 },
+  { grade: 5.0, pct: 90 }
 ]
 
 /**
- * 9등급제 차트 상단 구간 라벨 및 세로 경계선 정의 (선형 1.0~9.0 축 기준: .5 경계선, 정수 등급 중앙선)
+ * 9등급제 차트 상단 비율 구간 및 경계선 정의 (구간 폭이 등급별 비율 4/7/12/17/20/17/12/7/4%와 일치)
  */
 export const NINE_GRADE_BANDS = [
-  { grade: 1, label: '1등급대', ratioText: '4%', startPct: 0, endPct: 6.25, midPct: 3.125 },
-  { grade: 2, label: '2등급대', ratioText: '7%', startPct: 6.25, endPct: 18.75, midPct: 12.5 },
-  { grade: 3, label: '3등급대', ratioText: '12%', startPct: 18.75, endPct: 31.25, midPct: 25 },
-  { grade: 4, label: '4등급대', ratioText: '17%', startPct: 31.25, endPct: 43.75, midPct: 37.5 },
-  { grade: 5, label: '5등급대', ratioText: '20%', startPct: 43.75, endPct: 56.25, midPct: 50 },
-  { grade: 6, label: '6등급대', ratioText: '17%', startPct: 56.25, endPct: 68.75, midPct: 62.5 },
-  { grade: 7, label: '7등급대', ratioText: '12%', startPct: 68.75, endPct: 81.25, midPct: 75 },
-  { grade: 8, label: '8등급대', ratioText: '7%', startPct: 81.25, endPct: 93.75, midPct: 87.5 },
-  { grade: 9, label: '9등급대', ratioText: '4%', startPct: 93.75, endPct: 100, midPct: 96.875 }
+  { grade: 1, label: '1', ratioText: '4%', startPct: 0, endPct: 4, midPct: 2 },
+  { grade: 2, label: '2', ratioText: '7%', startPct: 4, endPct: 11, midPct: 7.5 },
+  { grade: 3, label: '3', ratioText: '12%', startPct: 11, endPct: 23, midPct: 17 },
+  { grade: 4, label: '4', ratioText: '17%', startPct: 23, endPct: 40, midPct: 31.5 },
+  { grade: 5, label: '5', ratioText: '20%', startPct: 40, endPct: 60, midPct: 50 },
+  { grade: 6, label: '6', ratioText: '17%', startPct: 60, endPct: 77, midPct: 68.5 },
+  { grade: 7, label: '7', ratioText: '12%', startPct: 77, endPct: 89, midPct: 83 },
+  { grade: 8, label: '8', ratioText: '7%', startPct: 89, endPct: 96, midPct: 92.5 },
+  { grade: 9, label: '9', ratioText: '4%', startPct: 96, endPct: 100, midPct: 98 }
 ]
 
-export const NINE_GRADE_DIVIDERS = [6.25, 18.75, 31.25, 43.75, 56.25, 68.75, 81.25, 93.75]
-export const NINE_GRADE_MIDPOINTS = [12.5, 25, 37.5, 50, 62.5, 75, 87.5]
+export const NINE_GRADE_DIVIDERS = [4, 11, 23, 40, 60, 77, 89, 96]
+export const NINE_GRADE_MIDPOINTS = [2, 7.5, 17, 31.5, 50, 68.5, 83, 92.5, 98]
 
 /**
- * 5등급제 차트 상단 눈금 및 세로 경계선 정의 (구간 폭이 누적 % 비율과 일치)
+ * 5등급제 차트 상단 비율 구간 및 경계선 정의 (구간 폭이 등급별 비율 10/24/32/24/10%와 일치)
  */
 export const FIVE_GRADE_BANDS = [
-  { grade: 1, label: '1등급대', ratioText: '10%', startPct: 0, endPct: 10, midPct: 5 },
-  { grade: 2, label: '2등급대', ratioText: '24%', startPct: 10, endPct: 34, midPct: 22 },
-  { grade: 3, label: '3등급대', ratioText: '32%', startPct: 34, endPct: 66, midPct: 50 },
-  { grade: 4, label: '4등급대', ratioText: '24%', startPct: 66, endPct: 90, midPct: 78 },
-  { grade: 5, label: '5등급대', ratioText: '10%', startPct: 90, endPct: 100, midPct: 95 }
+  { grade: 1, label: '1', ratioText: '10%', startPct: 0, endPct: 10, midPct: 5 },
+  { grade: 2, label: '2', ratioText: '24%', startPct: 10, endPct: 34, midPct: 22 },
+  { grade: 3, label: '3', ratioText: '32%', startPct: 34, endPct: 66, midPct: 50 },
+  { grade: 4, label: '4', ratioText: '24%', startPct: 66, endPct: 90, midPct: 78 },
+  { grade: 5, label: '5', ratioText: '10%', startPct: 90, endPct: 100, midPct: 95 }
 ]
 
 export const FIVE_GRADE_DIVIDERS = [10, 34, 66, 90]
@@ -63,6 +61,7 @@ export const FIVE_GRADE_MIDPOINTS = [5, 22, 50, 78, 95]
  */
 export const MULTI_YEAR_COLOR_PALETTES = {
   pass: ['#2563eb', '#3b82f6', '#60a5fa', '#93c5fd', '#bfdbfe'],
+  pass_stage1: ['#059669', '#10b981', '#34d399', '#6ee7b7', '#a7f3d0'],
   stage1: ['#059669', '#10b981', '#34d399', '#6ee7b7', '#a7f3d0'],
   fail: ['#e11d48', '#f43f5e', '#fb7185', '#fda4af', '#fecdd3']
 }
@@ -149,7 +148,6 @@ export function resolveScatterPointPosition(rawGrade, sourceAcademicYear, target
   }
 
   const displayGrade = sourceSystem === '9' ? Number(g.toFixed(2)) : percentileToGrade9(pct)
-  const leftPct = ((displayGrade - 1.0) / 8.0) * 100
   return {
     rawGrade: Number(g.toFixed(2)),
     displayGrade,
@@ -157,7 +155,7 @@ export function resolveScatterPointPosition(rawGrade, sourceAcademicYear, target
     targetSystem: '9',
     wasConverted: sourceSystem !== '9',
     percentile: Number(pct.toFixed(1)),
-    leftPct: Math.max(0, Math.min(100, leftPct))
+    leftPct: Math.max(0, Math.min(100, pct))
   }
 }
 

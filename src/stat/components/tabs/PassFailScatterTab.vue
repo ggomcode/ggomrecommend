@@ -157,14 +157,18 @@
         <!-- Legend and Count Info -->
         <div class="flex flex-wrap items-center gap-2 text-xs">
           <div class="flex items-center gap-2 bg-slate-50 px-3 py-1.5 rounded-xl border border-slate-200 text-slate-700">
-            <span class="inline-flex items-center gap-1 font-bold text-blue-700" title="최종 합격 또는 등록">
-              <span class="w-3 h-3 rounded-full bg-blue-600 inline-block"></span> 최종합격 {{ totalPassCount }}건
+            <span class="inline-flex items-center gap-1 font-bold text-blue-700" title="1차 단계 없이 최종 합격 또는 등록">
+              <span class="w-3 h-3 rounded-full bg-blue-600 inline-block"></span> 최종합격 {{ totalDirectPassCount }}건
+            </span>
+            <span class="text-slate-300">|</span>
+            <span class="inline-flex items-center gap-1 font-bold text-emerald-700" title="1차 합격 후 최종 합격">
+              <span class="w-3 h-3 rounded-full bg-emerald-600 inline-block"></span> 1차후 합격 {{ totalStage1FinalPassCount }}건
             </span>
             <span class="text-slate-300">|</span>
             <span 
               class="inline-flex items-center gap-1 font-bold transition-opacity"
               :class="showStage1Pass ? 'text-emerald-700' : 'text-slate-500'"
-              title="1단계 합격 후 최종 불합격"
+              title="1차 합격 후 최종 불합격 또는 최종결과 미기재 (체크 시 표시)"
             >
               <span class="text-emerald-600 text-xs">▲</span> 1차합격 {{ totalStage1PassCount }}건
             </span>
@@ -371,7 +375,9 @@
           <span 
             :class="[
               'px-1.5 py-0.5 rounded text-[10px] font-black shrink-0',
-              hoveredPoint.isPass ? 'bg-blue-500 text-white' : (hoveredPoint.isStage1Pass ? 'bg-emerald-600 text-white' : 'bg-rose-500 text-white')
+              hoveredPoint.markerType === 'pass_stage1'
+                ? 'bg-emerald-600 text-white'
+                : (hoveredPoint.isPass ? 'bg-blue-500 text-white' : (hoveredPoint.isStage1Pass ? 'bg-emerald-600 text-white' : 'bg-rose-500 text-white'))
             ]"
           >
             {{ hoveredPoint.resultBadge || hoveredPoint.resultText }}
@@ -396,7 +402,7 @@
           </div>
           <div v-if="hoveredPoint.finalStage">
             <strong class="text-white">최종단계:</strong> 
-            <span :class="hoveredPoint.isPass ? 'text-blue-300 font-bold' : 'text-rose-300'">
+            <span :class="hoveredPoint.markerType === 'pass_stage1' ? 'text-emerald-300 font-bold' : (hoveredPoint.isPass ? 'text-blue-300 font-bold' : 'text-rose-300')">
               {{ hoveredPoint.finalStage }}
             </span>
           </div>
@@ -906,8 +912,18 @@ const currentFilteredApplications = computed(() => {
 
 const totalPlotItemsCount = computed(() => currentFilteredApplications.value.length)
 
-const totalPassCount = computed(() => {
-  return currentFilteredApplications.value.filter(app => evaluateResult(app).isFinalPass).length
+const totalDirectPassCount = computed(() => {
+  return currentFilteredApplications.value.filter(app => {
+    const r = evaluateResult(app)
+    return r.isFinalPass && !r.isStage1Passed
+  }).length
+})
+
+const totalStage1FinalPassCount = computed(() => {
+  return currentFilteredApplications.value.filter(app => {
+    const r = evaluateResult(app)
+    return r.isFinalPass && r.isStage1Passed
+  }).length
 })
 
 const totalStage1PassCount = computed(() => {

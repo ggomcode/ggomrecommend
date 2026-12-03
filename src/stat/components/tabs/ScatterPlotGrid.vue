@@ -1,23 +1,30 @@
 <template>
   <div class="scatter-grid-wrapper select-none" :class="{ 'is-print-mode': isPrintMode }">
-    <!-- Top Grade Band Axis (9등급제 & 5등급제 공통 등급대·비율 상단 표기) -->
+    <!-- Top Grade Axis (경계선 숫자 눈금 1~9 / 1~5 + 구간 폭 중앙 비율 표기) -->
     <div class="grid-header-row flex items-end">
       <!-- Left corner (above university names) -->
       <div class="univ-col-header shrink-0"></div>
 
-      <!-- Right axis band labels (aligned with chart grid dividers) -->
+      <!-- Right axis area: upper centered ratio (%) + lower boundary tick numbers -->
       <div class="plot-header-area flex-1 relative">
         <div
           v-for="band in activeGradeBands"
-          :key="`band-${targetGradeSystem}-${band.grade}`"
-          class="axis-band-label"
-          :class="{
-            'axis-band-divider': band.grade < activeGradeBands.length,
-            'is-narrow-band': targetGradeSystem === '9' && (band.grade === 1 || band.grade === 9)
-          }"
+          :key="`ratio-${targetGradeSystem}-${band.grade}`"
+          class="axis-band-ratio-cell"
+          :class="{ 'is-narrow-band': targetGradeSystem === '9' && (band.grade === 1 || band.grade === 9) }"
           :style="{ left: `${band.startPct}%`, width: `${band.endPct - band.startPct}%` }"
         >
-          <span>{{ band.label }}</span><span class="axis-band-ratio">({{ band.ratioText }})</span>
+          ({{ band.ratioText }})
+        </div>
+
+        <div
+          v-for="band in activeGradeBands"
+          :key="`tick-${targetGradeSystem}-${band.grade}`"
+          class="axis-num-label"
+          :class="{ 'axis-num-first': band.grade === 1 }"
+          :style="{ left: `${band.startPct}%` }"
+        >
+          {{ band.label }}
         </div>
       </div>
     </div>
@@ -84,7 +91,7 @@
               :key="pt.id"
               class="marker-item"
               :class="[
-                pt.markerType === 'pass' ? 'pass-marker' : (pt.markerType === 'stage1' ? 'stage1-marker' : 'fail-marker'),
+                (pt.markerType === 'pass' || pt.markerType === 'pass_stage1') ? 'pass-marker' : (pt.markerType === 'stage1' ? 'stage1-marker' : 'fail-marker'),
                 !isPrintMode ? 'cursor-pointer hover:z-40' : ''
               ]"
               :style="{
@@ -94,10 +101,11 @@
               @mouseenter="handleMouseEnter(pt, $event)"
               @mouseleave="handleMouseLeave"
             >
-              <!-- Final Pass: Blue Filled Circle ● -->
+              <!-- Final Pass: Blue Dot ● (Direct) / Emerald Green Dot ● (After Stage 1 Pass) -->
               <span
-                v-if="pt.markerType === 'pass'"
-                class="dot-symbol pass-dot"
+                v-if="pt.markerType === 'pass' || pt.markerType === 'pass_stage1'"
+                class="dot-symbol"
+                :class="pt.markerType === 'pass_stage1' ? 'pass-stage1-dot' : 'pass-dot'"
                 :style="pt.customColor ? { color: pt.customColor } : undefined"
               >●</span>
               <!-- Stage 1 Pass (when enabled): Emerald Green Filled Triangle ▲ -->
@@ -280,14 +288,14 @@ const rowPointsMap = computed(() => {
     let resultBadge = ''
 
     if (isFinalPass) {
-      markerType = 'pass'
+      markerType = isStage1Passed ? 'pass_stage1' : 'pass'
       isPass = true
       resultText = app.registerStatus === 'Y' ? '최종합격(등록)' : (finalRes || '최종합격')
-      resultBadge = '최종합격'
+      resultBadge = isStage1Passed ? '1차후 최종합격' : '최종합격'
     } else if (isStage1Passed) {
       isStage1Pass = true
       markerType = props.showStage1Pass ? 'stage1' : 'fail'
-      resultText = finalRes ? `1차합격 후 ${finalRes}` : '1차합격 (최종불합격)'
+      resultText = finalRes ? `1차합격 후 ${finalRes}` : '1차합격 (최종결과 미기재)'
       resultBadge = '1차합격'
     } else {
       markerType = 'fail'
@@ -301,7 +309,7 @@ const rowPointsMap = computed(() => {
       ? getMultiYearMarkerColor(markerType, props.baseAcademicYear, appYear)
       : null
     const yearDiff = Math.max(0, Math.min(4, Number(props.baseAcademicYear) - Number(appYear)))
-    const basePriority = markerType === 'pass' ? 30 : (markerType === 'stage1' ? 20 : 10)
+    const basePriority = (markerType === 'pass' || markerType === 'pass_stage1') ? 30 : (markerType === 'stage1' ? 20 : 10)
     const zIndex = basePriority + (4 - yearDiff)
 
     map[uName].push({
@@ -339,8 +347,8 @@ const rowPointsMap = computed(() => {
   // Calculate micro-offset for identical / very close points on the same university row
   for (const uName of Object.keys(map)) {
     const list = map[uName]
-    // Sort primarily by axis position, secondarily by marker precedence (pass -> stage1 -> fail), then newer year first
-    const markerOrder = { pass: 1, stage1: 2, fail: 3 }
+    // Sort primarily by axis position, secondarily by marker precedence (pass/pass_stage1 -> stage1 -> fail), then newer year first
+    const markerOrder = { pass: 1, pass_stage1: 2, stage1: 3, fail: 4 }
     list.sort((a, b) =>
       a.leftPct - b.leftPct ||
       ((markerOrder[a.markerType] || 3) - (markerOrder[b.markerType] || 3)) ||
@@ -430,9 +438,9 @@ function handleUnivMouseLeave() {
   font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", "Pretendard", sans-serif;
 }
 
-/* Header Row with Grade Band Labels */
+/* Header Row with Boundary Tick Numbers & Centered Width Ratios */
 .grid-header-row {
-  height: 28px;
+  height: 30px;
   margin-bottom: 2px;
 }
 
@@ -445,43 +453,36 @@ function handleUnivMouseLeave() {
   overflow: visible;
 }
 
-.axis-band-label {
+.axis-band-ratio-cell {
   position: absolute;
-  bottom: 2px;
+  top: 0;
   display: flex;
-  align-items: baseline;
-  justify-content: center;
-  text-align: center;
-  font-size: 10.5px;
-  font-weight: 800;
-  color: #1e293b;
-  line-height: 1.1;
-  white-space: nowrap;
-  overflow: hidden;
-  padding: 0 2px;
-  box-sizing: border-box;
-}
-
-.axis-band-label.is-narrow-band {
-  flex-direction: column;
   align-items: center;
-  font-size: 9.5px;
-  line-height: 1.05;
-  padding: 0 1px;
-}
-
-.axis-band-divider {
-  border-right: 1px solid #cbd5e1;
-}
-
-.axis-band-ratio {
+  justify-content: center;
   font-size: 9.5px;
   font-weight: 600;
   color: #64748b;
+  line-height: 1.1;
+  white-space: nowrap;
+  pointer-events: none;
 }
 
-.axis-band-label.is-narrow-band .axis-band-ratio {
+.axis-band-ratio-cell.is-narrow-band {
   font-size: 8.5px;
+}
+
+.axis-num-label {
+  position: absolute;
+  bottom: 1px;
+  transform: translateX(-50%);
+  font-size: 11px;
+  font-weight: 800;
+  color: #1e293b;
+  line-height: 1;
+}
+
+.axis-num-label.axis-num-first {
+  transform: translateX(0%);
 }
 
 /* Outer Chart Box */
@@ -607,6 +608,10 @@ function handleUnivMouseLeave() {
   color: #2563eb;
 }
 
+.pass-stage1-dot {
+  color: #059669;
+}
+
 /* Stage 1 Triangle: Emerald Green Filled Triangle ▲ */
 .triangle-symbol {
   font-size: 11px;
@@ -660,6 +665,11 @@ function handleUnivMouseLeave() {
   }
   .pass-dot {
     color: #1d4ed8;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+  .pass-stage1-dot {
+    color: #047857;
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
   }
