@@ -1,30 +1,25 @@
 <template>
   <div class="scatter-grid-wrapper select-none" :class="{ 'is-print-mode': isPrintMode }">
-    <!-- Top Grade Axis (경계선 숫자 눈금 1~9 / 1~5 + 구간 폭 중앙 비율 표기) -->
+    <!-- Top Grade Axis (정수 눈금 + 각 등급 비율 병기: 1(4%) ~ 9(4%) / 1(10%) ~ 5(10%)) -->
     <div class="grid-header-row flex items-end">
       <!-- Left corner (above university names) -->
       <div class="univ-col-header shrink-0"></div>
 
-      <!-- Right axis area: upper centered ratio (%) + lower boundary tick numbers -->
-      <div class="plot-header-area flex-1 relative">
-        <div
-          v-for="band in activeGradeBands"
-          :key="`ratio-${targetGradeSystem}-${band.grade}`"
-          class="axis-band-ratio-cell"
-          :class="{ 'is-narrow-band': targetGradeSystem === '9' && (band.grade === 1 || band.grade === 9) }"
-          :style="{ left: `${band.startPct}%`, width: `${band.endPct - band.startPct}%` }"
-        >
-          ({{ band.ratioText }})
-        </div>
-
-        <div
-          v-for="band in activeGradeBands"
-          :key="`tick-${targetGradeSystem}-${band.grade}`"
-          class="axis-num-label"
-          :class="{ 'axis-num-first': band.grade === 1 }"
-          :style="{ left: `${band.startPct}%` }"
-        >
-          {{ band.label }}
+      <!-- Right axis area (aligned with inner 10px padded plot track) -->
+      <div class="plot-header-area flex-1">
+        <div class="relative w-full h-full">
+          <div
+            v-for="(band, bIdx) in activeGradeBands"
+            :key="`tick-${targetGradeSystem}-${zoomTopTier}-${band.grade}`"
+            class="axis-num-label"
+            :class="{
+              'axis-num-first': bIdx === 0,
+              'axis-num-last': bIdx === activeGradeBands.length - 1
+            }"
+            :style="{ left: `${band.tickPct}%` }"
+          >
+            <span>{{ band.label }}</span><span v-if="band.ratioText" class="axis-tick-ratio">({{ band.ratioText }})</span>
+          </div>
         </div>
       </div>
     </div>
@@ -61,8 +56,8 @@
 
       <!-- Right Column: 20 Chart Rows with Grid Lines & Markers -->
       <div class="chart-canvas-column flex-1 relative flex flex-col">
-        <!-- Background Vertical Grid Lines (등급 구간 경계선 + 중앙 보조선) -->
-        <div class="grid-lines-overlay absolute inset-0 pointer-events-none">
+        <!-- Background Vertical Grid Lines (등급 눈금 실선 + .5 경계 점선, 좌우 10px 여백 트랙 기준) -->
+        <div class="grid-lines-overlay absolute pointer-events-none">
           <div
             v-for="pct in activeGradeDividers"
             :key="`vline-${targetGradeSystem}-${pct}`"
@@ -84,44 +79,53 @@
           class="univ-plot-row relative flex items-center"
           :class="{ 'has-border-bottom': idx < 19 }"
         >
-          <!-- Plot Points for this University -->
-          <template v-if="univ && rowPointsMap[univ]">
-            <div
-              v-for="pt in rowPointsMap[univ]"
-              :key="pt.id"
-              class="marker-item"
-              :class="[
-                (pt.markerType === 'pass' || pt.markerType === 'pass_stage1') ? 'pass-marker' : (pt.markerType === 'stage1' ? 'stage1-marker' : 'fail-marker'),
-                !isPrintMode ? 'cursor-pointer hover:z-40' : ''
-              ]"
-              :style="{
-                left: `calc(${pt.leftPct}% + ${pt.pixelOffset}px)`,
-                zIndex: pt.zIndex
-              }"
-              @mouseenter="handleMouseEnter(pt, $event)"
-              @mouseleave="handleMouseLeave"
-            >
-              <!-- Final Pass: Blue Dot ● (Direct) / Emerald Green Dot ● (After Stage 1 Pass) -->
-              <span
-                v-if="pt.markerType === 'pass' || pt.markerType === 'pass_stage1'"
-                class="dot-symbol"
-                :class="pt.markerType === 'pass_stage1' ? 'pass-stage1-dot' : 'pass-dot'"
-                :style="pt.customColor ? { color: pt.customColor } : undefined"
-              >●</span>
-              <!-- Stage 1 Pass (when enabled): Emerald Green Filled Triangle ▲ -->
-              <span
-                v-else-if="pt.markerType === 'stage1'"
-                class="triangle-symbol stage1-triangle"
-                :style="pt.customColor ? { color: pt.customColor } : undefined"
-              >▲</span>
-              <!-- Fail: Red/Coral Cross ✕ -->
-              <span
-                v-else
-                class="cross-symbol"
-                :style="pt.customColor ? { color: pt.customColor } : undefined"
-              >✕</span>
-            </div>
-          </template>
+          <div class="relative w-full h-full">
+            <!-- Plot Points for this University -->
+            <template v-if="univ && rowPointsMap[univ]">
+              <div
+                v-for="pt in rowPointsMap[univ]"
+                :key="pt.id"
+                class="marker-item"
+                :class="[
+                  (pt.markerType === 'pass' || pt.markerType === 'pass_stage1') ? 'pass-marker' : (pt.markerType === 'stage1' ? 'stage1-marker' : 'fail-marker'),
+                  !isPrintMode ? 'cursor-pointer hover:z-40' : ''
+                ]"
+                :style="{
+                  left: `calc(${pt.leftPct}% + ${pt.pixelOffset}px)`,
+                  zIndex: pt.zIndex
+                }"
+                @mouseenter="handleMouseEnter(pt, $event)"
+                @mouseleave="handleMouseLeave"
+              >
+                <!-- Final Pass: Blue Dot ● (Direct) / Emerald Green Dot ● (After Stage 1 Pass) -->
+                <span
+                  v-if="pt.markerType === 'pass' || pt.markerType === 'pass_stage1'"
+                  class="dot-symbol"
+                  :class="pt.markerType === 'pass_stage1' ? 'pass-stage1-dot' : 'pass-dot'"
+                  :style="pt.customColor ? { color: pt.customColor } : undefined"
+                >●</span>
+                <!-- Stage 1 Pass (when enabled): Emerald Green Filled Triangle ▲ -->
+                <span
+                  v-else-if="pt.markerType === 'stage1'"
+                  class="triangle-symbol stage1-triangle"
+                  :style="pt.customColor ? { color: pt.customColor } : undefined"
+                >▲</span>
+                <!-- Fail: Red/Coral Cross ✕ -->
+                <span
+                  v-else
+                  class="cross-symbol"
+                  :style="pt.customColor ? { color: pt.customColor } : undefined"
+                >✕</span>
+              </div>
+            </template>
+          </div>
+          <!-- 상위권 확대 시 축 범위 밖 초과 건수 안내 -->
+          <span
+            v-if="zoomTopTier && univ && rowOverflowMap[univ]"
+            class="overflow-hint-badge"
+          >
+            {{ zoomOverflowLabel }} +{{ rowOverflowMap[univ] }}
+          </span>
         </div>
       </div>
     </div>
@@ -132,12 +136,7 @@
 import { computed } from 'vue'
 import { maskName } from '../../composables/useStatData'
 import {
-  NINE_GRADE_BANDS,
-  NINE_GRADE_DIVIDERS,
-  NINE_GRADE_MIDPOINTS,
-  FIVE_GRADE_BANDS,
-  FIVE_GRADE_DIVIDERS,
-  FIVE_GRADE_MIDPOINTS,
+  getScatterAxisConfig,
   resolveScatterPointPosition,
   getMultiYearMarkerColor
 } from '../../utils/gradeSystemConverter'
@@ -174,20 +173,21 @@ const props = defineProps({
   isMultiYearCumulative: {
     type: Boolean,
     default: false
+  },
+  zoomTopTier: {
+    type: Boolean,
+    default: false
   }
 })
 
 const emit = defineEmits(['point-hover', 'univ-hover'])
 
-const activeGradeBands = computed(() =>
-  props.targetGradeSystem === '5' ? FIVE_GRADE_BANDS : NINE_GRADE_BANDS
-)
-const activeGradeDividers = computed(() =>
-  props.targetGradeSystem === '5' ? FIVE_GRADE_DIVIDERS : NINE_GRADE_DIVIDERS
-)
-const activeGradeMidpoints = computed(() =>
-  props.targetGradeSystem === '5' ? FIVE_GRADE_MIDPOINTS : NINE_GRADE_MIDPOINTS
-)
+const axisConfig = computed(() => getScatterAxisConfig(props.targetGradeSystem, props.zoomTopTier))
+const activeGradeBands = computed(() => axisConfig.value.bands)
+const activeGradeDividers = computed(() => axisConfig.value.dividers)
+const activeGradeMidpoints = computed(() => axisConfig.value.midpoints)
+const zoomLimitPct = computed(() => axisConfig.value.limitPct)
+const zoomOverflowLabel = computed(() => axisConfig.value.overflowLabel)
 
 // Always pad universities to exactly 20 rows to keep identical page proportions
 const paddedUniversities = computed(() => {
@@ -254,25 +254,33 @@ function isHighlighted(univName) {
   return false
 }
 
-// Compute points for each university with micro-jitter for overlapping identical grades
-const rowPointsMap = computed(() => {
+// Compute points (and zoom-excluded overflow counts) for each university
+const scatterLayoutData = computed(() => {
   const map = {}
-  if (!props.applications || props.applications.length === 0) return map
+  const overflowMap = {}
+  if (!props.applications || props.applications.length === 0) return { map, overflowMap }
 
-  // Filter applications for current university list
   const activeUnivSet = new Set(props.universities.filter(Boolean))
+  const limitPct = zoomLimitPct.value
 
-  // Group applications by university
   for (const app of props.applications) {
     const uName = (app.univName || '').trim()
     if (!activeUnivSet.has(uName)) continue
 
-    // Extract Grade & Resolve X Position for Target Grade System
     const rawGrade = app.allSubjectGrade || app.score9Grade || app.mainSubjectGrade
     if (rawGrade == null || isNaN(rawGrade)) continue
     const appYear = String(app.academicYear || props.baseAcademicYear || '2027')
     const pos = resolveScatterPointPosition(rawGrade, appYear, props.targetGradeSystem)
     if (!pos) continue
+
+    if (props.zoomTopTier && pos.leftPct > limitPct + 0.0001) {
+      overflowMap[uName] = (overflowMap[uName] || 0) + 1
+      continue
+    }
+
+    const scaledLeftPct = props.zoomTopTier
+      ? Number(((pos.leftPct / limitPct) * 100).toFixed(4))
+      : pos.leftPct
 
     // Determine Stage 1 Pass & Final Pass / Fail
     const s1 = String(app.stage1 || '').trim()
@@ -322,7 +330,7 @@ const rowPointsMap = computed(() => {
       targetSystem: pos.targetSystem,
       wasConverted: pos.wasConverted,
       percentile: pos.percentile,
-      leftPct: pos.leftPct,
+      leftPct: scaledLeftPct,
       customColor,
       zIndex,
       isPass,
@@ -390,8 +398,11 @@ const rowPointsMap = computed(() => {
     }
   }
 
-  return map
+  return { map, overflowMap }
 })
+
+const rowPointsMap = computed(() => scatterLayoutData.value.map)
+const rowOverflowMap = computed(() => scatterLayoutData.value.overflowMap)
 
 function handleMouseEnter(pt, event) {
   if (props.isPrintMode) return
@@ -438,9 +449,9 @@ function handleUnivMouseLeave() {
   font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", "Pretendard", sans-serif;
 }
 
-/* Header Row with Boundary Tick Numbers & Centered Width Ratios */
+/* Header Row with Tick Numbers + Grade Ratio */
 .grid-header-row {
-  height: 30px;
+  height: 24px;
   margin-bottom: 2px;
 }
 
@@ -450,39 +461,37 @@ function handleUnivMouseLeave() {
 
 .plot-header-area {
   height: 100%;
+  padding: 0 10px;
   overflow: visible;
-}
-
-.axis-band-ratio-cell {
-  position: absolute;
-  top: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 9.5px;
-  font-weight: 600;
-  color: #64748b;
-  line-height: 1.1;
-  white-space: nowrap;
-  pointer-events: none;
-}
-
-.axis-band-ratio-cell.is-narrow-band {
-  font-size: 8.5px;
+  box-sizing: border-box;
 }
 
 .axis-num-label {
   position: absolute;
-  bottom: 1px;
+  bottom: 2px;
   transform: translateX(-50%);
+  display: inline-flex;
+  align-items: baseline;
+  white-space: nowrap;
   font-size: 11px;
   font-weight: 800;
   color: #1e293b;
   line-height: 1;
 }
 
+.axis-tick-ratio {
+  font-size: 9px;
+  font-weight: 600;
+  color: #64748b;
+  margin-left: 1px;
+}
+
 .axis-num-label.axis-num-first {
-  transform: translateX(0%);
+  transform: translateX(-5px);
+}
+
+.axis-num-label.axis-num-last {
+  transform: translateX(calc(-100% + 5px));
 }
 
 /* Outer Chart Box */
@@ -548,10 +557,36 @@ function handleUnivMouseLeave() {
   overflow: hidden;
 }
 
+.grid-lines-overlay {
+  top: 0;
+  bottom: 0;
+  left: 10px;
+  right: 10px;
+}
+
 .univ-plot-row {
   height: 27px;
+  padding: 0 10px;
   position: relative;
   box-sizing: border-box;
+}
+
+.overflow-hint-badge {
+  position: absolute;
+  right: 14px;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 2;
+  pointer-events: none;
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 1.1;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background-color: rgba(241, 245, 249, 0.88);
+  color: #64748b;
+  border: 1px solid #e2e8f0;
+  white-space: nowrap;
 }
 
 /* Vertical Grid Lines */

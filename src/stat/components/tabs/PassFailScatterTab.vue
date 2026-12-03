@@ -13,12 +13,6 @@
             <span class="px-2 py-0.5 rounded-full text-xs font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
               {{ chartYearBadgeLabel }}
             </span>
-            <span
-              v-if="activeGradeSystem === '5'"
-              class="px-2 py-0.5 rounded-full text-xs font-bold bg-violet-50 text-violet-700 border border-violet-200"
-            >
-              5등급제 기준
-            </span>
           </div>
         </div>
 
@@ -278,10 +272,22 @@
       <template v-if="viewMode === 'paginated'">
         <div class="bg-white rounded-2xl p-5 sm:p-6 border border-slate-200/90 shadow-sm print-scatter-page">
           <!-- Page Header -->
-          <div class="text-center pb-4 border-b border-slate-200 mb-4">
-            <h1 class="text-xl sm:text-2xl font-black text-slate-900 tracking-tight m-0">
+          <div class="relative flex flex-col sm:flex-row sm:items-center sm:justify-center gap-2 pb-4 border-b border-slate-200 mb-4">
+            <h1 class="text-xl sm:text-2xl font-black text-slate-900 tracking-tight m-0 text-center">
               {{ chartYearBadgeLabel }} {{ displaySchoolName }} 대입 합불 산점도({{ currentPage }})
             </h1>
+            <button
+              type="button"
+              @click="togglePageZoom(currentPage)"
+              :class="isPageZoomed(currentPage)
+                ? 'bg-indigo-600 text-white border-indigo-600 hover:bg-indigo-700 shadow-xs'
+                : 'bg-white text-slate-700 border-slate-200 hover:bg-indigo-50 hover:text-indigo-700 hover:border-indigo-300 shadow-2xs'"
+              class="sm:absolute sm:right-0 sm:top-1/2 sm:-translate-y-1/2 inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded-xl border text-xs font-bold cursor-pointer transition-all no-print self-end sm:self-auto"
+              :title="isPageZoomed(currentPage) ? '전체 등급(1~9 / 1~5)으로 복원' : `${topTierZoomRangeLabel} 구간만 100% 폭으로 확대 보기`"
+            >
+              <span>🔍</span>
+              <span>{{ isPageZoomed(currentPage) ? `상위권 확대 중 (${topTierZoomRangeLabel})` : `상위권 확대 (${topTierZoomRangeLabel})` }}</span>
+            </button>
           </div>
 
           <!-- Scatter Chart Grid for this Page -->
@@ -291,8 +297,9 @@
             :isPrivacyMasked="isPrivacyMasked"
             :showStage1Pass="showStage1Pass"
             :targetGradeSystem="activeGradeSystem"
+            :zoomTopTier="isPageZoomed(currentPage)"
             :baseAcademicYear="String(selectedAcademicYear)"
-            :isMultiYearCumulative="selectedPlotYears.length > 1"
+            :isMultiYearCumulative="isMultiYearCumulative"
             @point-hover="handlePointHover"
             @univ-hover="handleUnivHover"
           />
@@ -307,10 +314,22 @@
           class="bg-white rounded-2xl p-5 sm:p-6 border border-slate-200/90 shadow-sm print-scatter-page"
         >
           <!-- Page Header -->
-          <div class="text-center pb-4 border-b border-slate-200 mb-4">
-            <h1 class="text-xl sm:text-2xl font-black text-slate-900 tracking-tight m-0">
+          <div class="relative flex flex-col sm:flex-row sm:items-center sm:justify-center gap-2 pb-4 border-b border-slate-200 mb-4">
+            <h1 class="text-xl sm:text-2xl font-black text-slate-900 tracking-tight m-0 text-center">
               {{ chartYearBadgeLabel }} {{ displaySchoolName }} 대입 합불 산점도({{ pageIdx + 1 }})
             </h1>
+            <button
+              type="button"
+              @click="togglePageZoom(pageIdx + 1)"
+              :class="isPageZoomed(pageIdx + 1)
+                ? 'bg-indigo-600 text-white border-indigo-600 hover:bg-indigo-700 shadow-xs'
+                : 'bg-white text-slate-700 border-slate-200 hover:bg-indigo-50 hover:text-indigo-700 hover:border-indigo-300 shadow-2xs'"
+              class="sm:absolute sm:right-0 sm:top-1/2 sm:-translate-y-1/2 inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded-xl border text-xs font-bold cursor-pointer transition-all no-print self-end sm:self-auto"
+              :title="isPageZoomed(pageIdx + 1) ? '전체 등급(1~9 / 1~5)으로 복원' : `${topTierZoomRangeLabel} 구간만 100% 폭으로 확대 보기`"
+            >
+              <span>🔍</span>
+              <span>{{ isPageZoomed(pageIdx + 1) ? `상위권 확대 중 (${topTierZoomRangeLabel})` : `상위권 확대 (${topTierZoomRangeLabel})` }}</span>
+            </button>
           </div>
 
           <!-- Scatter Chart Grid for this Page -->
@@ -320,8 +339,9 @@
             :isPrivacyMasked="isPrivacyMasked"
             :showStage1Pass="showStage1Pass"
             :targetGradeSystem="activeGradeSystem"
+            :zoomTopTier="isPageZoomed(pageIdx + 1)"
             :baseAcademicYear="String(selectedAcademicYear)"
-            :isMultiYearCumulative="selectedPlotYears.length > 1"
+            :isMultiYearCumulative="isMultiYearCumulative"
             @point-hover="handlePointHover"
             @univ-hover="handleUnivHover"
           />
@@ -339,6 +359,7 @@
         <div class="print-page-header">
           <h1 class="print-page-title">
             {{ chartYearBadgeLabel }} {{ displaySchoolName }} 대입 합불 산점도({{ pIdx + 1 }})
+            <span v-if="isPageZoomed(pIdx + 1)" class="text-xs font-bold text-indigo-700 ml-1.5">[상위권 확대: {{ topTierZoomRangeLabel }}]</span>
           </h1>
         </div>
 
@@ -349,8 +370,9 @@
           :isPrivacyMasked="true"
           :showStage1Pass="showStage1Pass"
           :targetGradeSystem="activeGradeSystem"
+          :zoomTopTier="isPageZoomed(pIdx + 1)"
           :baseAcademicYear="String(selectedAcademicYear)"
-          :isMultiYearCumulative="selectedPlotYears.length > 1"
+          :isMultiYearCumulative="isMultiYearCumulative"
         />
       </div>
     </div>
@@ -579,12 +601,29 @@ const activeGradeSystem = computed(() => {
   return defaultGradeSystem.value === '9' ? '5' : '9'
 })
 const gradeToggleButtonLabel = computed(() => {
-  return defaultGradeSystem.value === '9' ? '내신 5등급제 변환' : '내신 9등급제 변환'
+  return activeGradeSystem.value === '9' ? '내신 5등급제 변환' : '내신 9등급제 변환'
 })
 
 function toggleGradeSystemConversion() {
   isGradeSystemConverted.value = !isGradeSystemConverted.value
   currentPage.value = 1
+}
+
+// 페이지별 상위권 확대 상태 관리 (9등급제: 1~5등급[0%~50%], 5등급제: 1~3.5등급[0%~66%])
+const pageZoomMap = ref({})
+const topTierZoomRangeLabel = computed(() =>
+  activeGradeSystem.value === '5' ? '1~3.5등급' : '1~5등급'
+)
+
+function isPageZoomed(pageNum) {
+  return !!pageZoomMap.value[pageNum]
+}
+
+function togglePageZoom(pageNum) {
+  pageZoomMap.value = {
+    ...pageZoomMap.value,
+    [pageNum]: !pageZoomMap.value[pageNum]
+  }
 }
 
 // 최근 5개년 누적 & 표시 연도 선택 (디폴트는 현재 대입학년도만 표시)
@@ -812,6 +851,7 @@ function resetScatterFilters() {
   filterAdmissionType.value = 'ALL'
   filterResult.value = 'ALL'
   showStage1Pass.value = false
+  pageZoomMap.value = {}
   currentPage.value = 1
 }
 

@@ -2,59 +2,113 @@
  * 내신 9등급제 ↔ 5등급제(2028 대입 개편) 누적 백분위 기반 환산 및 산점도 축/색상 유틸리티
  */
 
-// 9등급제 누적 백분위 경계 (정수 k ~ k+1 구간의 폭을 해당 등급 비율 4/7/12/17/20/17/12/7/4%로 배치)
+// 9등급제 표준 누적 백분위 곡선 (1등급 0% ~ 9등급 100%, 각 등급의 .5를 누적 비율 경계로 보간)
 const GRADE_9_CURVE = [
   { grade: 1.0, pct: 0 },
-  { grade: 2.0, pct: 4 },
-  { grade: 3.0, pct: 11 },
-  { grade: 4.0, pct: 23 },
-  { grade: 5.0, pct: 40 },
-  { grade: 6.0, pct: 60 },
-  { grade: 7.0, pct: 77 },
-  { grade: 8.0, pct: 89 },
-  { grade: 9.0, pct: 96 }
+  { grade: 1.5, pct: 4 },
+  { grade: 2.5, pct: 11 },
+  { grade: 3.5, pct: 23 },
+  { grade: 4.5, pct: 40 },
+  { grade: 5.5, pct: 60 },
+  { grade: 6.5, pct: 77 },
+  { grade: 7.5, pct: 89 },
+  { grade: 8.5, pct: 96 },
+  { grade: 9.0, pct: 100 }
 ]
 
-// 5등급제 누적 백분위 경계 (정수 k ~ k+1 구간의 폭을 10/24/32/24/10%로 배치)
+// 5등급제 표준 누적 백분위 곡선 (1등급 0% ~ 5등급 100%, 10/24/32/24/10% 경계)
 const GRADE_5_CURVE = [
   { grade: 1.0, pct: 0 },
-  { grade: 2.0, pct: 10 },
-  { grade: 3.0, pct: 34 },
-  { grade: 4.0, pct: 66 },
-  { grade: 5.0, pct: 90 }
+  { grade: 1.5, pct: 10 },
+  { grade: 2.5, pct: 34 },
+  { grade: 3.5, pct: 66 },
+  { grade: 4.5, pct: 90 },
+  { grade: 5.0, pct: 100 }
 ]
 
 /**
- * 9등급제 차트 상단 비율 구간 및 경계선 정의 (구간 폭이 등급별 비율 4/7/12/17/20/17/12/7/4%와 일치)
+ * 9등급제 차트 상단 눈금(1~9, 양끝 0%~100%) 및 각 등급 비율 구간(4/7/12/17/20/17/12/7/4%) 정의
  */
 export const NINE_GRADE_BANDS = [
-  { grade: 1, label: '1', ratioText: '4%', startPct: 0, endPct: 4, midPct: 2 },
-  { grade: 2, label: '2', ratioText: '7%', startPct: 4, endPct: 11, midPct: 7.5 },
-  { grade: 3, label: '3', ratioText: '12%', startPct: 11, endPct: 23, midPct: 17 },
-  { grade: 4, label: '4', ratioText: '17%', startPct: 23, endPct: 40, midPct: 31.5 },
-  { grade: 5, label: '5', ratioText: '20%', startPct: 40, endPct: 60, midPct: 50 },
-  { grade: 6, label: '6', ratioText: '17%', startPct: 60, endPct: 77, midPct: 68.5 },
-  { grade: 7, label: '7', ratioText: '12%', startPct: 77, endPct: 89, midPct: 83 },
-  { grade: 8, label: '8', ratioText: '7%', startPct: 89, endPct: 96, midPct: 92.5 },
-  { grade: 9, label: '9', ratioText: '4%', startPct: 96, endPct: 100, midPct: 98 }
+  { grade: 1, label: '1', tickPct: 0, ratioText: '4%', startPct: 0, endPct: 4 },
+  { grade: 2, label: '2', tickPct: 7.5, ratioText: '7%', startPct: 4, endPct: 11 },
+  { grade: 3, label: '3', tickPct: 17, ratioText: '12%', startPct: 11, endPct: 23 },
+  { grade: 4, label: '4', tickPct: 31.5, ratioText: '17%', startPct: 23, endPct: 40 },
+  { grade: 5, label: '5', tickPct: 50, ratioText: '20%', startPct: 40, endPct: 60 },
+  { grade: 6, label: '6', tickPct: 68.5, ratioText: '17%', startPct: 60, endPct: 77 },
+  { grade: 7, label: '7', tickPct: 83, ratioText: '12%', startPct: 77, endPct: 89 },
+  { grade: 8, label: '8', tickPct: 92.5, ratioText: '7%', startPct: 89, endPct: 96 },
+  { grade: 9, label: '9', tickPct: 100, ratioText: '4%', startPct: 96, endPct: 100 }
 ]
 
-export const NINE_GRADE_DIVIDERS = [4, 11, 23, 40, 60, 77, 89, 96]
-export const NINE_GRADE_MIDPOINTS = [2, 7.5, 17, 31.5, 50, 68.5, 83, 92.5, 98]
+// 실선: 정수 등급 위치 (1~9, 트랙 양끝 0%·100% 포함), 점선: .5 등급 누적 경계 (1.5~8.5)
+export const NINE_GRADE_DIVIDERS = [0, 7.5, 17, 31.5, 50, 68.5, 83, 92.5, 100]
+export const NINE_GRADE_MIDPOINTS = [4, 11, 23, 40, 60, 77, 89, 96]
 
 /**
- * 5등급제 차트 상단 비율 구간 및 경계선 정의 (구간 폭이 등급별 비율 10/24/32/24/10%와 일치)
+ * 5등급제 차트 상단 눈금(1~5, 양끝 0%~100%) 및 각 등급 비율 구간(10/24/32/24/10%) 정의
  */
 export const FIVE_GRADE_BANDS = [
-  { grade: 1, label: '1', ratioText: '10%', startPct: 0, endPct: 10, midPct: 5 },
-  { grade: 2, label: '2', ratioText: '24%', startPct: 10, endPct: 34, midPct: 22 },
-  { grade: 3, label: '3', ratioText: '32%', startPct: 34, endPct: 66, midPct: 50 },
-  { grade: 4, label: '4', ratioText: '24%', startPct: 66, endPct: 90, midPct: 78 },
-  { grade: 5, label: '5', ratioText: '10%', startPct: 90, endPct: 100, midPct: 95 }
+  { grade: 1, label: '1', tickPct: 0, ratioText: '10%', startPct: 0, endPct: 10 },
+  { grade: 2, label: '2', tickPct: 22, ratioText: '24%', startPct: 10, endPct: 34 },
+  { grade: 3, label: '3', tickPct: 50, ratioText: '32%', startPct: 34, endPct: 66 },
+  { grade: 4, label: '4', tickPct: 78, ratioText: '24%', startPct: 66, endPct: 90 },
+  { grade: 5, label: '5', tickPct: 100, ratioText: '10%', startPct: 90, endPct: 100 }
 ]
 
-export const FIVE_GRADE_DIVIDERS = [10, 34, 66, 90]
-export const FIVE_GRADE_MIDPOINTS = [5, 22, 50, 78, 95]
+// 실선: 정수 등급 위치 (1~5, 트랙 양끝 0%·100% 포함), 점선: .5 등급 누적 경계 (1.5~4.5)
+export const FIVE_GRADE_DIVIDERS = [0, 22, 50, 78, 100]
+export const FIVE_GRADE_MIDPOINTS = [10, 34, 66, 90]
+
+export const TOP_TIER_ZOOM_LIMITS = {
+  '9': 50, // 9등급제 상위권 확대: 1~5등급 (0% ~ 50%)
+  '5': 66  // 5등급제 상위권 확대: 1~3.5등급 (0% ~ 66%, 3등급대 끝까지 포함)
+}
+
+/**
+ * 등급제('9'|'5') 및 상위권 확대 여부에 따른 축 눈금/선/최대 백분위 반환
+ */
+export function getScatterAxisConfig(targetGradeSystem = '9', zoomTopTier = false) {
+  const isFive = targetGradeSystem === '5'
+  const baseBands = isFive ? FIVE_GRADE_BANDS : NINE_GRADE_BANDS
+  const baseDividers = isFive ? FIVE_GRADE_DIVIDERS : NINE_GRADE_DIVIDERS
+  const baseMidpoints = isFive ? FIVE_GRADE_MIDPOINTS : NINE_GRADE_MIDPOINTS
+
+  if (!zoomTopTier) {
+    return {
+      bands: baseBands,
+      dividers: baseDividers,
+      midpoints: baseMidpoints,
+      limitPct: 100,
+      overflowLabel: ''
+    }
+  }
+
+  const limitPct = isFive ? TOP_TIER_ZOOM_LIMITS['5'] : TOP_TIER_ZOOM_LIMITS['9']
+  const scale = (pct) => Number(((pct / limitPct) * 100).toFixed(4))
+
+  const bands = baseBands
+    .filter((b) => b.tickPct <= limitPct)
+    .map((b) => ({ ...b, tickPct: scale(b.tickPct) }))
+
+  // 5등급제(1~3.5등급, 0%~66%) 확대 시 우측 끝 66% 지점에 3.5 경계 눈금 추가
+  if (isFive) {
+    bands.push({ grade: 3.5, label: '3.5', tickPct: 100, ratioText: '' })
+  }
+
+  const dividers = baseDividers.filter((d) => d <= limitPct).map(scale)
+  if (!dividers.includes(100)) dividers.push(100)
+
+  const midpoints = baseMidpoints.filter((m) => m < limitPct).map(scale)
+
+  return {
+    bands,
+    dividers,
+    midpoints,
+    limitPct,
+    overflowLabel: isFive ? '3.5등급↑' : '5등급↑'
+  }
+}
 
 /**
  * 5개년 누적 시 기준 학년도와의 연도 차(0~4)에 따른 동일 톤 단계별 색상 팔레트
