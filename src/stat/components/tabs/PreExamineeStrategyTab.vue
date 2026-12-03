@@ -62,6 +62,129 @@
       </div>
     </div>
 
+    <!-- 1. 2028 대학수학능력시험 핵심 정리 (교육부 보도자료 기반) -->
+    <div class="bg-white rounded-3xl p-6 sm:p-7 border border-slate-200/90 shadow-xs space-y-6">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100">
+        <div>
+          <h2 class="text-lg sm:text-xl font-black text-slate-900 m-0 flex items-center gap-2">
+            <span>📘</span>
+            <span>2028 대학수학능력시험</span>
+          </h2>
+          <p class="text-xs text-slate-500 m-0 mt-1">
+            「2028학년도 대입제도 개편안('23.12.)」에 따른 통합형 수능 첫 적용 · 국어·수학·탐구 선택과목 폐지
+          </p>
+        </div>
+        <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-indigo-50 text-indigo-800 border border-indigo-200 text-xs font-black shrink-0">
+          <span>🏛️</span>
+          <span>교육부 보도자료 (2025.05.30.)</span>
+        </span>
+      </div>
+
+      <!-- 핵심 일정 배너 -->
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div
+          v-for="item in csat2028Schedule"
+          :key="item.label"
+          class="flex items-center justify-between gap-3 px-4 py-3 rounded-2xl border"
+          :class="item.cardClass"
+        >
+          <div>
+            <p class="text-[11px] font-bold m-0" :class="item.labelClass">{{ item.label }}</p>
+            <p class="text-sm sm:text-base font-black m-0 mt-0.5" :class="item.valueClass">{{ item.value }}</p>
+          </div>
+          <span class="text-lg shrink-0">{{ item.icon }}</span>
+        </div>
+      </div>
+
+      <!-- 주요 개편 포인트 3열 카드 -->
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        <div
+          v-for="policy in csat2028Policies"
+          :key="policy.title"
+          class="p-4 sm:p-5 rounded-2xl bg-slate-50/80 border border-slate-200/90 space-y-2.5"
+        >
+          <div class="flex items-center gap-2">
+            <span class="px-2 py-0.5 rounded-md text-[11px] font-black" :class="policy.badgeClass">{{ policy.tag }}</span>
+            <h3 class="text-sm font-black text-slate-900 m-0">{{ policy.title }}</h3>
+          </div>
+          <ul class="space-y-1.5 m-0 pl-4 text-xs text-slate-600 leading-relaxed">
+            <li v-for="point in policy.points" :key="point" v-html="point"></li>
+          </ul>
+        </div>
+      </div>
+
+      <!-- 영역별 문항 수·시험시간·배점·출제과목 표 -->
+      <div class="space-y-2.5">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h3 class="text-sm font-black text-slate-800 m-0 flex items-center gap-1.5">
+            <span>📋</span>
+            <span>2028학년도 수능 영역별 문항 수 · 배점 · 시험시간 · 출제범위</span>
+          </h3>
+          <span class="text-[11px] text-slate-500 font-semibold">
+            * 사회·과학탐구는 선택 시 <strong class="text-rose-700">모두 응시 필수</strong> (점수 분리 산출)
+          </span>
+        </div>
+
+        <div class="overflow-x-auto rounded-2xl border border-slate-200">
+          <table class="w-full text-left border-collapse min-w-180 text-xs">
+            <thead>
+              <tr class="bg-slate-100/90 text-slate-700 border-b border-slate-200 font-black">
+                <th class="py-2.5 px-3 whitespace-nowrap">교시</th>
+                <th class="py-2.5 px-3 whitespace-nowrap">시험영역</th>
+                <th class="py-2.5 px-3 whitespace-nowrap">문항 수</th>
+                <th class="py-2.5 px-3 whitespace-nowrap">문항유형</th>
+                <th class="py-2.5 px-3 whitespace-nowrap">배점 (총점)</th>
+                <th class="py-2.5 px-3 whitespace-nowrap">시험시간</th>
+                <th class="py-2.5 px-3">출제과목 및 비고</th>
+                <th class="py-2.5 px-3 whitespace-nowrap text-center">평가</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-100 bg-white">
+              <tr
+                v-for="row in csat2028Subjects"
+                :key="row.subject"
+                class="hover:bg-slate-50/70 transition-colors"
+                :class="row.highlight ? 'bg-indigo-50/30' : ''"
+              >
+                <td class="py-2.5 px-3 font-bold text-slate-500 whitespace-nowrap">{{ row.period }}</td>
+                <td class="py-2.5 px-3 font-black text-slate-900 whitespace-nowrap">
+                  <span>{{ row.subject }}</span>
+                  <span
+                    v-if="row.changed"
+                    class="ml-1.5 px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 text-[10px] font-black"
+                  >개편</span>
+                </td>
+                <td class="py-2.5 px-3 font-bold text-slate-800 whitespace-nowrap">
+                  <span>{{ row.questions }}</span>
+                  <span v-if="row.prevQuestions" class="block text-[10px] font-normal text-slate-400">기존 {{ row.prevQuestions }}</span>
+                </td>
+                <td class="py-2.5 px-3 text-slate-600">{{ row.format }}</td>
+                <td class="py-2.5 px-3 text-slate-700 whitespace-nowrap">{{ row.points }}</td>
+                <td class="py-2.5 px-3 font-bold text-slate-800 whitespace-nowrap">
+                  <span>{{ row.duration }}</span>
+                  <span v-if="row.prevDuration" class="block text-[10px] font-normal text-slate-400">기존 {{ row.prevDuration }}</span>
+                </td>
+                <td class="py-2.5 px-3 text-slate-700 leading-relaxed">
+                  <span class="font-bold text-slate-900">{{ row.scope }}</span>
+                  <span v-if="row.note" class="block text-[11px] text-slate-500 mt-0.5">{{ row.note }}</span>
+                </td>
+                <td class="py-2.5 px-3 text-center whitespace-nowrap">
+                  <span
+                    class="px-2 py-0.5 rounded-full text-[11px] font-black"
+                    :class="row.grading === '절대' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'"
+                  >{{ row.grading }}평가</span>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <p class="text-[11px] text-slate-500 m-0 leading-relaxed">
+          ※ 부정행위 제재: 당해연도(2028학년도) 시험 무효 + 다음연도(2029학년도) 응시자격 정지 (단, 경미한 부정행위는 당해연도 시험만 무효 처리 · 「고등교육법」 제34조 등)
+        </p>
+      </div>
+    </div>
+
     <!-- 2. 핵심 분석: 사탐런 현상이 2028 대입에 던지는 4대 심층 시사점 -->
     <div class="bg-white rounded-3xl p-6 sm:p-7 border border-slate-200/90 shadow-xs space-y-6">
       <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100">
@@ -908,6 +1031,190 @@ onMounted(() => {
 onUnmounted(() => {
   window.removeEventListener('keydown', handleKeydown)
 })
+
+// 1. 2028 대학수학능력시험 기본 일정/개편 정책/영역별 상세 데이터 (교육부 2025.05.30 보도자료 기준)
+const csat2028Schedule = [
+  {
+    label: '2028학년도 수능 시행일',
+    value: '2027년 11월 18일 (목)',
+    icon: '🗓️',
+    cardClass: 'bg-indigo-50/70 border-indigo-200/80',
+    labelClass: 'text-indigo-600',
+    valueClass: 'text-indigo-950'
+  },
+  {
+    label: '성적 통지일',
+    value: '2027년 12월 10일 (금)',
+    icon: '📊',
+    cardClass: 'bg-emerald-50/70 border-emerald-200/80',
+    labelClass: 'text-emerald-700',
+    valueClass: 'text-emerald-950'
+  },
+  {
+    label: '시행 기본계획 공고 예정',
+    value: '2027년 3월 (평가원)',
+    icon: '📢',
+    cardClass: 'bg-slate-50 border-slate-200/90',
+    labelClass: 'text-slate-500',
+    valueClass: 'text-slate-900'
+  }
+]
+
+const csat2028Policies = [
+  {
+    tag: '핵심 01',
+    badgeClass: 'bg-indigo-100 text-indigo-800',
+    title: '통합형 수능체제 전환',
+    points: [
+      '<strong>국어·수학·사회·과학탐구·직업탐구</strong>는 선택과목 없이 동일 기준·내용으로 평가',
+      '<strong>제2외국어·한문</strong> 영역만 9개 과목 중 1과목 선택 유지',
+      '객관식 <strong>5지선다형</strong> 원칙 (수학만 문항 수의 30%인 9문항 단답형 출제)'
+    ]
+  },
+  {
+    tag: '핵심 02',
+    badgeClass: 'bg-rose-100 text-rose-800',
+    title: '응시과목 선택 · 사·과탐 동시 응시',
+    points: [
+      '<strong>한국사 영역 필수 응시</strong> (한국사 미응시 시 수능 성적 전체 무효)',
+      '한국사 외 시험영역은 전부 또는 일부를 자유롭게 선택 응시 가능',
+      '단, <strong>사회·과학탐구 선택자는 반드시 사회·과학탐구에 모두 응시</strong> 필수'
+    ]
+  },
+  {
+    tag: '핵심 03',
+    badgeClass: 'bg-amber-100 text-amber-800',
+    title: '성적 통지 방식 (절대 · 상대평가)',
+    points: [
+      '<strong>상대평가</strong>(표준점수·백분위·등급): 국어, 수학, 탐구(사회·과학/직업)',
+      '사회·과학탐구는 통합 응시하되 <strong>성적(점수)은 각각 분리 산출</strong>',
+      '<strong>절대평가</strong>(고정점수 분할 9등급만 기재): 영어, 한국사, 제2외국어/한문'
+    ]
+  }
+]
+
+const csat2028Subjects = [
+  {
+    period: '1교시',
+    subject: '국어',
+    changed: false,
+    highlight: false,
+    questions: '45문항',
+    prevQuestions: '',
+    format: '5지선다형',
+    points: '2, 3점 (100점)',
+    duration: '80분',
+    prevDuration: '',
+    scope: '화법과 언어, 독서와 작문, 문학',
+    note: '선택과목 폐지 · 현행 시험시간/문항 수 유지',
+    grading: '상대'
+  },
+  {
+    period: '2교시',
+    subject: '수학',
+    changed: false,
+    highlight: false,
+    questions: '30문항',
+    prevQuestions: '',
+    format: '5지선다형, 단답형(30%·9문항)',
+    points: '2, 3, 4점 (100점)',
+    duration: '100분',
+    prevDuration: '',
+    scope: '대수, 미적분Ⅰ, 확률과 통계',
+    note: '선택과목(확통·미적·기하) 폐지 · 현행 시험시간/문항 수 유지',
+    grading: '상대'
+  },
+  {
+    period: '3교시',
+    subject: '영어',
+    changed: false,
+    highlight: false,
+    questions: '45문항',
+    prevQuestions: '',
+    format: '5지선다형 (듣기 17문항 포함)',
+    points: '2, 3점 (100점)',
+    duration: '70분',
+    prevDuration: '',
+    scope: '영어Ⅰ, 영어Ⅱ',
+    note: '현행 유지',
+    grading: '절대'
+  },
+  {
+    period: '4교시',
+    subject: '한국사 (필수)',
+    changed: false,
+    highlight: false,
+    questions: '20문항',
+    prevQuestions: '',
+    format: '5지선다형',
+    points: '2, 3점 (50점)',
+    duration: '30분',
+    prevDuration: '',
+    scope: '핵심 내용 중심',
+    note: '필수 응시 영역 · 현행 유지',
+    grading: '절대'
+  },
+  {
+    period: '4교시',
+    subject: '탐구 - 사회',
+    changed: true,
+    highlight: true,
+    questions: '25문항',
+    prevQuestions: '과목당 20문항',
+    format: '5지선다형',
+    points: '1.5, 2, 2.5점 (50점)',
+    duration: '40분',
+    prevDuration: '과목당 30분',
+    scope: '통합사회',
+    note: '사·과탐 선택 시 과학탐구와 모두 응시 필수 (점수 분리 산출)',
+    grading: '상대'
+  },
+  {
+    period: '4교시',
+    subject: '탐구 - 과학',
+    changed: true,
+    highlight: true,
+    questions: '25문항',
+    prevQuestions: '과목당 20문항',
+    format: '5지선다형',
+    points: '1.5, 2, 2.5점 (50점)',
+    duration: '40분',
+    prevDuration: '과목당 30분',
+    scope: '통합과학',
+    note: '사·과탐 선택 시 사회탐구와 모두 응시 필수 (점수 분리 산출)',
+    grading: '상대'
+  },
+  {
+    period: '4교시',
+    subject: '탐구 - 직업',
+    changed: true,
+    highlight: false,
+    questions: '25문항',
+    prevQuestions: '과목당 20문항',
+    format: '5지선다형',
+    points: '1.5, 2, 2.5점 (50점)',
+    duration: '40분',
+    prevDuration: '과목당 30분',
+    scope: '성공적인 직업 생활',
+    note: '선택과목 폐지 · 단독 과목 통합 출제',
+    grading: '상대'
+  },
+  {
+    period: '5교시',
+    subject: '제2외국어·한문',
+    changed: true,
+    highlight: false,
+    questions: '과목당 20문항',
+    prevQuestions: '과목당 30문항',
+    format: '5지선다형',
+    points: '2, 3점 (과목당 50점)',
+    duration: '과목당 30분',
+    prevDuration: '과목당 40분',
+    scope: '독일어·프랑스어·스페인어·중국어·일본어·러시아어·아랍어·베트남어·한문',
+    note: '9개 과목 중 1과목 선택 (10문항·10분 축소)',
+    grading: '절대'
+  }
+]
 
 // 4대 시사점 데이터
 const insightsList = [

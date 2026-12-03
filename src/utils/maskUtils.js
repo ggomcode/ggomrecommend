@@ -167,6 +167,19 @@ export function maskClassBadge(classNum, studentNum = null, forceLevel = null) {
   return [cPart, nPart].filter(Boolean).join(' ')
 }
 
+/**
+ * 내신 등급 숫자 마스킹 (예: 0단계 / 합격자 간단 통계 Secret 접속경로 -> "*.**")
+ */
+export function maskGpa(gradeVal, forceLevel = null) {
+  if (gradeVal === null || gradeVal === undefined || gradeVal === '' || gradeVal === '-') {
+    return '-'
+  }
+  if (isFullMaskActive(forceLevel)) {
+    return '*.**'
+  }
+  return gradeVal
+}
+
 export const adminMaskLabel = computed(() => {
   if (adminMaskMode.value === MASK_MODES.FULL_MASK) return '전체 마스킹: *학년 *반 ***'
   if (adminMaskMode.value === MASK_MODES.LAST_ONLY) return '마스킹: **동'

@@ -277,7 +277,7 @@
                       {{ maskName(app.name) || '학생' }}
                     </span>
                     <span class="text-slate-400 font-mono text-[11px]">
-                      내신 {{ app.allSubjectGrade || app.mainSubjectGrade || '-' }}등급
+                      내신 {{ maskGpa(app.allSubjectGrade || app.mainSubjectGrade) }}등급
                     </span>
                   </div>
                   <div class="text-slate-600 flex items-center gap-1.5 flex-wrap">
@@ -334,7 +334,7 @@
 import { ref, computed } from 'vue'
 import { useRoute } from 'vue-router'
 import { Printer } from 'lucide-vue-next'
-import { useData, maskName, maskStudentGradeClass } from '../composables/useStatData'
+import { useData, maskName, maskStudentGradeClass, maskGpa } from '../composables/useStatData'
 import { isMedicalDept } from '../utils/medicalDept'
 import { useAuthStore } from '../../stores/auth'
 import { schoolName } from '../../utils/schoolConfig'

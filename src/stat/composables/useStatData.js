@@ -34,6 +34,7 @@ import {
   maskStudentGradeClass,
   maskShortClassNum,
   maskClassBadge,
+  maskGpa,
   isFullMaskActive,
   adminMaskLabel,
   adminMaskTooltip
@@ -1295,6 +1296,7 @@ export {
   maskStudentGradeClass,
   maskShortClassNum,
   maskClassBadge,
+  maskGpa,
   isFullMaskActive,
   adminMaskLabel,
   adminMaskTooltip
@@ -1910,6 +1912,7 @@ export function useStatData() {
     maskStudentGradeClass,
     maskShortClassNum,
     maskClassBadge,
+    maskGpa,
     isFullMaskActive,
     formatGrade,
     formatStudentCode,
