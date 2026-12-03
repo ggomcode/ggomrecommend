@@ -41,8 +41,8 @@ export const NINE_GRADE_BANDS = [
   { grade: 9, label: '9', tickPct: 100, ratioText: '4%', startPct: 96, endPct: 100 }
 ]
 
-// 실선: 정수 등급 위치 (1~9, 트랙 양끝 0%·100% 포함), 점선: .5 등급 누적 경계 (1.5~8.5)
-export const NINE_GRADE_DIVIDERS = [0, 7.5, 17, 31.5, 50, 68.5, 83, 92.5, 100]
+// 실선: 내부 정수 등급 위치 (2~8, 양끝 0%·100%는 차트 외곽 테두리), 점선: .5 등급 누적 경계 (1.5~8.5)
+export const NINE_GRADE_DIVIDERS = [7.5, 17, 31.5, 50, 68.5, 83, 92.5]
 export const NINE_GRADE_MIDPOINTS = [4, 11, 23, 40, 60, 77, 89, 96]
 
 /**
@@ -56,8 +56,8 @@ export const FIVE_GRADE_BANDS = [
   { grade: 5, label: '5', tickPct: 100, ratioText: '10%', startPct: 90, endPct: 100 }
 ]
 
-// 실선: 정수 등급 위치 (1~5, 트랙 양끝 0%·100% 포함), 점선: .5 등급 누적 경계 (1.5~4.5)
-export const FIVE_GRADE_DIVIDERS = [0, 22, 50, 78, 100]
+// 실선: 내부 정수 등급 위치 (2~4, 양끝 0%·100%는 차트 외곽 테두리), 점선: .5 등급 누적 경계 (1.5~4.5)
+export const FIVE_GRADE_DIVIDERS = [22, 50, 78]
 export const FIVE_GRADE_MIDPOINTS = [10, 34, 66, 90]
 
 export const TOP_TIER_ZOOM_LIMITS = {
@@ -96,8 +96,7 @@ export function getScatterAxisConfig(targetGradeSystem = '9', zoomTopTier = fals
     bands.push({ grade: 3.5, label: '3.5', tickPct: 100, ratioText: '' })
   }
 
-  const dividers = baseDividers.filter((d) => d <= limitPct).map(scale)
-  if (!dividers.includes(100)) dividers.push(100)
+  const dividers = baseDividers.filter((d) => d > 0 && d < limitPct).map(scale)
 
   const midpoints = baseMidpoints.filter((m) => m < limitPct).map(scale)
 

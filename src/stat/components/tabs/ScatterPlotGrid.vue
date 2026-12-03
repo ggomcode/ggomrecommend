@@ -461,7 +461,6 @@ function handleUnivMouseLeave() {
 
 .plot-header-area {
   height: 100%;
-  padding: 0 10px;
   overflow: visible;
   box-sizing: border-box;
 }
@@ -487,11 +486,11 @@ function handleUnivMouseLeave() {
 }
 
 .axis-num-label.axis-num-first {
-  transform: translateX(-5px);
+  transform: translateX(0%);
 }
 
 .axis-num-label.axis-num-last {
-  transform: translateX(calc(-100% + 5px));
+  transform: translateX(-100%);
 }
 
 /* Outer Chart Box */
@@ -558,22 +557,18 @@ function handleUnivMouseLeave() {
 }
 
 .grid-lines-overlay {
-  top: 0;
-  bottom: 0;
-  left: 10px;
-  right: 10px;
+  inset: 0;
 }
 
 .univ-plot-row {
   height: 27px;
-  padding: 0 10px;
   position: relative;
   box-sizing: border-box;
 }
 
 .overflow-hint-badge {
   position: absolute;
-  right: 14px;
+  right: 4px;
   top: 50%;
   transform: translateY(-50%);
   z-index: 2;
