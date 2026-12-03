@@ -532,7 +532,7 @@ const StudentManagement = () => {
             </div>
 
             {/* List */}
-            <div className="flex-1 overflow-y-auto scrollbar-hide">
+            <div className="flex-1 overflow-y-auto">
                 <table className="w-full text-left border-collapse">
                     <thead className="sticky top-0 bg-gray-50/90 backdrop-blur-xs z-10">
                         <tr>

@@ -1,10 +1,126 @@
 import React, { useState, useEffect } from 'react';
 import { supabase } from '../../lib/supabase';
+import TimePickerPopover from '../common/TimePickerPopover';
 import { 
   Save, Layout, Box, Plus, Edit, Trash2, 
   Clock, PlusCircle, CheckCircle2, ChevronRight,
-  AlertCircle, Check
+  AlertCircle, Check, Layers, Zap
 } from 'lucide-react';
+
+// ── 세션 묶음 규칙 (supabase_sca_kiosk.sql 의 sca.checkin_rules() 와 같은 값) ──
+const ENTRY_LEAD_MIN = 130;   // 입실: 묶음 첫 세션 2시간 10분 전부터
+const EXIT_GRACE_MIN = 10;    // 퇴실: 묶음 마지막 세션 종료 10분 후까지
+const AUTO_BREAK_MAX = 60;    // 자동 묶기: 쉬는 시간 합계 60분 이하
+
+const GROUP_COLORS = ['#5856D6', '#FF9500', '#34C759', '#007AFF', '#FF3B30', '#AF52DE', '#00C7BE', '#A2845E'];
+
+const toMin = (t) => {
+    if (!t) return null;
+    const [h, m] = String(t).split(':').map(Number);
+    return Number.isFinite(h) && Number.isFinite(m) ? h * 60 + m : null;
+};
+const fmtMin = (min) => {
+    const prefix = min < 0 ? '전날 ' : '';
+    const m = ((min % 1440) + 1440) % 1440;
+    return `${prefix}${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+};
+const hasBadTime = (s) =>
+    toMin(s.start_time) === null || toMin(s.end_time) === null || toMin(s.end_time) <= toMin(s.start_time);
+
+// 세션들의 쉬는 시간 합계 (시작 시각 순, 겹치는 세션은 0분)
+const sumBreaks = (list) => {
+    const sorted = [...list].sort((a, b) => a.start - b.start);
+    let total = 0;
+    let curEnd = null;
+    sorted.forEach(s => {
+        if (curEnd !== null) total += Math.max(0, s.start - curEnd);
+        curEnd = curEnd === null ? s.end : Math.max(curEnd, s.end);
+    });
+    return total;
+};
+
+// 묶음 미리보기: 묶음별 시간표 + 경고
+const buildGroupPreview = (sessions, groups) => {
+    const units = new Map();
+    groups.forEach((g, idx) => units.set(`g${g.id}`, {
+        key: `g${g.id}`, group: g, name: g.name, color: GROUP_COLORS[idx % GROUP_COLORS.length], sessions: []
+    }));
+    sessions.forEach(s => {
+        const key = s.group_id && units.has(`g${s.group_id}`) ? `g${s.group_id}` : `s${s.id}`;
+        if (!units.has(key)) units.set(key, { key, group: null, name: s.name || '세션', color: '#C7C7CC', sessions: [] });
+        units.get(key).sessions.push({ ...s, start: toMin(s.start_time), end: toMin(s.end_time) });
+    });
+
+    const result = [...units.values()].map(u => {
+        const warnings = [];
+        u.sessions.forEach(s => {
+            if (s.start === null || s.end === null) warnings.push(`'${s.name}' 세션의 시간이 비어 있습니다.`);
+            else if (s.end <= s.start) warnings.push(`'${s.name}' 세션의 종료 시각이 시작보다 빠릅니다.`);
+        });
+        const valid = u.sessions.filter(s => s.start !== null && s.end !== null && s.end > s.start);
+        if (valid.length === 0) return { ...u, empty: u.sessions.length === 0, invalid: u.sessions.length > 0, warnings };
+        const start = Math.min(...valid.map(s => s.start));
+        const end = Math.max(...valid.map(s => s.end));
+        const breakTotal = sumBreaks(valid);
+        if (u.group && breakTotal > AUTO_BREAK_MAX) {
+            warnings.push(`쉬는 시간 합계가 ${breakTotal}분입니다. (권장 ${AUTO_BREAK_MAX}분 이하)`);
+        }
+        return {
+            ...u, empty: false, invalid: false, start, end, breakTotal, warnings,
+            entryOpen: start - ENTRY_LEAD_MIN,
+            exitClose: end + EXIT_GRACE_MIN,
+            sessions: [...u.sessions].sort((a, b) => (a.start ?? 0) - (b.start ?? 0)),
+        };
+    });
+
+    // 다른 묶음의 세션이 이 묶음 시간 사이에 끼어 있거나 겹치는지
+    result.forEach(u => {
+        if (u.start === undefined) return;
+        result.forEach(o => {
+            if (o === u || o.start === undefined) return;
+            const inside = o.sessions.some(s => s.start !== null && s.end !== null && s.start < u.end && s.end > u.start);
+            if (inside) u.warnings.push(`'${o.name}'의 세션이 이 묶음 시간(${fmtMin(u.start)}~${fmtMin(u.end)}) 사이에 있습니다.`);
+        });
+    });
+
+    return result.sort((a, b) => {
+        const ka = a.start ?? Infinity;
+        const kb = b.start ?? Infinity;
+        return ka - kb;
+    });
+};
+
+// 자동 묶기: 시작 순으로 이어 붙이되, 쉬는 시간 합계가 60분을 넘으면 새 묶음
+const autoCluster = (sessions) => {
+    const sorted = sessions
+        .map(s => ({ ...s, start: toMin(s.start_time), end: toMin(s.end_time) }))
+        .sort((a, b) => a.start - b.start);
+    const clusters = [];
+    let cur = null;
+    sorted.forEach(s => {
+        if (cur) {
+            const gap = Math.max(0, s.start - cur.end);
+            if (cur.breaks + gap <= AUTO_BREAK_MAX) {
+                cur.items.push(s);
+                cur.breaks += gap;
+                cur.end = Math.max(cur.end, s.end);
+                return;
+            }
+        }
+        cur = { items: [s], breaks: 0, start: s.start, end: s.end };
+        clusters.push(cur);
+    });
+    return clusters;
+};
+
+const autoGroupName = (startMin, used) => {
+    const base = startMin < 12 * 60 ? '오전반' : startMin < 17 * 60 ? '오후반' : '저녁반';
+    let name = base;
+    let n = 2;
+    while (used.has(name)) name = `${base} ${n++}`;
+    used.add(name);
+    return name;
+};
 
 const ZoneManagement = () => {
     const [loading, setLoading] = useState(true);
@@ -16,6 +132,8 @@ const ZoneManagement = () => {
     const [zones, setZones] = useState([]);
     const [selectedZoneId, setSelectedZoneId] = useState(null);
     const [sessions, setSessions] = useState([]);
+    const [groups, setGroups] = useState([]);
+    const [dirty, setDirty] = useState(false);
 
     useEffect(() => {
         fetchZones();
@@ -60,10 +178,27 @@ const ZoneManagement = () => {
             
             if (error) throw error;
             setSessions(data || []);
+            setDirty(false);
+            await fetchGroups(zoneId);
         } catch (err) {
             console.error('Error fetching sessions:', err);
             setError('세션 정보를 불러오는 중 오류가 발생했습니다.');
         }
+    };
+
+    const fetchGroups = async (zoneId) => {
+        const { data, error } = await supabase
+            .from('session_groups')
+            .select('*')
+            .eq('zone_id', zoneId)
+            .order('sort_order', { ascending: true })
+            .order('id', { ascending: true });
+        if (error) {
+            console.error('Error fetching session groups:', error);
+            setError('세션 묶음 정보를 불러오지 못했습니다.');
+            return;
+        }
+        setGroups(data || []);
     };
 
     // --- Zone Actions ---
@@ -168,6 +303,102 @@ const ZoneManagement = () => {
 
     const updateSessionField = (id, field, value) => {
         setSessions(sessions.map(s => s.id === id ? { ...s, [field]: value } : s));
+        setDirty(true);
+    };
+
+    // --- Session Group Actions ---
+    const groupErrorMessage = (err) =>
+        err?.code === '23505' ? '같은 이름의 묶음이 이미 있습니다.' : (err?.message || '알 수 없는 오류');
+
+    const addGroup = async () => {
+        if (!selectedZoneId) return;
+        const name = prompt('새 세션 묶음 이름을 입력하세요 (예: 오전반, 점심반, 저녁반):');
+        if (!name || !name.trim()) return;
+        const { data, error } = await supabase
+            .from('session_groups')
+            .insert([{ zone_id: selectedZoneId, name: name.trim(), sort_order: groups.length }])
+            .select()
+            .single();
+        if (error) return alert('묶음 추가 실패: ' + groupErrorMessage(error));
+        setGroups([...groups, data]);
+    };
+
+    const renameGroup = async (group) => {
+        const name = prompt('묶음 이름을 수정하세요:', group.name);
+        if (!name || !name.trim() || name.trim() === group.name) return;
+        const { error } = await supabase.from('session_groups').update({ name: name.trim() }).eq('id', group.id);
+        if (error) return alert('이름 수정 실패: ' + groupErrorMessage(error));
+        setGroups(groups.map(g => g.id === group.id ? { ...g, name: name.trim() } : g));
+    };
+
+    const deleteGroup = async (group) => {
+        if (!confirm(`'${group.name}' 묶음을 삭제할까요?\n세션은 삭제되지 않고 '묶음 없음(단독)'으로 바뀝니다.`)) return;
+        const { error } = await supabase.from('session_groups').delete().eq('id', group.id);
+        if (error) return alert('묶음 삭제 실패: ' + groupErrorMessage(error));
+        setGroups(groups.filter(g => g.id !== group.id));
+        setSessions(sessions.map(s => s.group_id === group.id ? { ...s, group_id: null } : s));
+    };
+
+    const autoGroup = async () => {
+        if (!selectedZoneId || sessions.length === 0) return;
+        const bad = sessions.find(hasBadTime);
+        if (bad) return alert(`'${bad.name}' 세션의 시작/종료 시각을 먼저 확인하세요.`);
+        if (!confirm(
+            `세션 시간을 기준으로 묶음을 새로 만듭니다.\n` +
+            `· 쉬는 시간 합계가 ${AUTO_BREAK_MAX}분 이하인 연속 세션을 하나로 묶습니다.\n` +
+            `· 기존 묶음은 지워지고, 화면의 세션 변경 사항도 함께 저장됩니다.\n\n계속할까요?`
+        )) return;
+
+        setSaving(true);
+        try {
+            const { error: delError } = await supabase.from('session_groups').delete().eq('zone_id', selectedZoneId);
+            if (delError) throw delError;
+
+            const clusters = autoCluster(sessions);
+            const used = new Set();
+            const groupOf = new Map();       // 세션 id → 묶음 id
+            const created = [];
+            for (const [idx, c] of clusters.entries()) {
+                if (c.items.length < 2) continue;   // 혼자인 세션은 단독
+                const { data, error } = await supabase
+                    .from('session_groups')
+                    .insert([{ zone_id: selectedZoneId, name: autoGroupName(c.start, used), sort_order: idx }])
+                    .select()
+                    .single();
+                if (error) throw error;
+                created.push(data);
+                c.items.forEach(s => groupOf.set(s.id, data.id));
+            }
+
+            const updated = sessions.map(s => ({ ...s, group_id: groupOf.get(s.id) ?? null }));
+            await persistSessions(updated);
+            setGroups(created);
+            setSessions(updated);
+            setDirty(false);
+            setSuccess(true);
+            setTimeout(() => setSuccess(false), 2000);
+        } catch (err) {
+            console.error('Auto group error:', err);
+            alert('자동 묶기 실패: ' + groupErrorMessage(err));
+            await fetchZoneSessions(selectedZoneId);
+        } finally {
+            setSaving(false);
+        }
+    };
+
+    const persistSessions = async (list) => {
+        if (list.length === 0) return;
+        const { error } = await supabase.from('sessions').upsert(
+            list.map(s => ({
+                id: s.id,
+                zone_id: selectedZoneId,
+                name: s.name,
+                start_time: s.start_time,
+                end_time: s.end_time,
+                group_id: s.group_id ?? null
+            }))
+        );
+        if (error) throw error;
     };
 
     const handleSave = async () => {
@@ -176,18 +407,10 @@ const ZoneManagement = () => {
         setSuccess(false);
 
         try {
-            if (sessions.length > 0) {
-                const { error } = await supabase.from('sessions').upsert(
-                    sessions.map(s => ({
-                        id: s.id,
-                        zone_id: selectedZoneId,
-                        name: s.name,
-                        start_time: s.start_time,
-                        end_time: s.end_time
-                    }))
-                );
-                if (error) throw error;
-            }
+            const bad = sessions.find(hasBadTime);
+            if (bad) throw new Error(`'${bad.name}' 세션의 종료 시각이 시작보다 빠르거나 비어 있습니다.`);
+            await persistSessions(sessions);
+            setDirty(false);
             setSuccess(true);
             setTimeout(() => setSuccess(false), 2000);
         } catch (err) {
@@ -197,6 +420,12 @@ const ZoneManagement = () => {
         } finally {
             setSaving(false);
         }
+    };
+
+    const groupPreview = buildGroupPreview(sessions, groups);
+    const groupColor = (groupId) => {
+        const idx = groups.findIndex(g => g.id === groupId);
+        return idx >= 0 ? GROUP_COLORS[idx % GROUP_COLORS.length] : '#C7C7CC';
     };
 
     if (loading) {
@@ -210,7 +439,7 @@ const ZoneManagement = () => {
 
     return (
         <div className="bg-white rounded-t-[6px] h-full flex flex-col overflow-hidden animate-spring-up">
-            <div className="flex-1 overflow-y-auto scrollbar-hide p-8 pb-32">
+            <div className="flex-1 overflow-y-auto p-8 pb-32">
                 <div className="max-w-4xl mx-auto space-y-12">
                     
                     {/* Header Summary */}
@@ -319,25 +548,37 @@ const ZoneManagement = () => {
                                                             className="text-sm font-black text-[#1C1C1E] bg-transparent border-none p-0 focus:ring-0 w-full"
                                                         />
                                                     </div>
-                                                    <div className="flex items-center gap-8">
+                                                    <div className="flex items-center gap-4">
                                                         <div>
                                                             <label className="text-[9px] font-black text-ios-gray uppercase tracking-widest mb-1 block">시작</label>
-                                                            <input 
-                                                                type="time" 
-                                                                value={session.start_time || ''}
-                                                                onChange={(e) => updateSessionField(session.id, 'start_time', e.target.value)}
-                                                                className="text-sm font-black text-[#1C1C1E] border-none p-0 bg-transparent focus:ring-0 w-32 pr-2"
+                                                            <TimePickerPopover
+                                                                label={`${session.name || '세션'} 시작 시간`}
+                                                                value={session.start_time}
+                                                                onChange={(v) => updateSessionField(session.id, 'start_time', v)}
                                                             />
                                                         </div>
-                                                        <ChevronRight className="w-4 h-4 text-gray-200 mt-4" />
+                                                        <ChevronRight className="w-4 h-4 text-gray-300 mt-4" />
                                                         <div>
                                                             <label className="text-[9px] font-black text-ios-gray uppercase tracking-widest mb-1 block">종료</label>
-                                                            <input 
-                                                                type="time" 
-                                                                value={session.end_time || ''}
-                                                                onChange={(e) => updateSessionField(session.id, 'end_time', e.target.value)}
-                                                                className="text-sm font-black text-[#1C1C1E] border-none p-0 bg-transparent focus:ring-0 w-32 pr-2"
+                                                            <TimePickerPopover
+                                                                label={`${session.name || '세션'} 종료 시간`}
+                                                                value={session.end_time}
+                                                                onChange={(v) => updateSessionField(session.id, 'end_time', v)}
                                                             />
+                                                        </div>
+                                                    </div>
+                                                    <div className="ml-auto">
+                                                        <label className="text-[9px] font-black text-ios-gray uppercase tracking-widest mb-1 block">세션 묶음</label>
+                                                        <div className="flex items-center gap-2">
+                                                            <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: groupColor(session.group_id) }} />
+                                                            <select
+                                                                value={session.group_id ?? ''}
+                                                                onChange={(e) => updateSessionField(session.id, 'group_id', e.target.value ? Number(e.target.value) : null)}
+                                                                className="text-sm font-black text-[#1C1C1E] bg-gray-50 border border-gray-100 rounded-lg px-2 py-1 focus:ring-0 focus:border-ios-indigo"
+                                                            >
+                                                                <option value="">묶음 없음 (단독)</option>
+                                                                {groups.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
+                                                            </select>
                                                         </div>
                                                     </div>
                                                 </div>
@@ -347,6 +588,106 @@ const ZoneManagement = () => {
                                             </div>
                                         ))
                                     )}
+                                </div>
+                            </section>
+
+                            <hr className="border-gray-100" />
+                            {/* Session Group Section */}
+                            <section className="space-y-6 animate-fade-in">
+                                <div className="flex items-center justify-between mb-2">
+                                    <div className="flex items-center gap-3">
+                                        <Layers className="w-5 h-5 text-ios-indigo" />
+                                        <h3 className="text-lg font-black text-[#1C1C1E]">세션 묶음 (입·퇴실 단위)</h3>
+                                    </div>
+                                    <div className="flex items-center gap-2">
+                                        <button
+                                            onClick={autoGroup}
+                                            disabled={saving || sessions.length === 0}
+                                            className="flex items-center gap-2 px-4 py-2 bg-ios-amber text-white rounded-lg text-xs font-bold shadow-lg hover:shadow-xl transition-all ios-tap disabled:opacity-40"
+                                        >
+                                            <Zap className="w-4 h-4" /> 자동 묶기
+                                        </button>
+                                        <button
+                                            onClick={addGroup}
+                                            className="flex items-center gap-2 px-4 py-2 bg-[#1C1C1E] text-white rounded-lg text-xs font-bold shadow-lg hover:shadow-xl transition-all ios-tap"
+                                        >
+                                            <PlusCircle className="w-4 h-4" /> 묶음 추가
+                                        </button>
+                                    </div>
+                                </div>
+
+                                <div className="bg-gray-50 border border-gray-100 rounded-2xl p-4 text-xs font-bold text-ios-gray leading-relaxed space-y-1">
+                                    <p>· 같은 묶음의 세션은 <b className="text-[#1C1C1E]">한 번 입실해서 마지막 세션까지 이용</b>하는 단위입니다. 묶음이 없는 세션은 그 세션 하나가 한 묶음입니다.</p>
+                                    <p>· 입실: 첫 세션 시작 <b className="text-[#1C1C1E]">2시간 10분 전</b>부터 마지막 세션 종료 전까지 / 퇴실: 마지막 세션 종료 <b className="text-[#1C1C1E]">10분 후</b>까지</p>
+                                    <p>· 입실·퇴실 중 하나라도 빠지면 그 묶음 전체가 무효입니다. 이용 시간은 세션 시간 안에서만 세고, 쉬는 시간은 뺍니다.</p>
+                                    <p>· 자동 묶기: 쉬는 시간 합계가 {AUTO_BREAK_MAX}분 이하인 연속 세션을 하나로 묶습니다. 그날 운영하지 않는 세션(운영 일정 설정)은 그날 묶음에서 빠집니다.</p>
+                                </div>
+
+                                {dirty && (
+                                    <div className="flex items-center gap-2 bg-ios-amber/10 px-4 py-3 rounded-xl border border-ios-amber/20 text-ios-amber font-bold text-xs">
+                                        <AlertCircle className="w-4 h-4" /> 저장하지 않은 변경 사항이 있습니다. 미리보기는 화면 기준이며, 아래 저장 버튼을 눌러야 실제로 반영됩니다.
+                                    </div>
+                                )}
+
+                                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                    {groupPreview.length === 0 && (
+                                        <div className="md:col-span-2 p-12 text-center bg-gray-50 border border-dashed border-gray-200 rounded-2xl">
+                                            <p className="text-sm font-bold text-ios-gray">세션을 먼저 추가하세요.</p>
+                                        </div>
+                                    )}
+                                    {groupPreview.map(u => (
+                                        <div key={u.key} className="bg-white border border-gray-100 rounded-2xl p-5 shadow-xs" style={{ borderLeft: `4px solid ${u.color}` }}>
+                                            <div className="flex items-start justify-between mb-3">
+                                                <div>
+                                                    <span className="text-[10px] font-black uppercase tracking-widest text-ios-gray">
+                                                        {u.group ? '세션 묶음' : '단독 세션'}
+                                                    </span>
+                                                    <h4 className="text-base font-black text-[#1C1C1E]">{u.name}</h4>
+                                                </div>
+                                                {u.group && (
+                                                    <div className="flex items-center gap-1">
+                                                        <button onClick={() => renameGroup(u.group)} className="p-1.5 hover:bg-gray-50 rounded-md text-ios-gray hover:text-[#1C1C1E]" title="이름 수정"><Edit className="w-3.5 h-3.5" /></button>
+                                                        <button onClick={() => deleteGroup(u.group)} className="p-1.5 hover:bg-gray-50 rounded-md text-ios-gray hover:text-ios-rose" title="묶음 삭제"><Trash2 className="w-3.5 h-3.5" /></button>
+                                                    </div>
+                                                )}
+                                            </div>
+
+                                            {u.empty && (
+                                                <p className="text-xs font-bold text-ios-gray">아직 이 묶음에 속한 세션이 없습니다. 위 세션 목록의 '세션 묶음'에서 선택하세요.</p>
+                                            )}
+                                            {u.start !== undefined && (
+                                                <>
+                                                    <div className="flex flex-wrap gap-1.5 mb-3">
+                                                        {u.sessions.map(s => (
+                                                            <span key={s.id} className="text-[11px] font-bold bg-gray-50 border border-gray-100 rounded-md px-2 py-0.5 text-[#1C1C1E]">
+                                                                {s.name} {s.start !== null && s.end !== null ? `${fmtMin(s.start)}~${fmtMin(s.end)}` : ''}
+                                                            </span>
+                                                        ))}
+                                                    </div>
+                                                    <dl className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs">
+                                                        <dt className="font-bold text-ios-gray">입실 가능</dt>
+                                                        <dd className="font-black text-[#1C1C1E]">{fmtMin(u.entryOpen)} ~ {fmtMin(u.end)}</dd>
+                                                        <dt className="font-bold text-ios-gray">세션 시간</dt>
+                                                        <dd className="font-black text-[#1C1C1E]">{fmtMin(u.start)} ~ {fmtMin(u.end)}</dd>
+                                                        <dt className="font-bold text-ios-gray">퇴실 마감</dt>
+                                                        <dd className="font-black text-[#1C1C1E]">{fmtMin(u.exitClose)}</dd>
+                                                        <dt className="font-bold text-ios-gray">쉬는 시간 합계</dt>
+                                                        <dd className="font-black text-[#1C1C1E]">{u.breakTotal}분</dd>
+                                                    </dl>
+                                                </>
+                                            )}
+
+                                            {u.warnings.length > 0 && (
+                                                <div className="mt-3 space-y-1">
+                                                    {u.warnings.map((w, i) => (
+                                                        <p key={i} className="flex items-start gap-1.5 text-[11px] font-bold text-ios-amber">
+                                                            <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-px" /> {w}
+                                                        </p>
+                                                    ))}
+                                                </div>
+                                            )}
+                                        </div>
+                                    ))}
                                 </div>
                             </section>
                         </>

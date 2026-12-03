@@ -1,0 +1,870 @@
+-- ================================================================
+-- 꼼스카(ggomsca) QR 키오스크 입·퇴실 시스템 DB (A단계)
+-- ----------------------------------------------------------------
+-- · supabase_sca.sql 을 먼저 실행한 프로젝트에서 실행합니다.
+-- · 여러 번 실행해도 안전합니다. 기존 테이블/데이터는 지우지 않습니다.
+-- · 입·퇴실 기록(visits) 등 출결 관련 테이블은 휴대폰/브라우저에서 직접 쓸 수 없고,
+--   아래 서버 함수(SECURITY DEFINER)를 통해서만 기록됩니다. (조작 방지)
+--
+-- [운영 규칙]  (값을 바꾸려면 6번 sca.checkin_rules() 수정)
+--   · 입실 가능: 세션 묶음 첫 세션 시작 2시간 10분 전부터, 묶음 마지막 세션 종료 전까지
+--   · 퇴실 가능: 묶음 마지막 세션 종료 10분 후까지
+--   · 입실·퇴실이 모두 시간 안에 있어야 유효, 퇴실 누락 시 그 묶음 전체 무효
+--   · 이용 시간은 세션 시간 안에서만 계산 (쉬는 시간 제외)
+--   · QR 토큰 1회용, 70초 유효 / 스캔 후 3분 안에 입실·퇴실 완료
+--   · 휴대폰 변경: 학생·휴대폰 각각 7일에 1번
+-- ================================================================
+
+CREATE EXTENSION IF NOT EXISTS pgcrypto WITH SCHEMA extensions;
+
+
+-- ── 0. 1단계 SQL 보완: 기존 화면이 사용하는 고유 제약 ────────────────
+-- (운영 일정 설정 화면의 저장 기능이 이 제약을 필요로 합니다)
+CREATE UNIQUE INDEX IF NOT EXISTS uq_sca_quarters_year_quarter
+    ON sca.operation_quarters (academic_year, quarter);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_sca_operating_days_session_dow
+    ON sca.session_operating_days (session_id, day_of_week);
+
+
+-- ── 1. 세션 묶음 ────────────────────────────────────────────────────
+CREATE TABLE IF NOT EXISTS sca.session_groups (
+    id SERIAL PRIMARY KEY,
+    zone_id INTEGER NOT NULL REFERENCES sca.zones(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,                     -- 예: 오전반, 점심반, 저녁반
+    sort_order INTEGER DEFAULT 0,
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    CONSTRAINT uq_sca_session_groups_zone_name UNIQUE (zone_id, name)
+);
+
+-- 세션마다 소속 묶음 (없으면 그 세션 하나가 하나의 묶음)
+ALTER TABLE sca.sessions
+    ADD COLUMN IF NOT EXISTS group_id INTEGER REFERENCES sca.session_groups(id) ON DELETE SET NULL;
+
+
+-- ── 2. 키오스크(태블릿) ─────────────────────────────────────────────
+CREATE TABLE IF NOT EXISTS sca.kiosks (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    name TEXT NOT NULL,                     -- 예: 청람재 입구 태블릿
+    zone_id INTEGER REFERENCES sca.zones(id) ON DELETE SET NULL,
+    secret_hash TEXT NOT NULL,              -- 기기 전용 열쇠의 해시 (원문은 태블릿에만 저장)
+    is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    created_by UUID,
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    last_seen_at TIMESTAMPTZ
+);
+
+-- 키오스크 "스캔 발생" 신호 (비밀 정보 없음, 실시간 구독용 → 스캔 즉시 QR 교체)
+CREATE TABLE IF NOT EXISTS sca.kiosk_signals (
+    kiosk_id UUID PRIMARY KEY REFERENCES sca.kiosks(id) ON DELETE CASCADE,
+    last_scan_at TIMESTAMPTZ
+);
+
+-- 일회용 QR 토큰 (외부 조회 불가)
+CREATE TABLE IF NOT EXISTS sca.qr_tokens (
+    token TEXT PRIMARY KEY,
+    kiosk_id UUID NOT NULL REFERENCES sca.kiosks(id) ON DELETE CASCADE,
+    zone_id INTEGER,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    expires_at TIMESTAMPTZ NOT NULL,
+    used_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_sca_qr_tokens_kiosk ON sca.qr_tokens (kiosk_id, created_at DESC);
+
+-- 스캔 후 발급되는 3분짜리 진행권 (외부 조회 불가)
+CREATE TABLE IF NOT EXISTS sca.scan_passes (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    kiosk_id UUID REFERENCES sca.kiosks(id) ON DELETE CASCADE,
+    zone_id INTEGER,
+    device_id TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    expires_at TIMESTAMPTZ NOT NULL,
+    used_at TIMESTAMPTZ
+);
+
+
+-- ── 3. 학생 휴대폰 묶음 ─────────────────────────────────────────────
+CREATE TABLE IF NOT EXISTS sca.student_devices (
+    device_id TEXT PRIMARY KEY,             -- 휴대폰 브라우저에 저장되는 무작위 기기 ID
+    student_id UUID NOT NULL REFERENCES sca.profiles_student(id) ON DELETE CASCADE,
+    bound_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    last_used_at TIMESTAMPTZ
+);
+-- 학생 1명 = 휴대폰 1대
+CREATE UNIQUE INDEX IF NOT EXISTS uq_sca_student_devices_student ON sca.student_devices (student_id);
+
+-- 휴대폰 등록/변경 기록 (관리자 확인용)
+CREATE TABLE IF NOT EXISTS sca.device_changes (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    student_id UUID NOT NULL REFERENCES sca.profiles_student(id) ON DELETE CASCADE,
+    old_device_id TEXT,                     -- NULL 이면 최초 등록
+    new_device_id TEXT NOT NULL,
+    previous_student_id UUID,               -- 이 휴대폰을 쓰던 다른 학생 (있다면)
+    kiosk_id UUID,
+    changed_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_sca_device_changes_student ON sca.device_changes (student_id, changed_at DESC);
+
+
+-- ── 4. 입·퇴실 기록 (방문) ──────────────────────────────────────────
+CREATE TABLE IF NOT EXISTS sca.visits (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    student_id UUID NOT NULL REFERENCES sca.profiles_student(id),
+    zone_id INTEGER REFERENCES sca.zones(id),
+    seat_id UUID REFERENCES sca.seats(id) ON DELETE SET NULL,
+    check_in_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),     -- 서버 시각
+    check_out_at TIMESTAMPTZ,                           -- 서버 시각
+    status TEXT NOT NULL DEFAULT 'open'
+        CHECK (status IN ('open', 'closed', 'no_checkout', 'void')),
+        -- open: 재실 중 / closed: 퇴실 완료 / no_checkout: 퇴실 누락(무효) / void: 관리자 취소
+    check_in_source TEXT NOT NULL DEFAULT 'qr' CHECK (check_in_source IN ('qr', 'manual')),
+    check_out_source TEXT CHECK (check_out_source IN ('qr', 'manual')),
+    check_in_device TEXT,
+    check_out_device TEXT,
+    kiosk_in UUID,
+    kiosk_out UUID,
+    manual_by UUID,                         -- 수동 처리한 교사
+    note TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+-- 학생은 동시에 한 곳에만, 좌석은 동시에 한 명만 (먼저 확정한 사람만 성공)
+CREATE UNIQUE INDEX IF NOT EXISTS uq_sca_visits_open_student ON sca.visits (student_id) WHERE status = 'open';
+CREATE UNIQUE INDEX IF NOT EXISTS uq_sca_visits_open_seat ON sca.visits (seat_id) WHERE status = 'open' AND seat_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_sca_visits_check_in ON sca.visits (check_in_at);
+
+-- 좌석 사용 현황 (학생 정보 없음, 좌석 지도 실시간 표시용)
+CREATE TABLE IF NOT EXISTS sca.seat_occupancy (
+    seat_id UUID PRIMARY KEY REFERENCES sca.seats(id) ON DELETE CASCADE,
+    zone_id INTEGER,
+    visit_id UUID UNIQUE,
+    since TIMESTAMPTZ NOT NULL
+);
+
+-- visits 변경 시 좌석 사용 현황 자동 반영
+CREATE OR REPLACE FUNCTION sca.sync_seat_occupancy()
+RETURNS TRIGGER LANGUAGE plpgsql SECURITY DEFINER SET search_path = sca, public AS $$
+BEGIN
+    DELETE FROM sca.seat_occupancy WHERE visit_id = NEW.id;
+    IF NEW.status = 'open' AND NEW.seat_id IS NOT NULL THEN
+        INSERT INTO sca.seat_occupancy (seat_id, zone_id, visit_id, since)
+        VALUES (NEW.seat_id, NEW.zone_id, NEW.id, NEW.check_in_at)
+        ON CONFLICT (seat_id) DO UPDATE
+            SET zone_id = EXCLUDED.zone_id, visit_id = EXCLUDED.visit_id, since = EXCLUDED.since;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+DROP TRIGGER IF EXISTS trg_sca_sync_seat_occupancy ON sca.visits;
+CREATE TRIGGER trg_sca_sync_seat_occupancy
+    AFTER INSERT OR UPDATE OF status, seat_id ON sca.visits
+    FOR EACH ROW EXECUTE FUNCTION sca.sync_seat_occupancy();
+
+
+-- ── 5. 권한 (RLS) ──────────────────────────────────────────────────
+GRANT ALL ON ALL TABLES    IN SCHEMA sca TO anon, authenticated, service_role;
+GRANT ALL ON ALL SEQUENCES IN SCHEMA sca TO anon, authenticated, service_role;
+
+-- 교사/관리자 판별 (ggomsuite public.profiles 기준)
+CREATE OR REPLACE FUNCTION sca.is_staff()
+RETURNS BOOLEAN LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, sca AS $$
+    SELECT auth.uid() IS NOT NULL AND EXISTS (
+        SELECT 1 FROM public.profiles p WHERE p.id = auth.uid() AND p.role IN ('admin', 'teacher')
+    );
+$$;
+CREATE OR REPLACE FUNCTION sca.is_admin()
+RETURNS BOOLEAN LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, sca AS $$
+    SELECT auth.uid() IS NOT NULL AND EXISTS (
+        SELECT 1 FROM public.profiles p WHERE p.id = auth.uid() AND p.role = 'admin'
+    );
+$$;
+
+DO $$
+DECLARE t TEXT;
+BEGIN
+    -- 모두 RLS 켜고 기존 정책 정리
+    FOREACH t IN ARRAY ARRAY[
+        'session_groups', 'kiosks', 'kiosk_signals', 'qr_tokens', 'scan_passes',
+        'student_devices', 'device_changes', 'visits', 'seat_occupancy'
+    ] LOOP
+        EXECUTE format('ALTER TABLE sca.%I ENABLE ROW LEVEL SECURITY', t);
+        EXECUTE format('DROP POLICY IF EXISTS "sca public access" ON sca.%I', t);
+        EXECUTE format('DROP POLICY IF EXISTS "sca public read" ON sca.%I', t);
+        EXECUTE format('DROP POLICY IF EXISTS "sca staff read" ON sca.%I', t);
+    END LOOP;
+END $$;
+
+-- 세션 묶음: 기존 꼼스카 설정 테이블과 동일 (관리 화면에서 직접 편집)
+CREATE POLICY "sca public access" ON sca.session_groups FOR ALL TO public USING (true) WITH CHECK (true);
+-- 읽기 전용 공개 (비밀 정보 없음): 좌석 사용 현황, 키오스크 스캔 신호
+CREATE POLICY "sca public read" ON sca.seat_occupancy FOR SELECT TO public USING (true);
+CREATE POLICY "sca public read" ON sca.kiosk_signals  FOR SELECT TO public USING (true);
+-- 교사/관리자만 읽기: 방문 기록, 기기 변경 기록, 키오스크 목록, 휴대폰 묶음
+CREATE POLICY "sca staff read" ON sca.visits          FOR SELECT TO authenticated USING (sca.is_staff());
+CREATE POLICY "sca staff read" ON sca.device_changes  FOR SELECT TO authenticated USING (sca.is_staff());
+CREATE POLICY "sca staff read" ON sca.kiosks          FOR SELECT TO authenticated USING (sca.is_staff());
+CREATE POLICY "sca staff read" ON sca.student_devices FOR SELECT TO authenticated USING (sca.is_staff());
+-- qr_tokens, scan_passes: 정책 없음 = 외부 접근 완전 차단 (서버 함수만 사용)
+
+
+-- ── 6. 운영 규칙 값 ────────────────────────────────────────────────
+CREATE OR REPLACE FUNCTION sca.checkin_rules()
+RETURNS JSONB LANGUAGE sql IMMUTABLE AS $$
+    SELECT jsonb_build_object(
+        'entry_lead_minutes',    130,   -- 입실: 묶음 시작 2시간 10분 전부터
+        'exit_grace_minutes',    10,    -- 퇴실: 묶음 종료 10분 후까지
+        'token_ttl_seconds',     70,    -- QR 토큰 유효 시간 (1분 갱신 + 여유)
+        'token_overlap_seconds', 5,     -- 새 QR 발급 시 이전 QR 유예 시간
+        'pass_ttl_seconds',      180,   -- 스캔 후 입·퇴실 완료까지 3분
+        'device_cooldown_days',  7      -- 휴대폰 변경 제한 기간
+    );
+$$;
+
+
+-- ── 7. 날짜별 세션 묶음 시간표 ──────────────────────────────────────
+-- 운영일 규칙(기존 꼼스카와 동일): 운영 분기 기간 안 + 휴무일 아님 + 그 요일에 켜진 세션
+CREATE OR REPLACE FUNCTION sca.session_group_windows(p_date DATE, p_zone_id INTEGER)
+RETURNS TABLE (
+    group_key TEXT,
+    group_name TEXT,
+    session_ids INTEGER[],
+    group_start TIMESTAMPTZ,
+    group_end TIMESTAMPTZ,
+    entry_open TIMESTAMPTZ,
+    exit_close TIMESTAMPTZ
+)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = sca, public AS $$
+    WITH rules AS (
+        SELECT (sca.checkin_rules()->>'entry_lead_minutes')::INT AS lead_min,
+               (sca.checkin_rules()->>'exit_grace_minutes')::INT AS grace_min
+    ),
+    operating AS (
+        SELECT EXISTS (
+                   SELECT 1 FROM sca.operation_quarters q
+                   WHERE q.start_date IS NOT NULL AND q.end_date IS NOT NULL
+                     AND p_date BETWEEN q.start_date AND q.end_date
+               )
+           AND NOT EXISTS (
+                   SELECT 1 FROM sca.operation_exceptions e
+                   WHERE e.exception_date = p_date AND (e.zone_id = p_zone_id OR e.zone_id IS NULL)
+               ) AS is_open
+    ),
+    sess AS (
+        SELECT s.id,
+               COALESCE('g' || s.group_id::TEXT, 's' || s.id::TEXT) AS gkey,
+               COALESCE(g.name, s.name) AS gname,
+               (p_date + s.start_time) AT TIME ZONE 'Asia/Seoul' AS s_start,
+               (p_date + s.end_time)   AT TIME ZONE 'Asia/Seoul' AS s_end
+        FROM sca.sessions s
+        LEFT JOIN sca.session_groups g ON g.id = s.group_id
+        WHERE s.zone_id = p_zone_id
+          AND EXISTS (
+              SELECT 1 FROM sca.session_operating_days d
+              WHERE d.session_id = s.id AND d.is_active
+                AND d.day_of_week = EXTRACT(DOW FROM p_date)::INT
+          )
+    )
+    SELECT sess.gkey,
+           MIN(sess.gname),
+           ARRAY_AGG(sess.id ORDER BY sess.s_start),
+           MIN(sess.s_start),
+           MAX(sess.s_end),
+           MIN(sess.s_start) - make_interval(mins => (SELECT lead_min FROM rules)),
+           MAX(sess.s_end)   + make_interval(mins => (SELECT grace_min FROM rules))
+    FROM sess, operating
+    WHERE operating.is_open
+    GROUP BY sess.gkey
+    ORDER BY MIN(sess.s_start);
+$$;
+
+-- 방문의 퇴실 마감 시각 (입실 시각이 속한 묶음들 중 가장 늦은 퇴실 마감)
+CREATE OR REPLACE FUNCTION sca.visit_deadline(p_check_in TIMESTAMPTZ, p_zone_id INTEGER)
+RETURNS TIMESTAMPTZ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = sca, public AS $$
+    SELECT COALESCE(
+        (SELECT MAX(w.exit_close)
+         FROM sca.session_group_windows((p_check_in AT TIME ZONE 'Asia/Seoul')::DATE, p_zone_id) w
+         WHERE p_check_in BETWEEN w.entry_open AND w.exit_close),
+        p_check_in + INTERVAL '12 hours'
+    );
+$$;
+
+-- 퇴실 마감이 지난 '재실 중' 기록을 퇴실 누락(무효)으로 닫기
+CREATE OR REPLACE FUNCTION sca.close_stale_visits(p_zone_id INTEGER DEFAULT NULL, p_student_id UUID DEFAULT NULL)
+RETURNS INTEGER LANGUAGE plpgsql SECURITY DEFINER SET search_path = sca, public AS $$
+DECLARE v_count INTEGER;
+BEGIN
+    UPDATE sca.visits v
+    SET status = 'no_checkout', updated_at = NOW()
+    WHERE v.status = 'open'
+      AND (p_zone_id IS NULL OR v.zone_id = p_zone_id)
+      AND (p_student_id IS NULL OR v.student_id = p_student_id)
+      AND NOW() > sca.visit_deadline(v.check_in_at, v.zone_id);
+    GET DIAGNOSTICS v_count = ROW_COUNT;
+    RETURN v_count;
+END;
+$$;
+
+
+-- ── 8. 키오스크 함수 ───────────────────────────────────────────────
+-- 8-1. 키오스크 등록 (관리자만). 반환된 secret 은 태블릿에만 저장되며 다시 볼 수 없습니다.
+CREATE OR REPLACE FUNCTION sca.kiosk_register(p_name TEXT, p_zone_id INTEGER)
+RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER SET search_path = sca, public, extensions AS $$
+DECLARE
+    v_secret TEXT := encode(extensions.gen_random_bytes(32), 'hex');
+    v_id UUID;
+BEGIN
+    IF NOT sca.is_admin() THEN
+        RAISE EXCEPTION '관리자만 키오스크를 등록할 수 있습니다.';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM sca.zones WHERE id = p_zone_id) THEN
+        RAISE EXCEPTION '학습 공간을 찾을 수 없습니다.';
+    END IF;
+
+    INSERT INTO sca.kiosks (name, zone_id, secret_hash, created_by)
+    VALUES (COALESCE(NULLIF(btrim(p_name), ''), '키오스크'), p_zone_id,
+            encode(extensions.digest(v_secret, 'sha256'), 'hex'), auth.uid())
+    RETURNING id INTO v_id;
+
+    INSERT INTO sca.kiosk_signals (kiosk_id) VALUES (v_id) ON CONFLICT DO NOTHING;
+    RETURN jsonb_build_object('kiosk_id', v_id, 'secret', v_secret);
+END;
+$$;
+
+-- 8-2. 키오스크 사용 중지/재사용 (관리자만)
+CREATE OR REPLACE FUNCTION sca.kiosk_set_active(p_kiosk_id UUID, p_active BOOLEAN)
+RETURNS VOID LANGUAGE plpgsql SECURITY DEFINER SET search_path = sca, public AS $$
+BEGIN
+    IF NOT sca.is_admin() THEN
+        RAISE EXCEPTION '관리자만 변경할 수 있습니다.';
+    END IF;
+    UPDATE sca.kiosks SET is_active = p_active WHERE id = p_kiosk_id;
+END;
+$$;
+
+-- 8-3. 새 QR 토큰 발급 (태블릿이 1분마다, 그리고 스캔 신호를 받을 때마다 호출)
+CREATE OR REPLACE FUNCTION sca.kiosk_issue_token(p_kiosk_id UUID, p_secret TEXT)
+RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER SET search_path = sca, public, extensions AS $$
+DECLARE
+    k sca.kiosks%ROWTYPE;
+    v_token TEXT := encode(extensions.gen_random_bytes(24), 'hex');
+    v_expires TIMESTAMPTZ := NOW() + make_interval(secs => (sca.checkin_rules()->>'token_ttl_seconds')::INT);
+BEGIN
+    SELECT * INTO k FROM sca.kiosks WHERE id = p_kiosk_id;
+    IF NOT FOUND OR k.secret_hash <> encode(extensions.digest(COALESCE(p_secret, ''), 'sha256'), 'hex') THEN
+        RAISE EXCEPTION '등록되지 않은 키오스크입니다. 관리자에게 다시 등록을 요청하세요.';
+    END IF;
+    IF NOT k.is_active THEN
+        RAISE EXCEPTION '사용이 중지된 키오스크입니다.';
+    END IF;
+
+    UPDATE sca.kiosks SET last_seen_at = NOW() WHERE id = k.id;
+
+    -- 이전 QR 은 짧은 유예 후 만료 (화면 교체 순간 스캔한 학생 보호)
+    UPDATE sca.qr_tokens
+    SET expires_at = LEAST(expires_at, NOW() + make_interval(secs => (sca.checkin_rules()->>'token_overlap_seconds')::INT))
+    WHERE kiosk_id = k.id AND used_at IS NULL;
+
+    -- 오래된 토큰/진행권 정리
+    DELETE FROM sca.qr_tokens  WHERE kiosk_id = k.id AND created_at < NOW() - INTERVAL '1 day';
+    DELETE FROM sca.scan_passes WHERE kiosk_id = k.id AND created_at < NOW() - INTERVAL '1 day';
+
+    -- 퇴실 마감이 지난 재실 기록 정리 (좌석 반환) - 키오스크가 켜져 있으면 1분마다 실행됨
+    PERFORM sca.close_stale_visits(k.zone_id, NULL);
+
+    INSERT INTO sca.qr_tokens (token, kiosk_id, zone_id, expires_at)
+    VALUES (v_token, k.id, k.zone_id, v_expires);
+
+    RETURN jsonb_build_object(
+        'token', v_token,
+        'expires_at', v_expires,
+        'server_time', NOW(),
+        'kiosk_name', k.name,
+        'zone_id', k.zone_id,
+        'zone_name', (SELECT name FROM sca.zones WHERE id = k.zone_id)
+    );
+END;
+$$;
+
+
+-- ── 9. 학생 휴대폰 함수 ────────────────────────────────────────────
+-- 9-1. (내부) 진행권 확인
+CREATE OR REPLACE FUNCTION sca._get_pass(p_pass_id UUID, p_device_id TEXT)
+RETURNS sca.scan_passes LANGUAGE plpgsql SECURITY DEFINER SET search_path = sca, public AS $$
+DECLARE p sca.scan_passes%ROWTYPE;
+BEGIN
+    SELECT * INTO p FROM sca.scan_passes WHERE id = p_pass_id FOR UPDATE;
+    IF NOT FOUND OR p.device_id <> COALESCE(p_device_id, '') THEN
+        RAISE EXCEPTION '유효하지 않은 접근입니다. 태블릿의 QR을 다시 스캔하세요.';
+    END IF;
+    IF p.used_at IS NOT NULL THEN
+        RAISE EXCEPTION '이미 처리되었습니다. 태블릿의 QR을 다시 스캔하세요.';
+    END IF;
+    IF p.expires_at < NOW() THEN
+        RAISE EXCEPTION '시간이 초과되었습니다(3분). 태블릿의 QR을 다시 스캔하세요.';
+    END IF;
+    RETURN p;
+END;
+$$;
+
+-- 9-2. (내부) 현재 상태 → 다음 화면 결정
+--   mode: identify(본인 확인 필요) / check_in(좌석 선택) / check_out(퇴실 확인) / not_open(입실 시간 아님)
+CREATE OR REPLACE FUNCTION sca._scan_state(p_pass sca.scan_passes)
+RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER SET search_path = sca, public AS $$
+DECLARE
+    v_student UUID;
+    v_stale INTEGER := 0;
+    v_open RECORD;
+    v_today DATE := (NOW() AT TIME ZONE 'Asia/Seoul')::DATE;
+    v_windows JSONB;
+    v_can_enter BOOLEAN;
+    v_base JSONB;
+BEGIN
+    SELECT student_id INTO v_student FROM sca.student_devices WHERE device_id = p_pass.device_id;
+
+    SELECT COALESCE(jsonb_agg(jsonb_build_object(
+               'name', w.group_name, 'group_start', w.group_start, 'group_end', w.group_end,
+               'entry_open', w.entry_open, 'exit_close', w.exit_close) ORDER BY w.group_start), '[]'::jsonb),
+           COALESCE(bool_or(NOW() BETWEEN w.entry_open AND w.group_end), FALSE)
+      INTO v_windows, v_can_enter
+    FROM sca.session_group_windows(v_today, p_pass.zone_id) w;
+
+    v_base := jsonb_build_object(
+        'pass_id', p_pass.id,
+        'pass_expires_at', p_pass.expires_at,
+        'server_time', NOW(),
+        'zone', jsonb_build_object('id', p_pass.zone_id, 'name', (SELECT name FROM sca.zones WHERE id = p_pass.zone_id)),
+        'windows', v_windows
+    );
+
+    IF v_student IS NULL THEN
+        RETURN v_base || jsonb_build_object('mode', 'identify', 'student', NULL);
+    END IF;
+
+    v_stale := sca.close_stale_visits(NULL, v_student);
+
+    v_base := v_base || jsonb_build_object(
+        'stale_closed', v_stale,
+        'student', (SELECT jsonb_build_object('id', ps.id, 'name', ps.full_name, 'student_code', ps.username, 'grade', ps.grade)
+                    FROM sca.profiles_student ps WHERE ps.id = v_student)
+    );
+
+    SELECT v.id, v.check_in_at, v.zone_id, COALESCE(st.display_number, st.seat_number) AS seat_label
+      INTO v_open
+    FROM sca.visits v LEFT JOIN sca.seats st ON st.id = v.seat_id
+    WHERE v.student_id = v_student AND v.status = 'open';
+
+    IF FOUND THEN
+        RETURN v_base || jsonb_build_object(
+            'mode', 'check_out',
+            'open_visit', jsonb_build_object('id', v_open.id, 'check_in_at', v_open.check_in_at,
+                                             'seat_label', v_open.seat_label,
+                                             'deadline', sca.visit_deadline(v_open.check_in_at, v_open.zone_id)));
+    END IF;
+
+    IF NOT v_can_enter THEN
+        RETURN v_base || jsonb_build_object('mode', 'not_open');
+    END IF;
+
+    RETURN v_base || jsonb_build_object('mode', 'check_in');
+END;
+$$;
+
+-- 9-3. QR 스캔 (휴대폰이 QR 주소를 열면 가장 먼저 호출)
+CREATE OR REPLACE FUNCTION sca.scan_qr(p_token TEXT, p_device_id TEXT)
+RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER SET search_path = sca, public AS $$
+DECLARE
+    t sca.qr_tokens%ROWTYPE;
+    p sca.scan_passes%ROWTYPE;
+BEGIN
+    IF p_device_id IS NULL OR length(p_device_id) < 16 THEN
+        RAISE EXCEPTION '기기 정보를 확인할 수 없습니다. 기본 브라우저로 다시 스캔하세요.';
+    END IF;
+
+    SELECT * INTO t FROM sca.qr_tokens WHERE token = p_token FOR UPDATE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION '유효하지 않은 QR입니다. 태블릿 화면의 QR을 직접 스캔하세요.';
+    END IF;
+    IF t.used_at IS NOT NULL THEN
+        RAISE EXCEPTION '이미 사용된 QR입니다. 태블릿에 새로 표시된 QR을 스캔하세요.';
+    END IF;
+    IF t.expires_at < NOW() THEN
+        RAISE EXCEPTION 'QR 유효 시간이 지났습니다. 태블릿에 새로 표시된 QR을 스캔하세요.';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM sca.kiosks WHERE id = t.kiosk_id AND is_active) THEN
+        RAISE EXCEPTION '사용이 중지된 키오스크입니다.';
+    END IF;
+
+    -- 1회용: 즉시 사용 처리 + 키오스크에 "새 QR 표시" 신호
+    UPDATE sca.qr_tokens SET used_at = NOW() WHERE token = t.token;
+    INSERT INTO sca.kiosk_signals (kiosk_id, last_scan_at) VALUES (t.kiosk_id, NOW())
+    ON CONFLICT (kiosk_id) DO UPDATE SET last_scan_at = EXCLUDED.last_scan_at;
+
+    INSERT INTO sca.scan_passes (kiosk_id, zone_id, device_id, expires_at)
+    VALUES (t.kiosk_id, t.zone_id, p_device_id,
+            NOW() + make_interval(secs => (sca.checkin_rules()->>'pass_ttl_seconds')::INT))
+    RETURNING * INTO p;
+
+    UPDATE sca.student_devices SET last_used_at = NOW() WHERE device_id = p_device_id;
+
+    RETURN sca._scan_state(p);
+END;
+$$;
+
+-- 9-4. 본인 확인 + 휴대폰 등록/변경 (처음 쓰는 휴대폰일 때)
+CREATE OR REPLACE FUNCTION sca.identify_student(
+    p_pass_id UUID, p_device_id TEXT, p_name TEXT, p_student_code TEXT, p_phone TEXT
+)
+RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER SET search_path = sca, public AS $$
+DECLARE
+    p sca.scan_passes%ROWTYPE;
+    v_code TEXT := lpad(regexp_replace(COALESCE(p_student_code, ''), '\D', '', 'g'), 5, '0');
+    v_name TEXT := regexp_replace(normalize(COALESCE(p_name, ''), NFC), '\s', '', 'g');
+    v_phone TEXT := regexp_replace(COALESCE(p_phone, ''), '\D', '', 'g');
+    v_app sca.applicant_pool%ROWTYPE;
+    v_dev sca.student_devices%ROWTYPE;          -- 이 휴대폰의 현재 등록
+    v_old sca.student_devices%ROWTYPE;          -- 이 학생의 기존 휴대폰
+    v_cooldown INTERVAL := make_interval(days => (sca.checkin_rules()->>'device_cooldown_days')::INT);
+    v_last_change TIMESTAMPTZ;
+BEGIN
+    p := sca._get_pass(p_pass_id, p_device_id);
+
+    SELECT * INTO v_app FROM sca.applicant_pool a
+    WHERE a.student_id = v_code
+      AND a.role = 'student'
+      AND regexp_replace(normalize(a.name, NFC), '\s', '', 'g') = v_name
+    LIMIT 1;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION '이름과 학번을 확인하세요. (스터디카페 이용 신청이 되어 있어야 합니다)';
+    END IF;
+    IF v_app.status <> 'approved' THEN
+        RAISE EXCEPTION '아직 이용 승인이 되지 않았습니다. 담당 선생님께 문의하세요.';
+    END IF;
+    IF v_app.phone_number IS NULL OR regexp_replace(v_app.phone_number, '\D', '', 'g') <> v_phone THEN
+        RAISE EXCEPTION '등록된 휴대폰 번호와 다릅니다.';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM sca.profiles_student WHERE id = v_app.id) THEN
+        RAISE EXCEPTION '학생 정보가 준비되지 않았습니다. 담당 선생님께 문의하세요.';
+    END IF;
+
+    SELECT * INTO v_dev FROM sca.student_devices WHERE device_id = p_device_id;
+    IF FOUND AND v_dev.student_id = v_app.id THEN
+        RETURN sca._scan_state(p);   -- 이미 이 학생의 휴대폰
+    END IF;
+
+    -- 이 휴대폰이 최근 다른 학생으로 등록됨 → 7일 제한
+    IF v_dev.device_id IS NOT NULL AND v_dev.bound_at > NOW() - v_cooldown THEN
+        RAISE EXCEPTION '이 휴대폰은 최근 다른 학생으로 등록되어 % 이후에 변경할 수 있습니다.',
+            to_char((v_dev.bound_at + v_cooldown) AT TIME ZONE 'Asia/Seoul', 'MM"월" DD"일" HH24:MI');
+    END IF;
+
+    -- 이 학생이 최근 휴대폰을 바꿈 → 7일 제한 (최초 등록은 제한 없음)
+    SELECT * INTO v_old FROM sca.student_devices WHERE student_id = v_app.id;
+    IF v_old.device_id IS NOT NULL THEN
+        SELECT MAX(changed_at) INTO v_last_change FROM sca.device_changes
+        WHERE student_id = v_app.id AND old_device_id IS NOT NULL;
+        IF v_last_change IS NOT NULL AND v_last_change > NOW() - v_cooldown THEN
+            RAISE EXCEPTION '휴대폰 변경은 % 일에 한 번만 가능합니다. % 이후에 다시 시도하거나 감독 선생님께 수동 입실을 요청하세요.',
+                (sca.checkin_rules()->>'device_cooldown_days'),
+                to_char((v_last_change + v_cooldown) AT TIME ZONE 'Asia/Seoul', 'MM"월" DD"일" HH24:MI');
+        END IF;
+    END IF;
+
+    -- 등록/변경 실행: 학생의 기존 휴대폰 해제, 이 휴대폰을 학생에게 연결
+    DELETE FROM sca.student_devices WHERE student_id = v_app.id OR device_id = p_device_id;
+    INSERT INTO sca.student_devices (device_id, student_id, bound_at, last_used_at)
+    VALUES (p_device_id, v_app.id, NOW(), NOW());
+
+    INSERT INTO sca.device_changes (student_id, old_device_id, new_device_id, previous_student_id, kiosk_id)
+    VALUES (v_app.id, v_old.device_id, p_device_id, v_dev.student_id, p.kiosk_id);
+
+    RETURN sca._scan_state(p);
+END;
+$$;
+
+-- 9-5. 입실 (좌석 확정)
+CREATE OR REPLACE FUNCTION sca.check_in(p_pass_id UUID, p_device_id TEXT, p_seat_id UUID)
+RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER SET search_path = sca, public AS $$
+DECLARE
+    p sca.scan_passes%ROWTYPE;
+    v_student UUID;
+    v_grade INTEGER;
+    s sca.seats%ROWTYPE;
+    w RECORD;
+    v_visit UUID;
+BEGIN
+    p := sca._get_pass(p_pass_id, p_device_id);
+
+    SELECT d.student_id, ps.grade INTO v_student, v_grade
+    FROM sca.student_devices d JOIN sca.profiles_student ps ON ps.id = d.student_id
+    WHERE d.device_id = p_device_id;
+    IF v_student IS NULL THEN
+        RAISE EXCEPTION '본인 확인이 필요합니다. QR을 다시 스캔하세요.';
+    END IF;
+
+    PERFORM sca.close_stale_visits(NULL, v_student);
+    IF EXISTS (SELECT 1 FROM sca.visits WHERE student_id = v_student AND status = 'open') THEN
+        RAISE EXCEPTION '이미 입실 중입니다. 퇴실하려면 QR을 다시 스캔하세요.';
+    END IF;
+
+    SELECT * INTO s FROM sca.seats WHERE id = p_seat_id;
+    IF NOT FOUND OR s.zone_id IS DISTINCT FROM p.zone_id OR COALESCE(s.type, 'seat') <> 'seat' THEN
+        RAISE EXCEPTION '선택할 수 없는 좌석입니다.';
+    END IF;
+    IF s.grade_limit IS NOT NULL AND v_grade IS NOT NULL AND s.grade_limit <> v_grade THEN
+        RAISE EXCEPTION '%학년 전용 좌석입니다.', s.grade_limit;
+    END IF;
+
+    -- 지금 입실 가능한 묶음 (가장 먼저 시작하는 묶음 기준으로 지각 판단)
+    SELECT * INTO w FROM sca.session_group_windows((NOW() AT TIME ZONE 'Asia/Seoul')::DATE, p.zone_id) gw
+    WHERE NOW() BETWEEN gw.entry_open AND gw.group_end
+    ORDER BY gw.group_start LIMIT 1;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION '지금은 입실 가능한 시간이 아닙니다.';
+    END IF;
+
+    BEGIN
+        INSERT INTO sca.visits (student_id, zone_id, seat_id, check_in_at, check_in_source, check_in_device, kiosk_in)
+        VALUES (v_student, p.zone_id, p_seat_id, NOW(), 'qr', p_device_id, p.kiosk_id)
+        RETURNING id INTO v_visit;
+    EXCEPTION WHEN unique_violation THEN
+        IF EXISTS (SELECT 1 FROM sca.visits WHERE seat_id = p_seat_id AND status = 'open') THEN
+            RAISE EXCEPTION '방금 다른 학생이 이 좌석을 선택했습니다. 다른 좌석을 골라 주세요.';
+        END IF;
+        RAISE EXCEPTION '이미 입실 중입니다.';
+    END;
+
+    UPDATE sca.scan_passes SET used_at = NOW() WHERE id = p.id;
+
+    RETURN jsonb_build_object(
+        'visit_id', v_visit,
+        'check_in_at', NOW(),
+        'seat_label', COALESCE(s.display_number, s.seat_number),
+        'group_name', w.group_name,
+        'group_start', w.group_start,
+        'group_end', w.group_end,
+        'exit_close', w.exit_close,
+        'is_late', NOW() > w.group_start
+    );
+END;
+$$;
+
+-- 9-6. 퇴실
+CREATE OR REPLACE FUNCTION sca.check_out(p_pass_id UUID, p_device_id TEXT)
+RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER SET search_path = sca, public AS $$
+DECLARE
+    p sca.scan_passes%ROWTYPE;
+    v_student UUID;
+    v RECORD;
+BEGIN
+    p := sca._get_pass(p_pass_id, p_device_id);
+
+    SELECT student_id INTO v_student FROM sca.student_devices WHERE device_id = p_device_id;
+    IF v_student IS NULL THEN
+        RAISE EXCEPTION '본인 확인이 필요합니다. QR을 다시 스캔하세요.';
+    END IF;
+
+    -- 퇴실 마감이 지났으면 무효 처리 결과를 저장하고 안내 (오류로 끝내면 무효 처리까지 취소되므로 정상 응답)
+    IF sca.close_stale_visits(NULL, v_student) > 0 THEN
+        UPDATE sca.scan_passes SET used_at = NOW() WHERE id = p.id;
+        RETURN jsonb_build_object(
+            'stale', TRUE,
+            'message', '퇴실 가능 시간이 지나 퇴실 누락(무효)으로 처리되었습니다. 다음부터는 꼭 퇴실 QR을 찍어 주세요.'
+        );
+    END IF;
+
+    UPDATE sca.visits
+    SET check_out_at = NOW(), status = 'closed', check_out_source = 'qr',
+        check_out_device = p_device_id, kiosk_out = p.kiosk_id, updated_at = NOW()
+    WHERE student_id = v_student AND status = 'open'
+    RETURNING id, check_in_at, check_out_at INTO v;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION '입실 기록이 없습니다.';
+    END IF;
+
+    UPDATE sca.scan_passes SET used_at = NOW() WHERE id = p.id;
+
+    RETURN jsonb_build_object(
+        'stale', FALSE,
+        'visit_id', v.id,
+        'check_in_at', v.check_in_at,
+        'check_out_at', v.check_out_at,
+        'stay_minutes', ROUND(EXTRACT(EPOCH FROM (v.check_out_at - v.check_in_at)) / 60.0)
+    );
+END;
+$$;
+
+
+-- ── 10. 교사/관리자 수동 처리 (태블릿 고장·인터넷 장애 대비, 기록에 '수동' 표시) ──
+CREATE OR REPLACE FUNCTION sca.staff_check_in(p_student_id UUID, p_seat_id UUID, p_note TEXT DEFAULT NULL)
+RETURNS UUID LANGUAGE plpgsql SECURITY DEFINER SET search_path = sca, public AS $$
+DECLARE v_zone INTEGER; v_id UUID;
+BEGIN
+    IF NOT sca.is_staff() THEN RAISE EXCEPTION '교사/관리자만 처리할 수 있습니다.'; END IF;
+    SELECT zone_id INTO v_zone FROM sca.seats WHERE id = p_seat_id;
+    IF v_zone IS NULL THEN RAISE EXCEPTION '좌석을 찾을 수 없습니다.'; END IF;
+    PERFORM sca.close_stale_visits(NULL, p_student_id);
+    BEGIN
+        INSERT INTO sca.visits (student_id, zone_id, seat_id, check_in_at, check_in_source, manual_by, note)
+        VALUES (p_student_id, v_zone, p_seat_id, NOW(), 'manual', auth.uid(), p_note)
+        RETURNING id INTO v_id;
+    EXCEPTION WHEN unique_violation THEN
+        RAISE EXCEPTION '이미 입실 중인 학생이거나 사용 중인 좌석입니다.';
+    END;
+    RETURN v_id;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION sca.staff_check_out(p_visit_id UUID, p_note TEXT DEFAULT NULL)
+RETURNS VOID LANGUAGE plpgsql SECURITY DEFINER SET search_path = sca, public AS $$
+BEGIN
+    IF NOT sca.is_staff() THEN RAISE EXCEPTION '교사/관리자만 처리할 수 있습니다.'; END IF;
+    UPDATE sca.visits
+    SET check_out_at = NOW(), status = 'closed', check_out_source = 'manual', manual_by = auth.uid(),
+        note = CONCAT_WS(' / ', note, p_note), updated_at = NOW()
+    WHERE id = p_visit_id AND status = 'open';
+    IF NOT FOUND THEN RAISE EXCEPTION '재실 중인 기록이 아닙니다.'; END IF;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION sca.staff_void_visit(p_visit_id UUID, p_note TEXT)
+RETURNS VOID LANGUAGE plpgsql SECURITY DEFINER SET search_path = sca, public AS $$
+BEGIN
+    IF NOT sca.is_staff() THEN RAISE EXCEPTION '교사/관리자만 처리할 수 있습니다.'; END IF;
+    UPDATE sca.visits
+    SET status = 'void', manual_by = auth.uid(), note = CONCAT_WS(' / ', note, p_note), updated_at = NOW()
+    WHERE id = p_visit_id;
+END;
+$$;
+
+
+-- ── 11. 출결 판정·이용 시간 통계 ────────────────────────────────────
+-- 학생 × 날짜 × 세션 묶음 단위 결과
+--   is_valid      : 묶음 안의 모든 방문이 퇴실까지 시간 안에 기록됨
+--   invalid_reason: no_checkout(퇴실 누락) / out_of_window(허용 시간 밖 입·퇴실)
+--   study_minutes : 세션 시간 안에서만, 쉬는 시간 제외 (무효면 0)
+CREATE OR REPLACE FUNCTION sca.attendance_report(p_from DATE, p_to DATE, p_zone_id INTEGER DEFAULT NULL)
+RETURNS TABLE (
+    report_date DATE,
+    zone_id INTEGER,
+    group_key TEXT,
+    group_name TEXT,
+    student_id UUID,
+    student_name TEXT,
+    grade INTEGER,
+    class_number INTEGER,
+    student_number INTEGER,
+    is_valid BOOLEAN,
+    invalid_reason TEXT,
+    is_late BOOLEAN,
+    is_early_leave BOOLEAN,
+    first_check_in TIMESTAMPTZ,
+    last_check_out TIMESTAMPTZ,
+    study_minutes NUMERIC,
+    visit_count INTEGER,
+    has_manual BOOLEAN
+)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = sca, public AS $$
+    WITH days AS (
+        SELECT d::DATE AS w_day FROM generate_series(p_from, p_to, INTERVAL '1 day') d
+    ),
+    zs AS (
+        SELECT z.id AS w_zone FROM sca.zones z WHERE p_zone_id IS NULL OR z.id = p_zone_id
+    ),
+    win AS (
+        SELECT days.w_day, zs.w_zone, w.group_key AS w_key, w.group_name AS w_name, w.session_ids AS w_sessions,
+               w.group_start AS w_start, w.group_end AS w_end, w.entry_open AS w_open, w.exit_close AS w_close
+        FROM days CROSS JOIN zs
+        CROSS JOIN LATERAL sca.session_group_windows(days.w_day, zs.w_zone) w
+    ),
+    vis AS (
+        SELECT v.id AS v_id, v.student_id AS v_student, v.zone_id AS v_zone,
+               v.check_in_at AS v_in, v.check_out_at AS v_out,
+               (v.check_in_at AT TIME ZONE 'Asia/Seoul')::DATE AS v_day,
+               (v.check_in_source = 'manual' OR v.check_out_source = 'manual') AS v_manual
+        FROM sca.visits v
+        WHERE v.status <> 'void'
+          AND (p_zone_id IS NULL OR v.zone_id = p_zone_id)
+          AND (v.check_in_at AT TIME ZONE 'Asia/Seoul')::DATE BETWEEN p_from AND p_to
+    ),
+    -- 방문 × 걸친 묶음
+    pairs AS (
+        SELECT win.*, vis.*
+        FROM win JOIN vis ON vis.v_zone = win.w_zone AND vis.v_day = win.w_day
+         AND vis.v_in < win.w_close
+         AND COALESCE(vis.v_out, 'infinity'::TIMESTAMPTZ) > win.w_open
+    ),
+    -- 방문별 허용 범위: 걸친 첫 묶음의 입실 시작 ~ 마지막 묶음의 퇴실 마감
+    vspan AS (
+        SELECT v_id AS s_id, MIN(w_open) AS s_open, MAX(w_close) AS s_close FROM pairs GROUP BY v_id
+    ),
+    judged AS (
+        SELECT pairs.*,
+               CASE WHEN pairs.v_out IS NULL THEN 'no_checkout'
+                    WHEN pairs.v_in < vspan.s_open OR pairs.v_out > vspan.s_close THEN 'out_of_window'
+               END AS bad
+        FROM pairs JOIN vspan ON vspan.s_id = pairs.v_id
+    ),
+    -- 세션 시간 안의 실제 체류 시간
+    mins AS (
+        SELECT j.v_id AS m_visit, j.w_key AS m_key, j.w_day AS m_day,
+               SUM(GREATEST(0, EXTRACT(EPOCH FROM (
+                   LEAST(j.v_out, (j.w_day + s.end_time) AT TIME ZONE 'Asia/Seoul')
+                 - GREATEST(j.v_in, (j.w_day + s.start_time) AT TIME ZONE 'Asia/Seoul')
+               )) / 60.0)) AS m_minutes
+        FROM judged j
+        JOIN sca.sessions s ON s.id = ANY (j.w_sessions)
+        WHERE j.v_out IS NOT NULL
+        GROUP BY j.v_id, j.w_key, j.w_day
+    )
+    SELECT j.w_day,
+           j.w_zone,
+           j.w_key,
+           MIN(j.w_name),
+           j.v_student,
+           ps.full_name,
+           ps.grade,
+           ps.class_number,
+           ps.student_number,
+           BOOL_AND(j.bad IS NULL),
+           CASE WHEN BOOL_OR(j.bad = 'no_checkout') THEN 'no_checkout'
+                WHEN BOOL_OR(j.bad = 'out_of_window') THEN 'out_of_window' END,
+           MIN(j.v_in) > MIN(j.w_start),
+           BOOL_AND(j.bad IS NULL) AND MAX(j.v_out) < MIN(j.w_end),
+           MIN(j.v_in),
+           MAX(j.v_out),
+           CASE WHEN BOOL_AND(j.bad IS NULL) THEN ROUND(COALESCE(SUM(m.m_minutes), 0), 1) ELSE 0 END,
+           COUNT(DISTINCT j.v_id)::INT,
+           BOOL_OR(j.v_manual)
+    FROM judged j
+    LEFT JOIN mins m ON m.m_visit = j.v_id AND m.m_key = j.w_key AND m.m_day = j.w_day
+    LEFT JOIN sca.profiles_student ps ON ps.id = j.v_student
+    GROUP BY j.w_day, j.w_zone, j.w_key, j.v_student, ps.full_name, ps.grade, ps.class_number, ps.student_number
+    ORDER BY j.w_day, j.w_zone, MIN(j.w_start), ps.grade, ps.class_number, ps.student_number;
+$$;
+
+
+-- ── 12. 함수 실행 권한 ─────────────────────────────────────────────
+GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA sca TO anon, authenticated, service_role;
+-- 내부용 함수는 외부 직접 호출 차단
+REVOKE EXECUTE ON FUNCTION sca._get_pass(UUID, TEXT) FROM anon, authenticated, public;
+REVOKE EXECUTE ON FUNCTION sca._scan_state(sca.scan_passes) FROM anon, authenticated, public;
+REVOKE EXECUTE ON FUNCTION sca.close_stale_visits(INTEGER, UUID) FROM anon, authenticated, public;
+
+
+-- ── 13. 실시간 반영 등록 (좌석 사용 현황, 키오스크 스캔 신호) ────────
+DO $$
+BEGIN
+    BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE sca.seat_occupancy; EXCEPTION WHEN duplicate_object THEN NULL; END;
+    BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE sca.kiosk_signals;  EXCEPTION WHEN duplicate_object THEN NULL; END;
+EXCEPTION WHEN undefined_object THEN
+    RAISE NOTICE 'supabase_realtime publication 이 없어 건너뜁니다.';
+END $$;
+
+
+-- ── 14. 확인용 (결과에 새 테이블 9개가 보이면 성공) ────────────────
+SELECT table_name FROM information_schema.tables
+WHERE table_schema = 'sca'
+  AND table_name IN ('session_groups', 'kiosks', 'kiosk_signals', 'qr_tokens', 'scan_passes',
+                     'student_devices', 'device_changes', 'visits', 'seat_occupancy')
+ORDER BY table_name;

@@ -460,7 +460,7 @@ function App() {
                 <AttendanceCheck />
               </div>
             ) : activeTab === 'profile' ? (
-              <div className="h-full overflow-y-auto scrollbar-hide">
+              <div className="h-full overflow-y-auto">
                 <UserProfile />
               </div>
             ) : (

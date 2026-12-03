@@ -46,6 +46,16 @@
             <span>📅</span>
             <span>캘린더</span>
           </button>
+          <!-- 학교 스터디카페(꼼스카) 진입 버튼: 관리자 설정의 노출 토글·대상 그룹을 따르고, 이름은 설정한 카페 이름 -->
+          <button
+            v-if="scaModule && isModuleVisible('sca')"
+            @click="enterScaSystem"
+            class="text-xs font-bold text-amber-700 hover:text-amber-900 bg-amber-50 hover:bg-amber-100 px-3.5 py-2 rounded-lg transition-all cursor-pointer border border-amber-200 flex items-center gap-1.5 shadow-2xs"
+            :title="`${scaModule.name || '학교 스터디카페'} 바로가기`"
+          >
+            <span>☕</span>
+            <span>{{ getScaCafeName(scaModule) }}</span>
+          </button>
           <button
             @click="handleLogout"
             class="text-xs font-bold text-slate-600 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 px-3.5 py-2 rounded-lg transition-all cursor-pointer border border-slate-200"
@@ -427,9 +437,9 @@
           </div>
         </div>
 
-        <!-- 카드 8: 꼼스카 - 학교 스터디카페 (제목은 관리자 설정 카페 이름, 없으면 '꼼스카') -->
+        <!-- 카드 8: 꼼스카 - 학교 스터디카페 (현재는 상단 '☕ 카페 이름' 버튼으로 진입. 큰 카드는 SHOW_SCA_CARD 로 다시 켤 수 있음) -->
         <div
-          v-else-if="mod.id === 'sca' && isModuleVisible('sca')"
+          v-else-if="mod.id === 'sca' && SHOW_SCA_CARD && isModuleVisible('sca')"
           @click="enterScaSystem"
           class="group relative bg-white rounded-3xl p-6 sm:p-7 border border-slate-200/80 shadow-md hover:shadow-xl hover:border-amber-500 transition-all duration-300 cursor-pointer flex flex-col justify-between overflow-hidden"
         >
@@ -798,7 +808,7 @@ const portalGridClass = computed(() => {
   if (isModuleVisible('junior_college')) cardCount++
   if (isModuleVisible('rollbook')) cardCount++
   if (isModuleVisible('stat')) cardCount++
-  if (isModuleVisible('sca')) cardCount++
+  if (SHOW_SCA_CARD && isModuleVisible('sca')) cardCount++
 
   if (cardCount >= 6) return 'grid-cols-1 md:grid-cols-2 lg:grid-cols-3 max-w-7xl'
   if (cardCount === 5) return 'grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 max-w-7xl'
@@ -930,6 +940,10 @@ function enterRollbookSystem() {
   if (!checkModuleScheduleAccess("rollbook")) return
   router.push('/rollbook')
 }
+
+// 꼼스카는 큰 대문 카드 대신 상단 버튼으로만 노출 (true 로 바꾸면 카드도 함께 표시)
+const SHOW_SCA_CARD = false
+const scaModule = computed(() => suiteModules.value.find(m => m.id === 'sca') || null)
 
 // 꼼스카는 별도 앱(/sca/)이므로 페이지 이동. 교사·관리자는 로그인 세션이 공유되어 자동 로그인됩니다.
 function enterScaSystem() {

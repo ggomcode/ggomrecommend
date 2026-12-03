@@ -100,7 +100,7 @@ const SystemSettings = () => {
     return (
         <div className="bg-white rounded-t-[6px] h-full flex flex-col overflow-hidden animate-spring-up">
             {/* Scrollable Content */}
-            <div className="flex-1 overflow-y-auto scrollbar-hide p-8 pb-32">
+            <div className="flex-1 overflow-y-auto p-8 pb-32">
                 <div className="max-w-4xl mx-auto space-y-12">
 
                     {/* Header Summary */}

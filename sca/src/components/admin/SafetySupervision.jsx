@@ -581,7 +581,7 @@ const SafetySupervision = () => {
                 {renderDays()}
             </div>
             
-            <div className="flex-1 overflow-y-auto scrollbar-hide -mr-2 pr-2">
+            <div className="flex-1 overflow-y-auto -mr-2 pr-2">
                 {renderCells()}
             </div>
 
