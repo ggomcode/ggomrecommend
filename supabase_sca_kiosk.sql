@@ -40,6 +40,27 @@ CREATE TABLE IF NOT EXISTS sca.session_groups (
 ALTER TABLE sca.sessions
     ADD COLUMN IF NOT EXISTS group_id INTEGER REFERENCES sca.session_groups(id) ON DELETE SET NULL;
 
+-- 날짜별 세션 조정 (요일 기본값을 그 날짜에만 덮어씀)
+--   is_active = false : 그날 이 세션 운영 안 함   (예: 3/15 야간 2차시 끄기)
+--   is_active = true  : 그날 이 세션 추가 운영    (예: 토요일에 '주말 자습' 켜기, 방학 중 특별 운영)
+-- 전체 휴무는 기존 sca.operation_exceptions 가 담당 (휴무가 조정보다 우선)
+CREATE TABLE IF NOT EXISTS sca.session_date_overrides (
+    id SERIAL PRIMARY KEY,
+    zone_id INTEGER NOT NULL REFERENCES sca.zones(id) ON DELETE CASCADE,
+    override_date DATE NOT NULL,
+    session_id INTEGER NOT NULL REFERENCES sca.sessions(id) ON DELETE CASCADE,
+    is_active BOOLEAN NOT NULL,
+    reason TEXT,
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    CONSTRAINT uq_sca_session_date_overrides UNIQUE (session_id, override_date)
+);
+CREATE INDEX IF NOT EXISTS idx_sca_session_date_overrides_zone_date
+    ON sca.session_date_overrides (zone_id, override_date);
+
+-- 좌석 사용 금지 (좌석은 지도에 그대로 두고 선택만 막음)
+ALTER TABLE sca.seats ADD COLUMN IF NOT EXISTS is_disabled BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE sca.seats ADD COLUMN IF NOT EXISTS disabled_reason TEXT;
+
 
 -- ── 2. 키오스크(태블릿) ─────────────────────────────────────────────
 CREATE TABLE IF NOT EXISTS sca.kiosks (
@@ -184,12 +205,13 @@ BEGIN
     -- 모두 RLS 켜고 기존 정책 정리
     FOREACH t IN ARRAY ARRAY[
         'session_groups', 'kiosks', 'kiosk_signals', 'qr_tokens', 'scan_passes',
-        'student_devices', 'device_changes', 'visits', 'seat_occupancy'
+        'student_devices', 'device_changes', 'visits', 'seat_occupancy', 'session_date_overrides'
     ] LOOP
         EXECUTE format('ALTER TABLE sca.%I ENABLE ROW LEVEL SECURITY', t);
         EXECUTE format('DROP POLICY IF EXISTS "sca public access" ON sca.%I', t);
         EXECUTE format('DROP POLICY IF EXISTS "sca public read" ON sca.%I', t);
         EXECUTE format('DROP POLICY IF EXISTS "sca staff read" ON sca.%I', t);
+        EXECUTE format('DROP POLICY IF EXISTS "sca admin write" ON sca.%I', t);
     END LOOP;
 END $$;
 
@@ -198,6 +220,10 @@ CREATE POLICY "sca public access" ON sca.session_groups FOR ALL TO public USING 
 -- 읽기 전용 공개 (비밀 정보 없음): 좌석 사용 현황, 키오스크 스캔 신호
 CREATE POLICY "sca public read" ON sca.seat_occupancy FOR SELECT TO public USING (true);
 CREATE POLICY "sca public read" ON sca.kiosk_signals  FOR SELECT TO public USING (true);
+-- 날짜별 세션 조정: 누구나 읽기, 관리자만 쓰기
+CREATE POLICY "sca public read" ON sca.session_date_overrides FOR SELECT TO public USING (true);
+CREATE POLICY "sca admin write" ON sca.session_date_overrides FOR ALL TO authenticated
+    USING (sca.is_admin()) WITH CHECK (sca.is_admin());
 -- 교사/관리자만 읽기: 방문 기록, 기기 변경 기록, 키오스크 목록, 휴대폰 묶음
 CREATE POLICY "sca staff read" ON sca.visits          FOR SELECT TO authenticated USING (sca.is_staff());
 CREATE POLICY "sca staff read" ON sca.device_changes  FOR SELECT TO authenticated USING (sca.is_staff());
@@ -221,7 +247,8 @@ $$;
 
 
 -- ── 7. 날짜별 세션 묶음 시간표 ──────────────────────────────────────
--- 운영일 규칙(기존 꼼스카와 동일): 운영 분기 기간 안 + 휴무일 아님 + 그 요일에 켜진 세션
+-- 운영일 규칙: 휴무일 아님 + (운영 분기 기간 안 또는 그날 추가 운영 세션 있음)
+--             + 세션은 '날짜별 조정'이 있으면 그것을, 없으면 그 요일 기본값을 따름
 CREATE OR REPLACE FUNCTION sca.session_group_windows(p_date DATE, p_zone_id INTEGER)
 RETURNS TABLE (
     group_key TEXT,
@@ -238,11 +265,14 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = sca, public AS $$
                (sca.checkin_rules()->>'exit_grace_minutes')::INT AS grace_min
     ),
     operating AS (
-        SELECT EXISTS (
+        SELECT (EXISTS (
                    SELECT 1 FROM sca.operation_quarters q
                    WHERE q.start_date IS NOT NULL AND q.end_date IS NOT NULL
                      AND p_date BETWEEN q.start_date AND q.end_date
-               )
+               ) OR EXISTS (
+                   SELECT 1 FROM sca.session_date_overrides o
+                   WHERE o.zone_id = p_zone_id AND o.override_date = p_date AND o.is_active
+               ))
            AND NOT EXISTS (
                    SELECT 1 FROM sca.operation_exceptions e
                    WHERE e.exception_date = p_date AND (e.zone_id = p_zone_id OR e.zone_id IS NULL)
@@ -257,10 +287,14 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = sca, public AS $$
         FROM sca.sessions s
         LEFT JOIN sca.session_groups g ON g.id = s.group_id
         WHERE s.zone_id = p_zone_id
-          AND EXISTS (
-              SELECT 1 FROM sca.session_operating_days d
-              WHERE d.session_id = s.id AND d.is_active
-                AND d.day_of_week = EXTRACT(DOW FROM p_date)::INT
+          AND COALESCE(
+              (SELECT o.is_active FROM sca.session_date_overrides o
+               WHERE o.session_id = s.id AND o.override_date = p_date),
+              EXISTS (
+                  SELECT 1 FROM sca.session_operating_days d
+                  WHERE d.session_id = s.id AND d.is_active
+                    AND d.day_of_week = EXTRACT(DOW FROM p_date)::INT
+              )
           )
     )
     SELECT sess.gkey,
@@ -591,10 +625,13 @@ DECLARE
     s sca.seats%ROWTYPE;
     w RECORD;
     v_visit UUID;
+    v_allowed JSONB;
 BEGIN
     p := sca._get_pass(p_pass_id, p_device_id);
 
-    SELECT d.student_id, ps.grade INTO v_student, v_grade
+    SELECT d.student_id,
+           COALESCE(ps.grade, CASE WHEN ps.username ~ '^[1-3][0-9]{4}$' THEN substring(ps.username, 1, 1)::INT END)
+      INTO v_student, v_grade
     FROM sca.student_devices d JOIN sca.profiles_student ps ON ps.id = d.student_id
     WHERE d.device_id = p_device_id;
     IF v_student IS NULL THEN
@@ -610,8 +647,21 @@ BEGIN
     IF NOT FOUND OR s.zone_id IS DISTINCT FROM p.zone_id OR COALESCE(s.type, 'seat') <> 'seat' THEN
         RAISE EXCEPTION '선택할 수 없는 좌석입니다.';
     END IF;
+    IF s.is_disabled THEN
+        RAISE EXCEPTION '사용 금지된 좌석입니다. 다른 좌석을 골라 주세요.';
+    END IF;
     IF s.grade_limit IS NOT NULL AND v_grade IS NOT NULL AND s.grade_limit <> v_grade THEN
         RAISE EXCEPTION '%학년 전용 좌석입니다.', s.grade_limit;
+    END IF;
+
+    -- 구역별 학년 지정 (관리 화면 '구역별 학년 설정': configs.grade_restriction_enabled / sub_zone_grade_restrictions)
+    IF v_grade IS NOT NULL AND COALESCE((SELECT value FROM sca.configs WHERE key = 'grade_restriction_enabled')::TEXT, 'false') = 'true' THEN
+        v_allowed := (SELECT value FROM sca.configs WHERE key = 'sub_zone_grade_restrictions')
+                     -> p.zone_id::TEXT -> COALESCE(s.zone_name, '');
+        IF v_allowed IS NOT NULL AND jsonb_typeof(v_allowed) = 'array' AND jsonb_array_length(v_allowed) > 0
+           AND NOT (v_allowed @> to_jsonb(v_grade) OR v_allowed @> to_jsonb(v_grade::TEXT)) THEN
+            RAISE EXCEPTION '''%'' 구역은 다른 학년 전용 공간입니다. 다른 구역의 좌석을 골라 주세요.', COALESCE(s.zone_name, '');
+        END IF;
     END IF;
 
     -- 지금 입실 가능한 묶음 (가장 먼저 시작하는 묶음 기준으로 지각 판단)
@@ -698,11 +748,12 @@ $$;
 -- ── 10. 교사/관리자 수동 처리 (태블릿 고장·인터넷 장애 대비, 기록에 '수동' 표시) ──
 CREATE OR REPLACE FUNCTION sca.staff_check_in(p_student_id UUID, p_seat_id UUID, p_note TEXT DEFAULT NULL)
 RETURNS UUID LANGUAGE plpgsql SECURITY DEFINER SET search_path = sca, public AS $$
-DECLARE v_zone INTEGER; v_id UUID;
+DECLARE v_zone INTEGER; v_id UUID; v_disabled BOOLEAN;
 BEGIN
     IF NOT sca.is_staff() THEN RAISE EXCEPTION '교사/관리자만 처리할 수 있습니다.'; END IF;
-    SELECT zone_id INTO v_zone FROM sca.seats WHERE id = p_seat_id;
+    SELECT zone_id, is_disabled INTO v_zone, v_disabled FROM sca.seats WHERE id = p_seat_id;
     IF v_zone IS NULL THEN RAISE EXCEPTION '좌석을 찾을 수 없습니다.'; END IF;
+    IF v_disabled THEN RAISE EXCEPTION '사용 금지된 좌석입니다.'; END IF;
     PERFORM sca.close_stale_visits(NULL, p_student_id);
     BEGIN
         INSERT INTO sca.visits (student_id, zone_id, seat_id, check_in_at, check_in_source, manual_by, note)
@@ -862,9 +913,9 @@ EXCEPTION WHEN undefined_object THEN
 END $$;
 
 
--- ── 14. 확인용 (결과에 새 테이블 9개가 보이면 성공) ────────────────
+-- ── 14. 확인용 (결과에 새 테이블 10개가 보이면 성공) ────────────────
 SELECT table_name FROM information_schema.tables
 WHERE table_schema = 'sca'
   AND table_name IN ('session_groups', 'kiosks', 'kiosk_signals', 'qr_tokens', 'scan_passes',
-                     'student_devices', 'device_changes', 'visits', 'seat_occupancy')
+                     'student_devices', 'device_changes', 'visits', 'seat_occupancy', 'session_date_overrides')
 ORDER BY table_name;

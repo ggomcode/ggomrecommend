@@ -1,10 +1,11 @@
 import React, { useState, useEffect } from 'react';
 import { supabase } from '../../lib/supabase';
 import TimePickerPopover from '../common/TimePickerPopover';
+import OperationManager from './OperationManager';
 import { 
   Save, Layout, Box, Plus, Edit, Trash2, 
   Clock, PlusCircle, CheckCircle2, ChevronRight,
-  AlertCircle, Check, Layers, Zap
+  AlertCircle, Check, Layers, Zap, CalendarDays
 } from 'lucide-react';
 
 // ── 세션 묶음 규칙 (supabase_sca_kiosk.sql 의 sca.checkin_rules() 와 같은 값) ──
@@ -122,7 +123,17 @@ const autoGroupName = (startMin, used) => {
     return name;
 };
 
-const ZoneManagement = () => {
+const ZONE_KEY = 'scaSelectedZoneId';   // 메뉴를 옮겨도 고른 학습 공간 유지
+
+const PAGE_META = {
+    zones:    { title: '학습 공간 리스트', desc: '학습 공간(Zone)을 추가·이름 변경·삭제합니다.' },
+    schedule: { title: '학습 일정 관리', desc: '학습 공간별 운영 기간, 휴무일, 요일별 운영 세션을 정합니다.' },
+    sessions: { title: '세션 관리',     desc: '학습 공간별 세션 시간표와 세션 묶음(입·퇴실 단위)을 정합니다.' },
+};
+
+const ZoneManagement = ({ mode = 'zones' }) => {
+    const meta = PAGE_META[mode] || PAGE_META.zones;
+    const HeaderIcon = mode === 'schedule' ? CalendarDays : mode === 'sessions' ? Clock : Box;
     const [loading, setLoading] = useState(true);
     const [saving, setSaving] = useState(false);
     const [error, setError] = useState(null);
@@ -141,7 +152,8 @@ const ZoneManagement = () => {
 
     useEffect(() => {
         if (selectedZoneId) {
-            fetchZoneSessions(selectedZoneId);
+            sessionStorage.setItem(ZONE_KEY, String(selectedZoneId));
+            if (mode === 'sessions') fetchZoneSessions(selectedZoneId);
         }
     }, [selectedZoneId]);
 
@@ -158,7 +170,8 @@ const ZoneManagement = () => {
             
             setZones(data || []);
             if (data && data.length > 0) {
-                setSelectedZoneId(data[0].id);
+                const saved = Number(sessionStorage.getItem(ZONE_KEY));
+                setSelectedZoneId(data.some(z => z.id === saved) ? saved : data[0].id);
             }
         } catch (err) {
             console.error('Error fetching zones:', err);
@@ -298,7 +311,7 @@ const ZoneManagement = () => {
         if (!confirm('정말 삭제하시겠습니까?')) return;
         const { error } = await supabase.from('sessions').delete().eq('id', id);
         if (error) alert('삭제 실패');
-        else setSessions(sessions.filter(s => s.id !== id));
+        else { setSessions(sessions.filter(s => s.id !== id)); }
     };
 
     const updateSessionField = (id, field, value) => {
@@ -446,11 +459,11 @@ const ZoneManagement = () => {
                     <div className="flex items-center justify-between bg-gray-50/50 p-6 rounded-2xl border border-gray-100">
                         <div className="flex items-center gap-4">
                             <div className="w-12 h-12 rounded-xl bg-[#1C1C1E] flex items-center justify-center shadow-lg">
-                                <Box className="w-6 h-6 text-white" />
+                                <HeaderIcon className="w-6 h-6 text-white" />
                             </div>
                             <div>
-                                <h2 className="text-2xl font-black text-[#1C1C1E] tracking-tight">학습 공간 관리</h2>
-                                <p className="text-sm text-ios-gray font-bold">다중 학습 공간(Zone)과 각 공간별 세션을 운영합니다.</p>
+                                <h2 className="text-2xl font-black text-[#1C1C1E] tracking-tight">{meta.title}</h2>
+                                <p className="text-sm text-ios-gray font-bold">{meta.desc}</p>
                             </div>
                         </div>
                         {error && (
@@ -460,7 +473,33 @@ const ZoneManagement = () => {
                         )}
                     </div>
 
+                    {/* Zone picker (일정·세션 화면: 공간이 2개 이상일 때만) */}
+                    {mode !== 'zones' && zones.length > 1 && (
+                        <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-xs font-black text-ios-gray mr-1">학습 공간</span>
+                            {zones.map(zone => (
+                                <button
+                                    key={zone.id}
+                                    onClick={() => setSelectedZoneId(zone.id)}
+                                    className={`px-4 py-2 rounded-lg text-xs font-black border transition-all ios-tap ${
+                                        selectedZoneId === zone.id
+                                        ? 'bg-ios-indigo text-white border-ios-indigo shadow-md'
+                                        : 'bg-white text-[#1C1C1E] border-gray-200 hover:border-gray-300'
+                                    }`}
+                                >
+                                    {zone.name}
+                                </button>
+                            ))}
+                        </div>
+                    )}
+                    {mode !== 'zones' && zones.length === 0 && (
+                        <div className="p-12 text-center bg-gray-50 border border-dashed border-gray-200 rounded-2xl">
+                            <p className="text-sm font-bold text-ios-gray">먼저 '학습 공간 리스트'에서 학습 공간을 추가하세요.</p>
+                        </div>
+                    )}
+
                     {/* Zone Management Section */}
+                    {mode === 'zones' && (
                     <section className="space-y-6">
                         <div className="flex items-center justify-between mb-2">
                             <div className="flex items-center gap-3">
@@ -507,11 +546,28 @@ const ZoneManagement = () => {
                                 </div>
                             ))}
                         </div>
+                        <p className="text-xs font-bold text-ios-gray">· 각 공간의 운영 일정은 왼쪽 메뉴 '학습 일정 → 학습 일정 관리', 세션은 '학습 일정 → 세션 관리'에서 정합니다.</p>
                     </section>
+                    )}
 
-                    {selectedZoneId && (
+                    {selectedZoneId && mode === 'schedule' && (
+                            /* Operation Schedule Section */
+                            <section className="space-y-6 animate-fade-in">
+                                <div className="space-y-2">
+                                    <div className="flex items-center gap-3">
+                                        <CalendarDays className="w-5 h-5 text-ios-indigo shrink-0" />
+                                        <h3 className="text-lg font-black text-[#1C1C1E] leading-tight">[{zones.find(z => z.id === selectedZoneId)?.name}] 운영 일정</h3>
+                                    </div>
+                                    <p className="text-xs font-bold text-ios-gray leading-relaxed pl-8">
+                                        분기별 운영 기간과 휴무일, 요일별로 운영할 세션을 정합니다. 각 영역의 저장 버튼으로 따로 저장됩니다. (세션은 왼쪽 메뉴 '세션 관리'에서 추가)
+                                    </p>
+                                </div>
+                                <OperationManager embedded zoneId={selectedZoneId} />
+                            </section>
+                    )}
+
+                    {selectedZoneId && mode === 'sessions' && (
                         <>
-                            <hr className="border-gray-100" />
                             {/* Session Management Section */}
                             <section className="space-y-6 animate-fade-in">
                                 <div className="flex items-center justify-between mb-2">
@@ -620,7 +676,7 @@ const ZoneManagement = () => {
                                     <p>· 같은 묶음의 세션은 <b className="text-[#1C1C1E]">한 번 입실해서 마지막 세션까지 이용</b>하는 단위입니다. 묶음이 없는 세션은 그 세션 하나가 한 묶음입니다.</p>
                                     <p>· 입실: 첫 세션 시작 <b className="text-[#1C1C1E]">2시간 10분 전</b>부터 마지막 세션 종료 전까지 / 퇴실: 마지막 세션 종료 <b className="text-[#1C1C1E]">10분 후</b>까지</p>
                                     <p>· 입실·퇴실 중 하나라도 빠지면 그 묶음 전체가 무효입니다. 이용 시간은 세션 시간 안에서만 세고, 쉬는 시간은 뺍니다.</p>
-                                    <p>· 자동 묶기: 쉬는 시간 합계가 {AUTO_BREAK_MAX}분 이하인 연속 세션을 하나로 묶습니다. 그날 운영하지 않는 세션(운영 일정 설정)은 그날 묶음에서 빠집니다.</p>
+                                    <p>· 자동 묶기: 쉬는 시간 합계가 {AUTO_BREAK_MAX}분 이하인 연속 세션을 하나로 묶습니다. 그날 운영하지 않는 세션('학습 일정 관리'의 요일 설정·날짜별 조정)은 그날 묶음에서 빠집니다.</p>
                                 </div>
 
                                 {dirty && (
@@ -695,7 +751,8 @@ const ZoneManagement = () => {
                 </div>
             </div>
 
-            {/* Sticky Bottom Save Bar */}
+            {/* Sticky Bottom Save Bar (세션 관리 화면만) */}
+            {mode === 'sessions' && (
             <div className="flex-none p-6 border-t border-gray-100 bg-white/80 backdrop-blur-xl z-20">
                 <div className="max-w-4xl mx-auto flex items-center gap-4">
                     <button 
@@ -722,6 +779,7 @@ const ZoneManagement = () => {
                     )}
                 </div>
             </div>
+            )}
         </div>
     );
 };

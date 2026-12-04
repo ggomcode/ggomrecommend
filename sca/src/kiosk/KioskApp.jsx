@@ -5,7 +5,7 @@ import { supabase } from '../lib/supabase';
 import { loadBranding, getCachedBranding } from '../lib/branding';
 import { loginStaff, logoutStaff, resolveStaffFromSession } from '../lib/staffAuth';
 import {
-    getKioskCredentials, saveKioskCredentials, clearKioskCredentials, getScaBasePath, getScanUrl,
+    getKioskCredentials, saveKioskCredentials, unregisterThisKiosk, getScaBasePath, getScanUrl,
 } from './kioskDevice';
 
 // ────────────────────────────────────────────────────────────────
@@ -271,10 +271,7 @@ function AdminSwitch({ creds, onClose, onUnregistered }) {
 
     const unregister = async () => {
         if (!confirm('이 태블릿의 키오스크 등록을 해제할까요?\n해제하면 이 태블릿의 QR 은 더 이상 사용할 수 없고, 다시 등록해야 합니다.')) return;
-        try {
-            await supabase.rpc('kiosk_set_active', { p_kiosk_id: creds.id, p_active: false });
-        } catch (e) { /* 서버 반영 실패해도 기기 정보는 지움 */ }
-        clearKioskCredentials();
+        await unregisterThisKiosk(supabase);
         await logoutStaff();
         onUnregistered();
     };
@@ -305,10 +302,12 @@ function AdminSwitch({ creds, onClose, onUnregistered }) {
                         <button onClick={closeAndLogout} className="w-full py-4 rounded-xl font-black text-[#1C1C1E] bg-gray-100 hover:bg-gray-200 flex items-center justify-center gap-2">
                             <QrCode className="w-5 h-5" /> QR 화면으로 돌아가기 (로그아웃)
                         </button>
-                        {staff.role === 'admin' && (
+                        {staff.role === 'admin' ? (
                             <button onClick={unregister} className="w-full py-3 rounded-xl font-bold text-sm text-ios-rose hover:bg-ios-rose/5 flex items-center justify-center gap-2">
                                 <Unplug className="w-4 h-4" /> 이 태블릿 키오스크 등록 해제
                             </button>
+                        ) : (
+                            <p className="text-xs font-bold text-ios-gray text-center">키오스크 등록 해제는 관리자 계정으로 로그인해야 할 수 있습니다.</p>
                         )}
                     </div>
                 )}

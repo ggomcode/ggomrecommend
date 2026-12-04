@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { Layout, Calendar, User, Settings, LogOut, Search, MapPin, ShieldCheck, Map, Users, RefreshCw, Printer, Box, QrCode } from 'lucide-react'
+import { Layout, Calendar, User, Settings, LogOut, Search, MapPin, ShieldCheck, Map, Users, RefreshCw, Printer, Box, QrCode, Unplug, CalendarDays, Clock } from 'lucide-react'
 import FloorPlanEditor from './components/admin/FloorPlanEditor'
 import AttendanceManager from './components/admin/AttendanceManager'
 import SafetySupervision from './components/admin/SafetySupervision'
@@ -12,7 +12,6 @@ import UserProfile from './components/profile/UserProfile'
 import StudentManagement from './components/admin/StudentManagement'
 import CustomLogin from './components/auth/CustomLogin'
 import ParentMobileView from './components/parent/ParentMobileView'
-import OperationManager from './components/admin/OperationManager'
 import SystemSettings from './components/admin/SystemSettings'
 import AttendancePrint from './components/admin/AttendancePrint'
 import ZoneManagement from './components/admin/ZoneManagement'
@@ -23,7 +22,7 @@ import { supabase } from './lib/supabase'
 import { fetchSchoolInfoRow, getCachedSchoolInfo } from './lib/branding';
 import { resolveStaffFromSession, logoutStaff } from './lib/staffAuth';
 import { format, parseISO } from 'date-fns'
-import { getKioskCredentials, getKioskPath } from './kiosk/kioskDevice'
+import { getKioskCredentials, getKioskPath, unregisterThisKiosk } from './kiosk/kioskDevice'
 
 const KIOSK_IDLE_RETURN_MS = 5 * 60 * 1000
 
@@ -46,7 +45,8 @@ function App() {
     return 'map';
   })
   const [adminSubTab, setAdminSubTab] = useState(() => {
-    return sessionStorage.getItem('adminSubTab') || 'attendance';
+    const saved = sessionStorage.getItem('adminSubTab');
+    return saved || 'attendance';
   })
   const [selectedSeat, setSelectedSeat] = useState(null)
   const [currentUser, setCurrentUser] = useState(() => {
@@ -196,6 +196,14 @@ function App() {
     window.location.href = getKioskPath();
   };
 
+  // 이 기기의 키오스크 등록 해제 (관리자만) → 일반 관리 화면으로 계속 사용
+  const unregisterKioskDevice = async () => {
+    if (!confirm('이 기기의 키오스크 등록을 해제할까요?\n해제하면 이 기기의 QR 은 더 이상 사용할 수 없고, 5분 자동 복귀도 꺼집니다.')) return;
+    await unregisterThisKiosk(supabase);
+    alert('키오스크 등록이 해제되었습니다.');
+    window.location.reload();
+  };
+
   // 키오스크 태블릿에서 관리 화면을 5분간 조작하지 않으면 자동으로 QR 화면 복귀 (로그인 방치 방지)
   useEffect(() => {
     if (!isKioskDevice || !currentUser) return undefined;
@@ -251,18 +259,24 @@ function App() {
       ]
     },
     {
-      group: '공간 및 자원 관리',
+      group: '학습 공간',
       items: [
-        { id: 'zones', label: '학습 공간 관리', icon: Box, roles: ['admin'] },
+        { id: 'zones', label: '학습 공간 리스트', icon: Box, roles: ['admin'] },
         { id: 'layout', label: '공간 배치 편집', icon: Map, roles: ['admin'] },
         { id: 'zone_grades', label: '구역별 학년 지정', icon: ShieldCheck, roles: ['admin'] },
-        { id: 'students', label: '학생 명단 관리', icon: Users, roles: ['admin'] },
-        { id: 'schedule', label: '운영 일정 설정', icon: Calendar, roles: ['admin'] },
+      ]
+    },
+    {
+      group: '학습 일정',
+      items: [
+        { id: 'schedule', label: '학습 일정 관리', icon: CalendarDays, roles: ['admin'] },
+        { id: 'sessions', label: '세션 관리', icon: Clock, roles: ['admin'] },
       ]
     },
     {
       group: '시스템 설정',
       items: [
+        { id: 'students', label: '학생 명단 관리', icon: Users, roles: ['admin'] },
         { id: 'settings', label: '환경 설정', icon: Settings, roles: ['admin'] },
       ]
     }
@@ -445,6 +459,17 @@ function App() {
             )
           )}
 
+          {isKioskDevice && currentUser?.role === 'admin' && (
+            <button
+              onClick={unregisterKioskDevice}
+              className="flex items-center gap-2 p-2 px-4 rounded-apple-md text-ios-gray hover:text-ios-rose hover:bg-ios-rose/5 transition-all ios-tap border border-transparent hover:border-ios-rose/10"
+              title="이 기기를 키오스크에서 해제합니다 (서버에서도 사용 중지)"
+            >
+              <Unplug className="w-4 h-4" />
+              <span className="font-bold text-[13px]">키오스크 등록 해제</span>
+            </button>
+          )}
+
           <button
             onClick={handleLogout}
             className="flex items-center gap-2 p-2 px-5 rounded-apple-md text-ios-gray hover:text-ios-rose hover:bg-ios-rose/5 transition-all ios-tap border border-transparent hover:border-ios-rose/10 group"
@@ -494,13 +519,14 @@ function App() {
             {/* Admin Content View */}
             <div className="flex-1 bg-[#F2F2F7] p-6 overflow-hidden">
               <div className="h-full w-full rounded-2xl overflow-hidden shadow-xs border border-black/5 bg-white">
-                {adminSubTab === 'zones' ? <ZoneManagement /> :
+                {adminSubTab === 'zones' ? <ZoneManagement key="zones" mode="zones" /> :
+                 adminSubTab === 'schedule' ? <ZoneManagement key="schedule" mode="schedule" /> :
+                 adminSubTab === 'sessions' ? <ZoneManagement key="sessions" mode="sessions" /> :
                  adminSubTab === 'zone_grades' ? <ZoneGradeManager /> :
                  adminSubTab === 'layout' ? <FloorPlanEditor /> : 
                  adminSubTab === 'attendance' ? <AttendanceManager /> : 
                  adminSubTab === 'attendance_print' ? <AttendancePrint /> :
                  adminSubTab === 'students' ? <StudentManagement /> :
-                 adminSubTab === 'schedule' ? <OperationManager /> :
                  adminSubTab === 'settings' ? <SystemSettings /> :
                  <SafetySupervision />}
               </div>

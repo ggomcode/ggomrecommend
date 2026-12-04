@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { fabric } from 'fabric';
-import { Trash2, RotateCw, Plus, Save, Square, MousePointer2, Hash, Palette, Grid, LayoutTemplate, Printer } from 'lucide-react';
+import { Trash2, RotateCw, Plus, Save, Square, MousePointer2, Hash, Palette, Grid, LayoutTemplate, Printer, Ban } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { getCachedBranding } from '../../lib/branding';
 
@@ -12,6 +12,8 @@ const FloorPlanEditor = () => {
   const [displayNumber, setDisplayNumber] = useState('');
   const [zoneName, setZoneName] = useState('A');
   const [zoneColor, setZoneColor] = useState('#5E5CE6');
+  const [seatDisabled, setSeatDisabled] = useState(false);     // 좌석 사용 금지
+  const [disabledReason, setDisabledReason] = useState('');
   
   // Style states for structures
   const [bgColor, setBgColor] = useState('#E5E5EA');
@@ -28,6 +30,34 @@ const FloorPlanEditor = () => {
   const [history, setHistory] = useState([]);
   const [printConfig, setPrintConfig] = useState({ paper: 'a4', orientation: 'portrait' });
   const [deletedIds, setDeletedIds] = useState([]);
+
+  // 화면 이동 범위 제한: 배치(좌석·구조물) 바깥으로는 여백(PAN_MARGIN)까지만 이동
+  //  · 배치가 화면보다 작으면 → 배치가 화면 밖으로 나가지 않게
+  //  · 배치가 화면보다 크면   → 배치 끝 + 여백까지만 스크롤
+  const PAN_MARGIN = 80;
+  const clampViewport = (canvas) => {
+    const objects = canvas.getObjects();
+    if (objects.length === 0) return;
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    objects.forEach(obj => {
+      const b = obj.getBoundingRect(true);
+      minX = Math.min(minX, b.left);
+      minY = Math.min(minY, b.top);
+      maxX = Math.max(maxX, b.left + b.width);
+      maxY = Math.max(maxY, b.top + b.height);
+    });
+    const vpt = canvas.viewportTransform;
+    const zoom = vpt[0] || 1;
+    const viewW = canvas.getWidth();
+    const viewH = canvas.getHeight();
+    const clampAxis = (value, min, max, view) => {
+      const a = PAN_MARGIN - min * zoom;          // 배치 왼쪽(위쪽) 끝이 여백 위치에 올 때
+      const b = view - PAN_MARGIN - max * zoom;   // 배치 오른쪽(아래쪽) 끝이 여백 위치에 올 때
+      return Math.min(Math.max(value, Math.min(a, b)), Math.max(a, b));
+    };
+    vpt[4] = clampAxis(vpt[4], minX, maxX, viewW);
+    vpt[5] = clampAxis(vpt[5], minY, maxY, viewH);
+  };
 
   const centerLayout = (targetCanvas) => {
     const canvas = targetCanvas || fabricRef.current;
@@ -84,7 +114,9 @@ const FloorPlanEditor = () => {
             label: data.label,
             type: data.type,
             rotation: obj.angle,
-            globalNumber: data.globalNumber
+            globalNumber: data.globalNumber,
+            isDisabled: !!data.isDisabled,
+            disabledReason: data.disabledReason || null
         };
     });
     
@@ -138,6 +170,28 @@ const FloorPlanEditor = () => {
     });
 
     fabricRef.current = canvas;
+
+    // 사용 금지 좌석: 빨간 X 표시 (좌석 위에 덧그림 → 이동·회전·확대해도 따라감)
+    canvas.on('after:render', () => {
+      const ctx = canvas.getContext();
+      canvas.getObjects().forEach(o => {
+        if (!o.data?.isDisabled) return;
+        const coords = typeof o.calcOCoords === 'function' ? o.calcOCoords() : o.oCoords;   // 화면 이동 중에도 정확한 위치
+        if (!coords) return;
+        const { tl, tr, bl, br } = coords;
+        const inset = (a, b) => ({ x: a.x + (b.x - a.x) * 0.15, y: a.y + (b.y - a.y) * 0.15 });
+        const p1 = inset(tl, br), p2 = inset(br, tl), p3 = inset(tr, bl), p4 = inset(bl, tr);
+        ctx.save();
+        ctx.strokeStyle = '#FF3B30';
+        ctx.lineWidth = 4;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(p1.x, p1.y); ctx.lineTo(p2.x, p2.y);
+        ctx.moveTo(p3.x, p3.y); ctx.lineTo(p4.x, p4.y);
+        ctx.stroke();
+        ctx.restore();
+      });
+    });
 
     // Resize Observer for Auto-Centering
     const resizeObserver = new ResizeObserver(() => {
@@ -259,7 +313,9 @@ const FloorPlanEditor = () => {
           label: s.label,
           type: s.type,
           rotation: s.rotation,
-          global_number: s.globalNumber
+          global_number: s.globalNumber,
+          is_disabled: s.isDisabled,
+          disabled_reason: s.disabledReason
         });
       });
     };
@@ -419,6 +475,7 @@ const FloorPlanEditor = () => {
         const vpt = canvas.viewportTransform;
         vpt[4] += clientX - canvas.lastPosX;
         vpt[5] += clientY - canvas.lastPosY;
+        clampViewport(canvas);
         canvas.requestRenderAll();
         canvas.lastPosX = clientX;
         canvas.lastPosY = clientY;
@@ -426,9 +483,12 @@ const FloorPlanEditor = () => {
     });
 
     canvas.on('mouse:wheel', (opt) => {
-      const delta = opt.e.deltaY;
       const vpt = canvas.viewportTransform;
-      vpt[5] -= delta;
+      // 휠: 위아래 / Shift+휠·트랙패드 좌우: 옆으로
+      if (opt.e.shiftKey && !opt.e.deltaX) vpt[4] -= opt.e.deltaY;
+      else { vpt[4] -= opt.e.deltaX || 0; vpt[5] -= opt.e.deltaY; }
+      clampViewport(canvas);
+      canvas.setViewportTransform(vpt);
       canvas.requestRenderAll();
       opt.e.preventDefault();
       opt.e.stopPropagation();
@@ -570,6 +630,7 @@ const FloorPlanEditor = () => {
        }
  
        if (canvas.isDragging) {
+         clampViewport(canvas);
          canvas.setViewportTransform(canvas.viewportTransform);
          canvas.isDragging = false;
        }
@@ -590,6 +651,8 @@ const FloorPlanEditor = () => {
             setDisplayNumber(obj.data?.displayNumber || '');
             setZoneName(obj.data?.zoneName || 'A');
             setZoneColor(obj.data?.zoneColor || '#5E5CE6');
+            setSeatDisabled(!!obj.data?.isDisabled);
+            setDisabledReason(obj.data?.disabledReason || '');
           }
         } else {
           setSelectedSeat(null);
@@ -611,6 +674,8 @@ const FloorPlanEditor = () => {
             setDisplayNumber(obj.data?.displayNumber || '');
             setZoneName(obj.data?.zoneName || 'A');
             setZoneColor(obj.data?.zoneColor || '#5E5CE6');
+            setSeatDisabled(!!obj.data?.isDisabled);
+            setDisabledReason(obj.data?.disabledReason || '');
           }
         } else {
           setSelectedSeat(null);
@@ -621,6 +686,8 @@ const FloorPlanEditor = () => {
         setSelectedSeat(null);
         setSeatNumber('');
         setDisplayNumber('');
+        setSeatDisabled(false);
+        setDisabledReason('');
         setBgColor('#E5E5EA');
         setStrokeColor('#D1D1D6');
         setTextColor('#8E8E93');
@@ -818,6 +885,7 @@ const FloorPlanEditor = () => {
       originY: 'top',
       angle: seatData.rotation,
       perPixelTargetFind: true,
+      opacity: seatData.is_disabled ? 0.45 : 1,
       data: { 
         id: seatData.id, 
         type: 'seat',
@@ -825,7 +893,9 @@ const FloorPlanEditor = () => {
         displayNumber: seatData.display_number,
         zoneName: seatData.zone_name,
         zoneColor: seatData.zone_color,
-        globalNumber: seatData.global_number
+        globalNumber: seatData.global_number,
+        isDisabled: !!seatData.is_disabled,
+        disabledReason: seatData.disabled_reason || null
       }
     });
 
@@ -862,8 +932,11 @@ const FloorPlanEditor = () => {
           displayNumber, 
           zoneName, 
           zoneColor,
+          isDisabled: seatDisabled,
+          disabledReason: seatDisabled ? (disabledReason.trim() || null) : null,
           isDirty: true
         });
+        selectedSeat.set('opacity', seatDisabled ? 0.45 : 1);
         
         const rect = selectedSeat.getObjects().find(obj => obj.type === 'rect');
         if (rect) rect.set('fill', zoneColor);
@@ -1332,7 +1405,10 @@ const FloorPlanEditor = () => {
           display_number: obj.data?.displayNumber || null,
           zone_name: obj.data?.zoneName || null,
           zone_color: obj.data?.zoneColor || null,
-          global_number: obj.data?.globalNumber || null
+          global_number: obj.data?.globalNumber || null,
+          // 사용 금지 (구조물은 항상 false)
+          is_disabled: !isStructure && !!obj.data?.isDisabled,
+          disabled_reason: (!isStructure && obj.data?.isDisabled) ? (obj.data?.disabledReason || null) : null
         };
 
         if (obj.data?.id && obj.data.id.length > 20) {
@@ -1607,6 +1683,35 @@ const FloorPlanEditor = () => {
                       className="flex-1 bg-white/80 border border-white/60 rounded-[8px] p-2.5 text-[10px] font-black text-[#1C1C1E]"
                     />
                   </div>
+                </div>
+
+                <div className={`rounded-[10px] border p-3 space-y-2 transition-colors ${seatDisabled ? 'bg-ios-rose/10 border-ios-rose/30' : 'bg-white/60 border-white/60'}`}>
+                  <label className="flex items-center justify-between gap-2 cursor-pointer">
+                    <span className={`flex items-center gap-1.5 text-[11px] font-black ${seatDisabled ? 'text-ios-rose' : 'text-[#1C1C1E]'}`}>
+                      <Ban className="w-3.5 h-3.5" /> 사용 금지
+                    </span>
+                    <span className="relative inline-flex">
+                      <input
+                        type="checkbox"
+                        className="sr-only peer"
+                        checked={seatDisabled}
+                        onChange={(e) => setSeatDisabled(e.target.checked)}
+                      />
+                      <span className="w-9 h-5 bg-gray-200 rounded-full peer-checked:bg-ios-rose transition-colors after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:after:translate-x-4" />
+                    </span>
+                  </label>
+                  {seatDisabled && (
+                    <input
+                      type="text"
+                      value={disabledReason}
+                      onChange={(e) => setDisabledReason(e.target.value)}
+                      placeholder="사유 (선택, 예: 의자 파손)"
+                      className="w-full bg-white/90 border border-ios-rose/20 rounded-[8px] p-2 text-[11px] font-bold text-[#1C1C1E] focus:ring-1 focus:ring-ios-rose"
+                    />
+                  )}
+                  <p className="text-[10px] font-bold text-ios-gray leading-snug">
+                    좌석은 지도에 그대로 두고 X 표시만 합니다. 학생은 이 좌석을 고를 수 없습니다. '변경 적용' 후 '저장'을 눌러야 반영됩니다.
+                  </p>
                 </div>
 
                 <div className="pt-2">

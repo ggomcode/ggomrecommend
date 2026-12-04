@@ -12,7 +12,8 @@ import {
     Sun, 
     Moon, 
     Coffee, 
-    BookOpen 
+    BookOpen,
+    SlidersHorizontal
 } from 'lucide-react';
 import { 
     format, 
@@ -31,13 +32,19 @@ import {
 } from 'date-fns';
 import { ko } from 'date-fns/locale';
 
-const OperationManager = () => {
+// embedded: '학습 공간/일정' 화면 안에 들어갈 때 (공간 선택은 바깥 화면이 담당, zoneId 로 전달)
+// sessionsVersion: 바깥 화면에서 세션이 추가·삭제·저장되면 증가 → 운영 요일 표 갱신
+const OperationManager = ({ embedded = false, zoneId: zoneIdProp = null, sessionsVersion = 0 }) => {
     const [currentMonth, setCurrentMonth] = useState(new Date());
     const [zones, setZones] = useState([]);
     const [selectedZoneId, setSelectedZoneId] = useState(null);
     const [quarters, setQuarters] = useState([]);
     const [defaults, setDefaults] = useState([]);
     const [exceptions, setExceptions] = useState([]);
+    const [overrides, setOverrides] = useState([]);          // 날짜별 세션 조정 (session_date_overrides)
+    const [overridesMissing, setOverridesMissing] = useState(false);
+    const [adjustChecks, setAdjustChecks] = useState({});    // 세션 조정 폼: 세션 id → 운영 여부
+    const [savingAdjust, setSavingAdjust] = useState(false);
     const [sessions, setSessions] = useState([]);
     const [loading, setLoading] = useState(true);
     const [savingQuarters, setSavingQuarters] = useState(false);
@@ -47,15 +54,21 @@ const OperationManager = () => {
     const [newException, setNewException] = useState({
         date: format(new Date(), 'yyyy-MM-dd'),
         reason: '',
-        is_closed: true
+        is_closed: true,
+        kind: 'closed'          // 'closed' 전체 휴무 | 'adjust' 세션 조정
     });
 
     const [academicYear, setAcademicYear] = useState(new Date().getFullYear());
     const [selectedYear, setSelectedYear] = useState(new Date().getFullYear());
 
     useEffect(() => {
+        if (embedded) return;
         fetchInitialData();
-    }, []);
+    }, [embedded]);
+
+    useEffect(() => {
+        if (embedded && zoneIdProp) setSelectedZoneId(zoneIdProp);
+    }, [embedded, zoneIdProp]);
 
     const fetchInitialData = async () => {
         const { data } = await supabase.from('zones').select('*').eq('is_active', true).order('created_at', { ascending: true });
@@ -69,11 +82,11 @@ const OperationManager = () => {
         if (selectedZoneId) {
             fetchData(academicYear, selectedZoneId);
         }
-    }, [academicYear, selectedZoneId]);
+    }, [academicYear, selectedZoneId, sessionsVersion]);
 
     const fetchData = async (year, zoneId) => {
         setLoading(true);
-        const [qData, eData, sData] = await Promise.all([
+        const [qData, eData, sData, oData] = await Promise.all([
             supabase.from('operation_quarters')
                 .select('*')
                 .eq('academic_year', year)
@@ -85,8 +98,14 @@ const OperationManager = () => {
             supabase.from('sessions')
                 .select('*')
                 .eq('zone_id', zoneId)
-                .order('start_time', { ascending: true })
+                .order('start_time', { ascending: true }),
+            supabase.from('session_date_overrides')
+                .select('*')
+                .eq('zone_id', zoneId)
+                .order('override_date', { ascending: true })
         ]);
+        setOverridesMissing(!!oData.error);
+        setOverrides(oData.error ? [] : (oData.data || []));
 
         const loadedSessions = sData.data || [];
         setSessions(loadedSessions);
@@ -154,7 +173,7 @@ const OperationManager = () => {
             alert('분기 기간 저장 중 오류가 발생했습니다: ' + error.message);
         } else {
             alert('분기 운영 기간이 저장되었습니다.');
-            fetchData(academicYear);
+            fetchData(academicYear, selectedZoneId);
         }
         setSavingQuarters(false);
     };
@@ -262,6 +281,11 @@ const OperationManager = () => {
     const handleAddException = async (e) => {
         e.preventDefault();
         if (!selectedZoneId) return;
+        if (newException.kind === 'adjust') return saveAdjust();
+        if (exceptions.some(ex => ex.exception_date === newException.date)) {
+            alert('이미 휴무일로 등록된 날짜입니다.');
+            return;
+        }
         
         const { error } = await supabase
             .from('operation_exceptions')
@@ -280,7 +304,89 @@ const OperationManager = () => {
 
     const handleDeleteException = async (id) => {
         await supabase.from('operation_exceptions').delete().eq('id', id);
-        fetchData(academicYear);
+        fetchData(academicYear, selectedZoneId);
+    };
+
+    // --- 날짜별 세션 조정 ---
+    const defaultActiveFor = (dateStr) => {
+        const dow = parseISO(dateStr).getDay();
+        return defaults.find(d => d.day_of_week === dow)?.active_session_ids || [];
+    };
+    const overridesOn = (dateStr) => overrides.filter(o => o.override_date === dateStr);
+    const effectiveActiveFor = (dateStr) => {
+        const set = new Set(defaultActiveFor(dateStr));
+        overridesOn(dateStr).forEach(o => (o.is_active ? set.add(o.session_id) : set.delete(o.session_id)));
+        return set;
+    };
+    const sessionName = (id) => sessions.find(s => s.id === id)?.name || '(삭제된 세션)';
+    const fmtTime = (t) => (t ? t.slice(0, 5) : '');
+
+    // 날짜·종류가 바뀌면 그 날짜의 현재 상태로 체크박스를 채움
+    useEffect(() => {
+        if (newException.kind !== 'adjust' || !newException.date) return;
+        const eff = effectiveActiveFor(newException.date);
+        setAdjustChecks(Object.fromEntries(sessions.map(s => [s.id, eff.has(s.id)])));
+        const existingReason = overridesOn(newException.date).find(o => o.reason)?.reason;
+        if (existingReason) setNewException(prev => ({ ...prev, reason: existingReason }));
+    }, [newException.date, newException.kind, overrides, defaults, sessions]); // eslint-disable-line react-hooks/exhaustive-deps
+
+    const pickDate = (dateStr, kind) => {
+        setNewException(prev => ({
+            ...prev,
+            date: dateStr,
+            kind: kind || prev.kind,
+            reason: (kind || prev.kind) === 'adjust' ? '' : prev.reason
+        }));
+    };
+
+    const saveAdjust = async () => {
+        const date = newException.date;
+        if (!date || !selectedZoneId) return;
+        if (exceptions.some(e => e.exception_date === date)) {
+            if (!window.confirm(`${date}은(는) 전체 휴무일로 등록되어 있어 세션 조정이 적용되지 않습니다. 그래도 저장할까요?`)) return;
+        }
+        const base = new Set(defaultActiveFor(date));
+        const upserts = [];
+        const same = [];
+        sessions.forEach(s => {
+            const want = !!adjustChecks[s.id];
+            if (want !== base.has(s.id)) {
+                upserts.push({ zone_id: selectedZoneId, override_date: date, session_id: s.id, is_active: want, reason: newException.reason || null });
+            } else {
+                same.push(s.id);
+            }
+        });
+        if (upserts.length === 0 && overridesOn(date).length === 0) {
+            alert('요일 기본 설정과 같아서 저장할 조정이 없습니다.\n운영하지 않을 세션은 체크를 끄고, 추가할 세션은 체크를 켜세요.');
+            return;
+        }
+        setSavingAdjust(true);
+        try {
+            if (same.length) {
+                const { error } = await supabase.from('session_date_overrides')
+                    .delete().eq('override_date', date).in('session_id', same);
+                if (error) throw error;
+            }
+            if (upserts.length) {
+                const { error } = await supabase.from('session_date_overrides')
+                    .upsert(upserts, { onConflict: 'session_id,override_date' });
+                if (error) throw error;
+            }
+            alert(upserts.length ? `${date} 세션 조정이 저장되었습니다.` : `${date}은(는) 요일 기본 설정으로 되돌렸습니다.`);
+            fetchData(academicYear, selectedZoneId);
+        } catch (err) {
+            alert('세션 조정 저장 중 오류가 발생했습니다: ' + err.message);
+        } finally {
+            setSavingAdjust(false);
+        }
+    };
+
+    const deleteAdjust = async (dateStr) => {
+        if (!window.confirm(`${dateStr}의 세션 조정을 지우고 요일 기본 설정으로 되돌릴까요?`)) return;
+        const { error } = await supabase.from('session_date_overrides')
+            .delete().eq('zone_id', selectedZoneId).eq('override_date', dateStr);
+        if (error) alert('삭제 중 오류가 발생했습니다: ' + error.message);
+        fetchData(academicYear, selectedZoneId);
     };
 
     // Calendar Rendering
@@ -303,8 +409,8 @@ const OperationManager = () => {
                         </button>
                     </div>
 
-                    {/* Zone Selection */}
-                    <div className="flex gap-1.5 flex-wrap">
+                    {/* Zone Selection (단독 화면에서만) */}
+                    {!embedded && <div className="flex gap-1.5 flex-wrap">
                         {zones.map(z => (
                             <button
                                 key={z.id}
@@ -318,7 +424,7 @@ const OperationManager = () => {
                                 {z.name}
                             </button>
                         ))}
-                    </div>
+                    </div>}
                 </div>
             </div>
         </div>
@@ -379,24 +485,40 @@ const OperationManager = () => {
                         })
                     );
                     
-                    const dayDefault = defaults.find(d => d.day_of_week === dayOfWeek);
-                    const isOperatingDay = quarter && !exception && (dayDefault?.active_session_ids?.length > 0);
+                    const baseActive = defaults.find(d => d.day_of_week === dayOfWeek)?.active_session_ids || [];
+                    const dayOverrides = overrides.filter(o => o.override_date === dateStr);
+                    const activeSet = effectiveActiveFor(dateStr);
+                    const isAdjusted = dayOverrides.length > 0;
+                    const isOperatingDay = (quarter || dayOverrides.some(o => o.is_active)) && !exception && activeSet.size > 0;
+                    const isPicked = newException.date === dateStr;
 
                     return (
-                        <div key={i} className={`min-h-[100px] p-2 flex flex-col gap-1 transition-colors border-b border-r border-gray-100 ${
+                        <div
+                            key={i}
+                            onClick={() => pickDate(dateStr)}
+                            title="클릭하면 아래 '날짜별 예외 등록'에 이 날짜가 선택됩니다"
+                            className={`min-h-[100px] p-2 flex flex-col gap-1 transition-colors border-b border-r border-gray-100 cursor-pointer hover:ring-2 hover:ring-inset hover:ring-ios-indigo/30 ${
+                            isPicked ? 'ring-2 ring-inset ring-ios-indigo ' : ''
+                        }${
                             !isSameMonthDate ? 'opacity-30 bg-gray-50' : 
                             exception ? 'bg-red-50/30' :
+                            isAdjusted ? 'bg-amber-50' :
                             (isOperatingDay) ? 'bg-[#f0f9ff]' : 'bg-white'
                         }`}>
                             <div className="flex justify-between items-start">
                                 <span className={`text-[11px] font-black ${isToday ? 'w-6 h-6 text-ios-indigo border-2 border-ios-indigo rounded-full flex items-center justify-center -mt-1 -ml-1 bg-white' : dayOfWeek === 0 ? 'text-ios-rose' : dayOfWeek === 6 ? 'text-ios-indigo' : 'text-[#1C1C1E]'}`}>
                                     {format(date, 'd')}
                                 </span>
-                                {quarter && (
-                                    <span className="text-[8px] font-black bg-white/50 text-ios-indigo px-1.5 py-0.5 rounded-full uppercase tracking-tighter border border-ios-indigo/10">
-                                        Q{quarter.quarter}
-                                    </span>
-                                )}
+                                <div className="flex items-center gap-1">
+                                    {isAdjusted && !exception && (
+                                        <span className="text-[8px] font-black bg-amber-100 text-amber-700 px-1.5 py-0.5 rounded-full tracking-tighter">조정</span>
+                                    )}
+                                    {quarter && (
+                                        <span className="text-[8px] font-black bg-white/50 text-ios-indigo px-1.5 py-0.5 rounded-full uppercase tracking-tighter border border-ios-indigo/10">
+                                            Q{quarter.quarter}
+                                        </span>
+                                    )}
+                                </div>
                             </div>
                             
                             {exception ? (
@@ -407,12 +529,13 @@ const OperationManager = () => {
                             ) : isOperatingDay ? (
                                 <div className="mt-1 flex flex-col gap-0.5">
                                     {sessions.map(s => {
-                                        const isActive = dayDefault?.active_session_ids?.includes(s.id);
+                                        const isActive = activeSet.has(s.id);
+                                        const changed = isActive !== baseActive.includes(s.id);
                                         return (
-                                            <div key={s.id} className="flex justify-between items-center bg-white/40 rounded-[2px] px-1 py-0.5">
-                                                <span className="text-[8px] font-bold text-ios-gray truncate max-w-[40px]">{s.name}</span>
-                                                <span className={`text-[8px] font-black uppercase tracking-wider ${isActive ? 'text-ios-indigo' : 'text-red-400 opacity-30'}`}>
-                                                    {isActive ? 'ON' : 'OFF'}
+                                            <div key={s.id} className={`flex justify-between items-center rounded-[2px] px-1 py-0.5 ${changed ? 'bg-amber-100' : 'bg-white/40'}`}>
+                                                <span className={`text-[8px] font-bold truncate max-w-[40px] ${changed ? 'text-amber-800' : 'text-ios-gray'}`}>{s.name}</span>
+                                                <span className={`text-[8px] font-black uppercase tracking-wider ${changed ? 'text-amber-700' : isActive ? 'text-ios-indigo' : 'text-red-400 opacity-30'}`}>
+                                                    {changed ? (isActive ? '+ON' : 'OFF') : (isActive ? 'ON' : 'OFF')}
                                                 </span>
                                             </div>
                                         );
@@ -426,25 +549,25 @@ const OperationManager = () => {
         );
     };
 
-    if (loading) return (
-        <div className="h-full flex items-center justify-center">
+    if (loading && (!embedded || quarters.length === 0)) return (
+        <div className={`${embedded ? 'py-16' : 'h-full'} flex items-center justify-center`}>
             <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-ios-indigo"></div>
         </div>
     );
 
     return (
-        <div className="flex flex-col lg:flex-row gap-6 h-full overflow-hidden p-1">
+        <div className={embedded ? 'flex flex-col gap-6' : 'flex flex-col lg:flex-row gap-6 h-full overflow-hidden p-1'}>
             {/* Left: Calendar View */}
-            <div className="flex-1 min-h-0 bg-white rounded-[6px] border border-gray-100 flex flex-col p-6 shadow-xs overflow-hidden">
+            <div className={embedded ? 'bg-white rounded-[6px] border border-gray-100 flex flex-col p-6 shadow-xs' : 'flex-1 min-h-0 bg-white rounded-[6px] border border-gray-100 flex flex-col p-6 shadow-xs overflow-hidden'}>
                 {renderHeader()}
                 
                 {/* Body Row - Single scrollable area for both header and cells */}
-                <div className="flex-1 overflow-y-auto min-h-0 pr-1">
+                <div className={embedded ? '' : 'flex-1 overflow-y-auto min-h-0 pr-1'}>
                     {renderDays()}
                     {renderCells()}
                     
                     {/* Weekend Toggle - Closely below cells */}
-                    <div className="mt-3 flex justify-start pb-2">
+                    <div className="mt-3 flex flex-wrap items-center justify-between gap-3 pb-2">
                         <label className="flex items-center gap-2 cursor-pointer group">
                             <div className="relative">
                                 <input 
@@ -457,12 +580,18 @@ const OperationManager = () => {
                             </div>
                             <span className="text-[11px] font-black text-ios-gray uppercase tracking-widest peer-checked:text-[#1C1C1E] transition-colors">토/일 표시</span>
                         </label>
+                        <div className="flex items-center gap-3 text-[10px] font-bold text-ios-gray">
+                            <span className="flex items-center gap-1"><i className="w-3 h-3 rounded-sm bg-[#f0f9ff] border border-sky-100 inline-block" />운영</span>
+                            <span className="flex items-center gap-1"><i className="w-3 h-3 rounded-sm bg-amber-50 border border-amber-200 inline-block" />세션 조정</span>
+                            <span className="flex items-center gap-1"><i className="w-3 h-3 rounded-sm bg-red-50 border border-red-100 inline-block" />휴무</span>
+                            <span>· 날짜를 누르면 예외 등록에 선택됩니다</span>
+                        </div>
                     </div>
                 </div>
             </div>
 
             {/* Right: Settings Control */}
-            <div className="lg:w-96 shrink-0 flex flex-col gap-6 overflow-y-auto pb-6 pr-2">
+            <div className={embedded ? 'grid grid-cols-1 md:grid-cols-2 gap-6 items-start' : 'lg:w-96 shrink-0 flex flex-col gap-6 overflow-y-auto pb-6 pr-2'}>
 
                 {/* 1. Academic Year & Quarter Dates */}
                 <div className="bg-white rounded-[6px] border border-gray-100 p-6 shadow-xs">
@@ -548,7 +677,7 @@ const OperationManager = () => {
                 </div>
 
                 {/* 2. Default Operating Periods */}
-                <div className="bg-white rounded-[6px] border border-gray-100 p-6 shadow-xs">
+                <div className={`bg-white rounded-[6px] border border-gray-100 p-6 shadow-xs ${embedded ? 'md:col-span-2 order-first' : ''}`}>
                     <div className="flex items-center justify-between mb-6">
                         <div className="flex items-center gap-2">
                             <Clock className="w-4 h-4 text-ios-indigo" />
@@ -596,28 +725,99 @@ const OperationManager = () => {
                     </div>
                 </div>
 
-                {/* 3. Exceptions / Closures */}
+                {/* 3. 날짜별 예외: 전체 휴무 / 세션 조정 */}
                 <div className="bg-white rounded-[6px] border border-gray-100 p-6 shadow-xs flex-1">
-                    <div className="flex items-center gap-2 mb-6">
+                    <div className="flex items-center gap-2 mb-2">
                         <AlertCircle className="w-4 h-4 text-ios-indigo" />
-                        <h4 className="text-sm font-black text-[#1C1C1E] uppercase tracking-wider">휴무(예외) 날짜 등록</h4>
+                        <h4 className="text-sm font-black text-[#1C1C1E] uppercase tracking-wider">날짜별 예외 등록</h4>
                     </div>
-                    
+                    <p className="text-[11px] font-bold text-ios-gray leading-relaxed mb-5">
+                        특정 날짜만 쉬거나(전체 휴무), 그날만 일부 세션을 빼거나 없던 세션을 더할 수 있습니다(세션 조정).
+                    </p>
+
+                    {overridesMissing && (
+                        <div className="mb-4 p-3 rounded-[6px] bg-amber-50 border border-amber-200 text-[11px] font-bold text-amber-800 leading-relaxed">
+                            '세션 조정'을 쓰려면 supabase_sca_kiosk.sql 을 다시 실행해야 합니다. (전체 휴무는 지금도 사용 가능)
+                        </div>
+                    )}
+
                     <form onSubmit={handleAddException} className="space-y-4 mb-8">
+                        <div className="grid grid-cols-2 gap-1 p-1 bg-gray-100 rounded-[8px]">
+                            {[
+                                { k: 'closed', label: '전체 휴무' },
+                                { k: 'adjust', label: '세션 조정' }
+                            ].map(opt => (
+                                <button
+                                    key={opt.k}
+                                    type="button"
+                                    disabled={opt.k === 'adjust' && overridesMissing}
+                                    onClick={() => pickDate(newException.date, opt.k)}
+                                    className={`py-2 rounded-[6px] text-[11px] font-black transition-all disabled:opacity-30 ${
+                                        newException.kind === opt.k ? 'bg-white text-[#1C1C1E] shadow-xs' : 'text-ios-gray hover:text-[#1C1C1E]'
+                                    }`}
+                                >
+                                    {opt.label}
+                                </button>
+                            ))}
+                        </div>
+
                         <div className="space-y-1">
-                            <p className="text-[8px] font-black text-ios-gray uppercase tracking-widest px-1">날짜 선택</p>
+                            <p className="text-[10px] font-black text-ios-gray uppercase tracking-widest px-1">날짜 선택 (위 달력에서 눌러도 됩니다)</p>
                             <input 
                                 type="date" 
                                 value={newException.date}
-                                onChange={(e) => setNewException({...newException, date: e.target.value})}
+                                onChange={(e) => pickDate(e.target.value)}
                                 className="w-full bg-gray-50 border-none rounded-[6px] px-3 py-3 text-xs font-bold focus:ring-1 focus:ring-ios-indigo transition-all outline-hidden"
                             />
                         </div>
+
+                        {newException.kind === 'adjust' && newException.date && (
+                            <div className="space-y-1">
+                                <p className="text-[10px] font-black text-ios-gray uppercase tracking-widest px-1">
+                                    그날 운영할 세션 ({['일', '월', '화', '수', '목', '금', '토'][parseISO(newException.date).getDay()]}요일 기본값에서 바꿀 것만 체크를 바꾸세요)
+                                </p>
+                                {sessions.length === 0 && (
+                                    <p className="text-[11px] font-bold text-ios-gray px-1 py-2">등록된 세션이 없습니다. '세션 관리'에서 먼저 세션을 만드세요.</p>
+                                )}
+                                <div className="space-y-1.5">
+                                    {sessions.map(s => {
+                                        const base = defaultActiveFor(newException.date).includes(s.id);
+                                        const on = !!adjustChecks[s.id];
+                                        const changed = on !== base;
+                                        return (
+                                            <label key={s.id} className={`flex items-center gap-3 px-3 py-2.5 rounded-[6px] border cursor-pointer transition-all ${
+                                                changed ? 'bg-amber-50 border-amber-200' : 'bg-gray-50 border-transparent'
+                                            }`}>
+                                                <input
+                                                    type="checkbox"
+                                                    checked={on}
+                                                    onChange={() => setAdjustChecks(prev => ({ ...prev, [s.id]: !prev[s.id] }))}
+                                                    className="w-4 h-4 rounded border-gray-300 text-ios-indigo focus:ring-ios-indigo/20"
+                                                />
+                                                <span className="flex-1 min-w-0">
+                                                    <span className="block text-xs font-black text-[#1C1C1E] truncate">{s.name}</span>
+                                                    <span className="block text-[10px] font-bold text-ios-gray">{fmtTime(s.start_time)} ~ {fmtTime(s.end_time)}</span>
+                                                </span>
+                                                <span className={`text-[10px] font-black whitespace-nowrap ${changed ? 'text-amber-700' : 'text-ios-gray'}`}>
+                                                    {changed ? (on ? '그날만 추가' : '그날만 빼기') : (base ? '기본 운영' : '기본 미운영')}
+                                                </span>
+                                            </label>
+                                        );
+                                    })}
+                                </div>
+                                <p className="text-[10px] font-bold text-ios-gray px-1 pt-1 leading-relaxed">
+                                    시간이 다른 세션이 필요하면(예: 시험 기간 단축) '세션 관리'에서 그 세션을 따로 만들고, 여기서 그날만 켜세요. 방학 중 특별 운영도 같은 방법으로 켤 수 있습니다.
+                                </p>
+                            </div>
+                        )}
+
                         <div className="space-y-1">
-                            <p className="text-[8px] font-black text-ios-gray uppercase tracking-widest px-1">사유 입력</p>
+                            <p className="text-[10px] font-black text-ios-gray uppercase tracking-widest px-1">
+                                사유 입력{newException.kind === 'adjust' ? ' (선택)' : ''}
+                            </p>
                             <input 
                                 type="text" 
-                                placeholder="예: 재량휴업일, 시설 점검 등"
+                                placeholder={newException.kind === 'adjust' ? '예: 시험 기간, 학교 행사' : '예: 재량휴업일, 시설 점검 등'}
                                 value={newException.reason}
                                 onChange={(e) => setNewException({...newException, reason: e.target.value})}
                                 className="w-full bg-gray-50 border-none rounded-[6px] px-3 py-3 text-xs font-bold focus:ring-1 focus:ring-ios-indigo transition-all outline-hidden"
@@ -625,26 +825,59 @@ const OperationManager = () => {
                         </div>
                         <button 
                             type="submit"
-                            disabled={!newException.reason}
+                            disabled={newException.kind === 'closed' ? !newException.reason : (savingAdjust || sessions.length === 0)}
                             className="w-full py-3 bg-[#1C1C1E] text-white rounded-[6px] font-black text-[11px] uppercase tracking-widest flex items-center justify-center gap-2 hover:bg-gray-800 transition-all disabled:opacity-30 disabled:hover:bg-[#1C1C1E]"
                         >
-                            <Plus className="w-3 h-3" /> 등록하기
+                            {newException.kind === 'closed'
+                                ? <><Plus className="w-3 h-3" /> 휴무일 등록하기</>
+                                : <><SlidersHorizontal className="w-3 h-3" /> 이 날짜 세션 조정 저장</>}
                         </button>
                     </form>
 
                     <div className="space-y-2">
-                        <p className="text-[8px] font-black text-ios-gray uppercase tracking-widest px-1 border-b border-gray-50 pb-2 mb-4">등록된 예외 목록</p>
-                        <div className="space-y-3 max-h-60 overflow-y-auto pr-2 scrollbar-hide">
-                            {exceptions.length === 0 && <p className="text-[10px] text-ios-gray italic text-center py-4">등록된 휴무일이 없습니다.</p>}
-                            {exceptions.map(ex => (
-                                <div key={ex.id} className="flex items-center gap-3 p-3 bg-gray-50 rounded-[6px] hover:bg-ios-rose/5 transition-all group border border-transparent hover:border-ios-rose/10">
-                                    <div className="flex-1">
-                                        <p className="text-[11px] font-black text-[#1C1C1E]">{ex.exception_date}</p>
-                                        <p className="text-[9px] font-bold text-ios-gray truncate">{ex.reason}</p>
+                        <p className="text-[10px] font-black text-ios-gray uppercase tracking-widest px-1 border-b border-gray-50 pb-2 mb-4">등록된 예외 목록</p>
+                        <div className="space-y-3 max-h-72 overflow-y-auto pr-2">
+                            {exceptions.length === 0 && overrides.length === 0 && (
+                                <p className="text-[10px] text-ios-gray italic text-center py-4">등록된 휴무일·세션 조정이 없습니다.</p>
+                            )}
+                            {[
+                                ...exceptions.map(ex => ({ type: 'closed', date: ex.exception_date, ex })),
+                                ...[...new Set(overrides.map(o => o.override_date))].map(d => ({ type: 'adjust', date: d, list: overridesOn(d) }))
+                            ].sort((a, b) => a.date.localeCompare(b.date) || a.type.localeCompare(b.type)).map(item => item.type === 'closed' ? (
+                                <div key={`c-${item.ex.id}`} className="flex items-center gap-3 p-3 bg-gray-50 rounded-[6px] hover:bg-ios-rose/5 transition-all group border border-transparent hover:border-ios-rose/10">
+                                    <div className="flex-1 min-w-0">
+                                        <p className="text-[11px] font-black text-[#1C1C1E] flex items-center gap-1.5">
+                                            {item.date}
+                                            <span className="text-[9px] font-black bg-red-100 text-red-600 px-1.5 py-0.5 rounded-full">휴무</span>
+                                        </p>
+                                        <p className="text-[10px] font-bold text-ios-gray truncate">{item.ex.reason}</p>
                                     </div>
                                     <button 
-                                        onClick={() => handleDeleteException(ex.id)}
+                                        onClick={() => handleDeleteException(item.ex.id)}
                                         className="p-1.5 text-ios-gray hover:text-ios-rose transition-colors opacity-0 group-hover:opacity-100"
+                                        title="휴무 삭제"
+                                    >
+                                        <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                </div>
+                            ) : (
+                                <div key={`a-${item.date}`} className="flex items-center gap-3 p-3 bg-amber-50/60 rounded-[6px] hover:bg-amber-50 transition-all group border border-transparent hover:border-amber-200">
+                                    <button type="button" onClick={() => pickDate(item.date, 'adjust')} className="flex-1 min-w-0 text-left" title="눌러서 수정">
+                                        <p className="text-[11px] font-black text-[#1C1C1E] flex items-center gap-1.5">
+                                            {item.date}
+                                            <span className="text-[9px] font-black bg-amber-100 text-amber-700 px-1.5 py-0.5 rounded-full">세션 조정</span>
+                                        </p>
+                                        <p className="text-[10px] font-bold text-amber-800 truncate">
+                                            {item.list.map(o => `${o.is_active ? '+' : '−'}${sessionName(o.session_id)}`).join(', ')}
+                                        </p>
+                                        {item.list.find(o => o.reason) && (
+                                            <p className="text-[10px] font-bold text-ios-gray truncate">{item.list.find(o => o.reason).reason}</p>
+                                        )}
+                                    </button>
+                                    <button 
+                                        onClick={() => deleteAdjust(item.date)}
+                                        className="p-1.5 text-ios-gray hover:text-ios-rose transition-colors opacity-0 group-hover:opacity-100"
+                                        title="조정 삭제 (요일 기본으로 되돌림)"
                                     >
                                         <Trash2 className="w-3.5 h-3.5" />
                                     </button>

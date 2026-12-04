@@ -1,56 +1,377 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { CheckCircle2, AlertTriangle, Clock, LogOut, Armchair, UserCheck, Timer, ExternalLink, Copy } from 'lucide-react';
 import { supabase } from '../lib/supabase';
+import { getCachedBranding, loadBranding } from '../lib/branding';
 import { getDeviceId } from './deviceId';
+import SeatPickerMobile, { seatLabel } from './SeatPickerMobile';
 
 // ────────────────────────────────────────────────────────────────
 // 학생이 키오스크 QR 을 찍으면 열리는 화면 (주소: /<repo>/sca/?t=토큰)
-// ※ C단계 임시 화면: 스캔(토큰 사용 → 태블릿 QR 즉시 교체)까지만 확인합니다.
-//    본인 확인·좌석 선택·입실/퇴실 화면은 D단계에서 완성합니다.
+//   QR 확인 → (처음 쓰는 휴대폰이면) 본인 확인 → 좌석 선택·입실  또는  퇴실
+//   스캔 후 3분 안에 끝내야 하며, 모든 시각은 서버 시각으로 기록됩니다.
 // ────────────────────────────────────────────────────────────────
 
-const MODE_TEXT = {
-    identify: '처음 사용하는 휴대폰입니다 → 다음 단계: 본인 확인(이름·학번·전화번호)',
-    check_in: '본인 확인됨 → 다음 단계: 좌석 선택 후 입실',
-    check_out: '입실 중 → 다음 단계: 퇴실 확인',
-    not_open: '지금은 입실 가능한 시간이 아닙니다.',
+const hm = (iso) => {
+    if (!iso) return '';
+    const d = new Date(iso);
+    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 };
 
-export default function ScanLanding({ token }) {
-    const [state, setState] = useState({ loading: true });
-    const once = useRef(false);
+// 앱 안 브라우저(카카오톡·네이버·인스타그램 등)는 저장 공간이 따로라서 매번 '새 휴대폰'으로 인식됨
+function detectInAppBrowser() {
+    const ua = navigator.userAgent || '';
+    if (/KAKAOTALK/i.test(ua)) return 'kakao';
+    if (/NAVER\(inapp|Instagram|FBAN|FBAV|Line\/|everytimeApp|DaumApps|DaumDevice|; wv\)/i.test(ua)) return 'other';
+    return null;
+}
+
+function InAppGuide({ kind }) {
+    const url = window.location.href;
+    const isAndroid = /Android/i.test(navigator.userAgent);
 
     useEffect(() => {
-        if (once.current) return;           // 개발 모드에서 두 번 호출되어 QR 이 '이미 사용됨'이 되는 것 방지
-        once.current = true;
-        // 주소창에서 토큰 제거 (새로고침·공유로 재사용 방지)
-        window.history.replaceState(null, '', window.location.pathname);
-        supabase.rpc('scan_qr', { p_token: token, p_device_id: getDeviceId() })
-            .then(({ data, error }) => {
-                if (error) setState({ error: error.message });
-                else setState({ data });
-            });
-    }, [token]);
+        // 카카오톡은 바로 기본 브라우저로 열기 지원
+        if (kind === 'kakao') window.location.href = `kakaotalk://web/openExternal?url=${encodeURIComponent(url)}`;
+    }, [kind, url]);
+
+    const openChrome = () => {
+        const noScheme = url.replace(/^https?:\/\//, '');
+        window.location.href = `intent://${noScheme}#Intent;scheme=https;package=com.android.chrome;end`;
+    };
+    const copy = async () => {
+        try { await navigator.clipboard.writeText(url); alert('주소를 복사했습니다. 사파리/크롬 주소창에 붙여넣으세요.'); }
+        catch (e) { window.prompt('아래 주소를 복사하세요', url); }
+    };
 
     return (
-        <div className="min-h-dvh bg-[#F2F2F7] flex items-center justify-center p-6">
-            <div className="w-full max-w-sm bg-white rounded-3xl shadow-xl p-7 space-y-4 text-center">
-                {state.loading && <p className="font-bold text-ios-gray">QR 확인 중...</p>}
-                {state.error && (
-                    <>
-                        <p className="text-lg font-black text-ios-rose">확인할 수 없습니다</p>
-                        <p className="text-sm font-bold text-[#1C1C1E]">{state.error}</p>
-                    </>
+        <Shell>
+            <Card>
+                <AlertTriangle className="w-12 h-12 text-ios-amber mx-auto" />
+                <h1 className="text-xl font-black text-center">기본 브라우저로 열어 주세요</h1>
+                <p className="text-sm font-bold text-ios-gray text-center leading-relaxed">
+                    카카오톡·네이버 등 앱 안에서 열면 휴대폰이 매번 다른 기기로 인식되어 입·퇴실이 막힐 수 있습니다.<br />
+                    <b className="text-[#1C1C1E]">휴대폰 기본 카메라 앱</b>으로 QR을 찍는 것이 가장 좋습니다.
+                </p>
+                {isAndroid && (
+                    <BigButton onClick={openChrome} icon={ExternalLink}>크롬으로 열기</BigButton>
                 )}
-                {state.data && (
-                    <>
-                        <p className="text-lg font-black text-ios-emerald">QR 인식 성공</p>
-                        <p className="text-sm font-bold text-[#1C1C1E]">{state.data.zone?.name}</p>
-                        {state.data.student && <p className="text-sm font-bold text-[#1C1C1E]">{state.data.student.name} 학생</p>}
-                        <p className="text-sm font-bold text-ios-gray">{MODE_TEXT[state.data.mode] || state.data.mode}</p>
-                        <p className="text-[11px] font-bold text-ios-gray pt-2 border-t border-gray-100">학생용 입·퇴실 화면은 준비 중입니다 (D단계).</p>
-                    </>
+                <BigButton onClick={copy} icon={Copy} variant="light">주소 복사 (사파리·크롬에 붙여넣기)</BigButton>
+                <p className="text-xs font-bold text-ios-gray text-center">오른쪽 위 메뉴(⋮ 또는 …)의 '다른 브라우저로 열기'를 써도 됩니다.</p>
+            </Card>
+        </Shell>
+    );
+}
+
+// ── 공통 틀 ──────────────────────────────────────────────────────
+function Shell({ children, header }) {
+    return (
+        <div className="h-dvh bg-[#F2F2F7] flex flex-col overflow-hidden">
+            {header}
+            <div className="flex-1 min-h-0 overflow-y-auto flex flex-col">{children}</div>
+        </div>
+    );
+}
+function Card({ children }) {
+    return <div className="m-4 bg-white rounded-3xl shadow-sm p-6 space-y-4">{children}</div>;
+}
+function BigButton({ children, onClick, disabled, icon: Icon, variant = 'dark', type = 'button' }) {
+    const cls = variant === 'dark' ? 'bg-[#1C1C1E] text-white' : variant === 'danger' ? 'bg-ios-rose text-white' : variant === 'brand' ? 'bg-ios-amber text-white' : 'bg-gray-100 text-[#1C1C1E]';
+    return (
+        <button type={type} onClick={onClick} disabled={disabled} className={`w-full py-4 rounded-2xl font-black text-base flex items-center justify-center gap-2 disabled:opacity-40 ${cls}`}>
+            {Icon && <Icon className="w-5 h-5" />}{children}
+        </button>
+    );
+}
+function Header({ cafeName, zoneName, student, passLeft }) {
+    return (
+        <div className="bg-white px-4 py-3 flex items-center justify-between shrink-0 border-b border-gray-100">
+            <div>
+                <p className="text-[11px] font-black text-ios-amber">{zoneName}</p>
+                <p className="text-lg font-black text-[#1C1C1E] leading-tight">{cafeName}</p>
+            </div>
+            <div className="text-right">
+                {student && <p className="text-sm font-black text-[#1C1C1E]">{student.name} <span className="text-ios-gray font-bold">{student.student_code}</span></p>}
+                {passLeft !== null && (
+                    <p className={`text-xs font-black flex items-center justify-end gap-1 ${passLeft <= 30 ? 'text-ios-rose' : 'text-ios-gray'}`}>
+                        <Timer className="w-3.5 h-3.5" /> {Math.floor(passLeft / 60)}:{String(passLeft % 60).padStart(2, '0')} 안에 완료
+                    </p>
                 )}
             </div>
         </div>
     );
+}
+
+// ── 본인 확인 ────────────────────────────────────────────────────
+function IdentifyForm({ onSubmit, busy }) {
+    const [name, setName] = useState('');
+    const [code, setCode] = useState('');
+    const [phone, setPhone] = useState('');
+    const ok = name.trim() && /^\d{5}$/.test(code) && phone.replace(/\D/g, '').length >= 10;
+    return (
+        <form onSubmit={(e) => { e.preventDefault(); if (ok) onSubmit({ name, code, phone }); }}>
+            <Card>
+                <div className="flex items-center gap-2"><UserCheck className="w-6 h-6 text-ios-indigo" /><h1 className="text-xl font-black">본인 확인</h1></div>
+                <p className="text-sm font-bold text-ios-gray leading-relaxed">
+                    이 휴대폰을 처음 사용합니다. 한 번만 입력하면 다음부터는 QR만 찍으면 됩니다.
+                </p>
+                <input value={name} onChange={(e) => setName(e.target.value)} placeholder="이름" autoComplete="name"
+                    className="w-full text-lg font-bold border border-gray-200 rounded-xl px-4 py-3" />
+                <input value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 5))} placeholder="학번 5자리 (예: 30215)" inputMode="numeric"
+                    className="w-full text-lg font-bold border border-gray-200 rounded-xl px-4 py-3" />
+                <input value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="학생 휴대폰 번호 (이용 신청 때 쓴 번호)" inputMode="tel" autoComplete="tel"
+                    className="w-full text-lg font-bold border border-gray-200 rounded-xl px-4 py-3" />
+                <div className="bg-ios-amber/10 rounded-xl p-3 text-xs font-bold text-[#1C1C1E] leading-relaxed">
+                    · 이 휴대폰은 <b>입력한 학생 전용</b>으로 등록됩니다.<br />
+                    · 휴대폰 변경은 <b>7일에 한 번</b>만 가능합니다. 친구 휴대폰으로 대신 찍으면 두 사람 모두 7일간 바꿀 수 없습니다.<br />
+                    · 시크릿(비공개) 모드로 열면 매번 새 휴대폰으로 인식되니 일반 모드로 사용하세요.
+                </div>
+                <BigButton type="submit" disabled={!ok || busy}>{busy ? '확인 중...' : '확인'}</BigButton>
+            </Card>
+        </form>
+    );
+}
+
+// ── 메인 ─────────────────────────────────────────────────────────
+export default function ScanLanding({ token }) {
+    const inApp = detectInAppBrowser();
+    const [cafeName, setCafeName] = useState(getCachedBranding().cafeName);
+    const [info, setInfo] = useState(null);          // scan_qr / identify_student 응답
+    const [phase, setPhase] = useState('loading');   // loading / error / identify / check_in / check_out / not_open / done_in / done_out / expired
+    const [error, setError] = useState('');
+    const [notice, setNotice] = useState('');
+    const [busy, setBusy] = useState(false);
+    const [result, setResult] = useState(null);
+    const [seat, setSeat] = useState(null);
+    const [passDeadline, setPassDeadline] = useState(null);
+    const [now, setNow] = useState(Date.now());
+    const once = useRef(false);
+    const deviceId = useRef(null);
+
+    const applyState = useCallback((data) => {
+        setInfo(data);
+        setPhase(data.mode);
+        if (data.pass_expires_at && data.server_time) {
+            setPassDeadline(Date.now() + (Date.parse(data.pass_expires_at) - Date.parse(data.server_time)));
+        }
+    }, []);
+
+    useEffect(() => {
+        if (inApp || once.current) return;    // 개발 모드 이중 실행 방지 (QR 은 1회용)
+        once.current = true;
+        loadBranding().then((b) => setCafeName(b.cafeName)).catch(() => {});
+        deviceId.current = getDeviceId();
+        // 주소창에서 토큰 제거 (새로고침·공유로 재사용 방지)
+        window.history.replaceState(null, '', window.location.pathname);
+        supabase.rpc('scan_qr', { p_token: token, p_device_id: deviceId.current }).then(({ data, error: e }) => {
+            if (e) { setError(e.message); setPhase('error'); return; }
+            applyState(data);
+        });
+    }, [token, inApp, applyState]);
+
+    // 3분 제한 표시
+    useEffect(() => {
+        const id = setInterval(() => setNow(Date.now()), 1000);
+        return () => clearInterval(id);
+    }, []);
+    const active = ['identify', 'check_in', 'check_out'].includes(phase);
+    const passLeft = active && passDeadline ? Math.max(0, Math.round((passDeadline - now) / 1000)) : null;
+    useEffect(() => {
+        if (active && passLeft === 0) setPhase('expired');
+    }, [active, passLeft]);
+
+    useEffect(() => {
+        if (!notice) return undefined;
+        const id = setTimeout(() => setNotice(''), 3500);
+        return () => clearTimeout(id);
+    }, [notice]);
+
+    const call = async (fn, params) => {
+        setBusy(true);
+        const { data, error: e } = await supabase.rpc(fn, { p_pass_id: info.pass_id, p_device_id: deviceId.current, ...params });
+        setBusy(false);
+        return { data, e };
+    };
+
+    const identify = async ({ name, code, phone }) => {
+        const { data, e } = await call('identify_student', { p_name: name, p_student_code: code, p_phone: phone });
+        if (e) { setNotice(e.message); return; }
+        applyState(data);
+    };
+
+    const checkIn = async () => {
+        if (!seat) return;
+        const { data, e } = await call('check_in', { p_seat_id: seat.id });
+        if (e) {
+            setNotice(e.message);
+            if (/시간이 초과|이미 처리|유효하지 않은/.test(e.message)) { setError(e.message); setPhase('error'); }
+            setSeat(null);
+            return;
+        }
+        setResult(data);
+        setPhase('done_in');
+    };
+
+    const checkOut = async () => {
+        const { data, e } = await call('check_out', {});
+        if (e) { setError(e.message); setPhase('error'); return; }
+        setResult(data);
+        setPhase('done_out');
+    };
+
+    if (inApp) return <InAppGuide kind={inApp} />;
+
+    const student = info?.student;
+    const grade = student?.grade || (/^[1-3]\d{4}$/.test(student?.student_code || '') ? Number(student.student_code[0]) : null);
+    const header = <Header cafeName={cafeName} zoneName={info?.zone?.name} student={student} passLeft={passLeft} />;
+    const toast = notice && (
+        <div className="fixed left-4 right-4 top-20 z-50 bg-[#1C1C1E] text-white text-sm font-bold rounded-2xl px-4 py-3 shadow-xl">{notice}</div>
+    );
+    const staleBanner = info?.stale_closed > 0 && (
+        <div className="mx-4 mt-4 bg-ios-rose/10 text-ios-rose text-xs font-bold rounded-xl p-3">
+            지난번 퇴실 QR을 찍지 않아 그 기록은 <b>퇴실 누락(무효)</b>으로 처리되었습니다.
+        </div>
+    );
+
+    if (phase === 'loading') {
+        return <Shell><div className="flex-1 flex items-center justify-center text-base font-bold text-ios-gray">QR 확인 중...</div></Shell>;
+    }
+
+    if (phase === 'error' || phase === 'expired') {
+        return (
+            <Shell header={info ? header : null}>
+                <Card>
+                    <AlertTriangle className="w-12 h-12 text-ios-rose mx-auto" />
+                    <h1 className="text-xl font-black text-center">{phase === 'expired' ? '시간이 초과되었습니다' : '처리할 수 없습니다'}</h1>
+                    <p className="text-sm font-bold text-[#1C1C1E] text-center leading-relaxed">
+                        {phase === 'expired' ? '스캔 후 3분이 지났습니다.' : error}
+                    </p>
+                    <p className="text-sm font-bold text-ios-gray text-center">태블릿 화면의 QR을 다시 찍어 주세요.</p>
+                </Card>
+            </Shell>
+        );
+    }
+
+    if (phase === 'identify') {
+        return <Shell header={header}>{toast}<IdentifyForm onSubmit={identify} busy={busy} /></Shell>;
+    }
+
+    if (phase === 'not_open') {
+        const windows = info?.windows || [];
+        return (
+            <Shell header={header}>
+                {staleBanner}
+                <Card>
+                    <Clock className="w-12 h-12 text-ios-gray mx-auto" />
+                    <h1 className="text-xl font-black text-center">지금은 입실 시간이 아닙니다</h1>
+                    {windows.length === 0 ? (
+                        <p className="text-sm font-bold text-ios-gray text-center">오늘은 운영하지 않습니다.</p>
+                    ) : (
+                        <div className="space-y-2">
+                            <p className="text-xs font-black text-ios-gray">오늘 입실 가능 시간</p>
+                            {windows.map((w) => (
+                                <div key={w.name + w.group_start} className="flex justify-between bg-gray-50 rounded-xl px-4 py-3 text-sm font-bold">
+                                    <span>{w.name}</span>
+                                    <span>{hm(w.entry_open)} ~ {hm(w.group_end)}</span>
+                                </div>
+                            ))}
+                        </div>
+                    )}
+                </Card>
+            </Shell>
+        );
+    }
+
+    if (phase === 'check_out') {
+        const v = info.open_visit;
+        const groupEnd = v?.deadline ? Date.parse(v.deadline) - 10 * 60 * 1000 : null;
+        const early = groupEnd && now < groupEnd;
+        return (
+            <Shell header={header}>
+                {toast}
+                <Card>
+                    <LogOut className="w-12 h-12 text-ios-indigo mx-auto" />
+                    <h1 className="text-xl font-black text-center">퇴실하시겠어요?</h1>
+                    <div className="bg-gray-50 rounded-2xl p-4 space-y-2 text-sm font-bold">
+                        <div className="flex justify-between"><span className="text-ios-gray">좌석</span><span>{v?.seat_label || '-'}</span></div>
+                        <div className="flex justify-between"><span className="text-ios-gray">입실 시각</span><span>{hm(v?.check_in_at)}</span></div>
+                        <div className="flex justify-between"><span className="text-ios-gray">퇴실 마감</span><span>{hm(v?.deadline)}</span></div>
+                    </div>
+                    {early && (
+                        <p className="text-xs font-bold text-ios-amber bg-ios-amber/10 rounded-xl p-3">
+                            아직 세션이 끝나기 전입니다. 지금 퇴실하면 <b>조퇴</b>로 기록됩니다. 잠깐 나갔다 올 때도 퇴실 후 다시 입실 QR을 찍으면 됩니다.
+                        </p>
+                    )}
+                    <BigButton onClick={checkOut} disabled={busy} icon={LogOut}>{busy ? '처리 중...' : '퇴실하기'}</BigButton>
+                </Card>
+            </Shell>
+        );
+    }
+
+    if (phase === 'check_in') {
+        return (
+            <Shell header={header}>
+                {toast}
+                {staleBanner}
+                <div className="px-4 pt-3 shrink-0">
+                    <h1 className="text-lg font-black flex items-center gap-2"><Armchair className="w-5 h-5 text-ios-indigo" /> 앉을 좌석을 고르세요</h1>
+                </div>
+                <SeatPickerMobile zoneId={info.zone.id} grade={grade} selectedId={seat?.id} onSelect={setSeat} onNotice={setNotice} />
+                <div className="bg-white border-t border-gray-100 p-4 shrink-0 space-y-2">
+                    <p className="text-sm font-bold text-center text-ios-gray">
+                        {seat ? <>선택한 좌석: <b className="text-[#1C1C1E] text-base">{seatLabel(seat)}</b></> : '지도에서 빈자리를 눌러 주세요'}
+                    </p>
+                    <BigButton onClick={checkIn} disabled={!seat || busy} variant="brand" icon={CheckCircle2}>{busy ? '처리 중...' : '이 좌석으로 입실'}</BigButton>
+                </div>
+            </Shell>
+        );
+    }
+
+    if (phase === 'done_in') {
+        return (
+            <Shell header={<Header cafeName={cafeName} zoneName={info?.zone?.name} student={student} passLeft={null} />}>
+                <Card>
+                    <CheckCircle2 className="w-16 h-16 text-ios-emerald mx-auto" />
+                    <h1 className="text-2xl font-black text-center">입실 완료</h1>
+                    <div className="bg-gray-50 rounded-2xl p-4 space-y-2 text-sm font-bold">
+                        <div className="flex justify-between"><span className="text-ios-gray">좌석</span><span className="text-base">{result.seat_label}</span></div>
+                        <div className="flex justify-between"><span className="text-ios-gray">입실 시각</span><span>{hm(result.check_in_at)}{result.is_late && <span className="ml-2 text-ios-rose">지각</span>}</span></div>
+                        <div className="flex justify-between"><span className="text-ios-gray">{result.group_name}</span><span>{hm(result.group_start)} ~ {hm(result.group_end)}</span></div>
+                    </div>
+                    <p className="text-sm font-black text-ios-rose text-center bg-ios-rose/5 rounded-xl p-3">
+                        나갈 때 꼭 태블릿 QR을 다시 찍어 퇴실하세요.<br />{hm(result.exit_close)}까지 퇴실하지 않으면 오늘 기록이 무효가 됩니다.
+                    </p>
+                    <p className="text-xs font-bold text-ios-gray text-center">이 화면은 닫아도 됩니다.</p>
+                </Card>
+            </Shell>
+        );
+    }
+
+    if (phase === 'done_out') {
+        return (
+            <Shell header={<Header cafeName={cafeName} zoneName={info?.zone?.name} student={student} passLeft={null} />}>
+                <Card>
+                    {result.stale ? (
+                        <>
+                            <AlertTriangle className="w-16 h-16 text-ios-rose mx-auto" />
+                            <h1 className="text-xl font-black text-center">퇴실 시간이 지났습니다</h1>
+                            <p className="text-sm font-bold text-center leading-relaxed">{result.message}</p>
+                        </>
+                    ) : (
+                        <>
+                            <CheckCircle2 className="w-16 h-16 text-ios-emerald mx-auto" />
+                            <h1 className="text-2xl font-black text-center">퇴실 완료</h1>
+                            <div className="bg-gray-50 rounded-2xl p-4 space-y-2 text-sm font-bold">
+                                <div className="flex justify-between"><span className="text-ios-gray">입실</span><span>{hm(result.check_in_at)}</span></div>
+                                <div className="flex justify-between"><span className="text-ios-gray">퇴실</span><span>{hm(result.check_out_at)}</span></div>
+                                <div className="flex justify-between"><span className="text-ios-gray">머문 시간</span><span>{result.stay_minutes}분</span></div>
+                            </div>
+                            <p className="text-xs font-bold text-ios-gray text-center">수고했어요! 이 화면은 닫아도 됩니다.</p>
+                        </>
+                    )}
+                </Card>
+            </Shell>
+        );
+    }
+
+    return null;
 }
