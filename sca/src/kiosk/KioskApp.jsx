@@ -1,0 +1,527 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import QRCode from 'qrcode';
+import { Settings, Maximize, Lock, LogIn, LayoutDashboard, QrCode, Unplug, Wifi, WifiOff, Sun, SunDim, CheckCircle2 } from 'lucide-react';
+import { supabase } from '../lib/supabase';
+import { loadBranding, getCachedBranding } from '../lib/branding';
+import { loginStaff, logoutStaff, resolveStaffFromSession } from '../lib/staffAuth';
+import {
+    getKioskCredentials, saveKioskCredentials, clearKioskCredentials, getScaBasePath, getScanUrl,
+} from './kioskDevice';
+
+// ────────────────────────────────────────────────────────────────
+// 태블릿 키오스크 화면 (주소: /<repo>/sca/?kiosk)
+//  · 서버가 발급한 일회용 QR 을 크게 보여 줍니다. 1분마다, 그리고 학생이 스캔하는 즉시 새 QR 로 바뀝니다.
+//  · 화면 꺼짐 방지(Wake Lock). 오른쪽 아래 버튼 → 교사/관리자 로그인(20초 안에 못 하면 QR 로 복귀)
+//  · 홈/뒤로 가기 막기는 태블릿 기능(안드로이드 '앱 고정', 아이패드 '사용법 유도 접근')으로 설정합니다.
+// ────────────────────────────────────────────────────────────────
+
+const ROTATE_MS = 60 * 1000;          // QR 정기 교체 주기
+const RETRY_MS = 5 * 1000;            // 연결 오류 시 재시도
+const SWITCH_TIMEOUT_SEC = 20;        // 관리 전환 창 자동 닫힘
+const FATAL_PATTERNS = ['등록되지 않은', '사용이 중지된'];
+
+const pad2 = (n) => String(n).padStart(2, '0');
+const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
+
+// ── 화면 꺼짐 방지 ────────────────────────────────────────────────
+function useWakeLock() {
+    const [state, setState] = useState('off');   // on / off / unsupported
+    const lockRef = useRef(null);
+
+    const request = useCallback(async () => {
+        if (!('wakeLock' in navigator)) { setState('unsupported'); return; }
+        if (document.visibilityState !== 'visible') return;
+        if (lockRef.current && !lockRef.current.released) return;
+        try {
+            const lock = await navigator.wakeLock.request('screen');
+            lockRef.current = lock;
+            setState('on');
+            lock.addEventListener('release', () => setState('off'));
+        } catch (e) {
+            setState('off');
+        }
+    }, []);
+
+    useEffect(() => {
+        request();
+        const onVisible = () => { if (document.visibilityState === 'visible') request(); };
+        document.addEventListener('visibilitychange', onVisible);
+        return () => {
+            document.removeEventListener('visibilitychange', onVisible);
+            lockRef.current?.release?.().catch(() => {});
+        };
+    }, [request]);
+
+    return [state, request];
+}
+
+// ── 1초마다 갱신되는 현재 시각 ────────────────────────────────────
+function useNow() {
+    const [now, setNow] = useState(() => Date.now());
+    useEffect(() => {
+        const id = setInterval(() => setNow(Date.now()), 1000);
+        return () => clearInterval(id);
+    }, []);
+    return now;
+}
+
+// ── 교사/관리자 로그인 폼 (선택: 제한 시간) ──────────────────────
+function StaffLoginForm({ title, description, timeoutSec, onSuccess, onCancel }) {
+    const [id, setId] = useState('');
+    const [password, setPassword] = useState('');
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState('');
+    const [left, setLeft] = useState(timeoutSec || 0);
+    const cancelRef = useRef(onCancel);
+    cancelRef.current = onCancel;
+
+    // 제한 시간이 지나면 취소 (부모 화면이 1초마다 다시 그려져도 타이머는 처음 한 번만 시작)
+    useEffect(() => {
+        if (!timeoutSec) return undefined;
+        const started = Date.now();
+        const timer = setInterval(() => {
+            const remain = timeoutSec - Math.floor((Date.now() - started) / 1000);
+            setLeft(Math.max(0, remain));
+            if (remain <= 0) { clearInterval(timer); cancelRef.current?.(); }
+        }, 250);
+        return () => clearInterval(timer);
+    }, [timeoutSec]);
+
+    const submit = async (e) => {
+        e.preventDefault();
+        if (busy) return;
+        setBusy(true);
+        setError('');
+        try {
+            const staff = await loginStaff(id, password);
+            onSuccess(staff);
+        } catch (err) {
+            setError(err.message || '로그인에 실패했습니다.');
+            setBusy(false);
+        }
+    };
+
+    return (
+        <form onSubmit={submit} className="space-y-4">
+            <div className="flex items-start justify-between gap-4">
+                <div>
+                    <h2 className="text-xl font-black text-[#1C1C1E] flex items-center gap-2"><Lock className="w-5 h-5 text-ios-indigo" /> {title}</h2>
+                    {description && <p className="text-sm font-bold text-ios-gray mt-1">{description}</p>}
+                </div>
+                {timeoutSec > 0 && (
+                    <span className="shrink-0 text-xs font-black text-ios-rose bg-ios-rose/10 rounded-full px-3 py-1">{left}초 후 QR 화면으로</span>
+                )}
+            </div>
+            <input
+                autoFocus
+                value={id}
+                onChange={(e) => setId(e.target.value)}
+                placeholder="ggomsuite 아이디"
+                autoComplete="off"
+                className="w-full text-base font-bold border border-gray-200 rounded-xl px-4 py-3 focus:border-ios-indigo focus:ring-0"
+            />
+            <input
+                type="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="비밀번호"
+                autoComplete="off"
+                className="w-full text-base font-bold border border-gray-200 rounded-xl px-4 py-3 focus:border-ios-indigo focus:ring-0"
+            />
+            {error && <p className="text-sm font-bold text-ios-rose">{error}</p>}
+            <div className="flex gap-2">
+                {onCancel && (
+                    <button type="button" onClick={onCancel} className="flex-1 py-3 rounded-xl font-black text-ios-gray bg-gray-100 hover:bg-gray-200">취소</button>
+                )}
+                <button type="submit" disabled={busy || !id || !password} className="flex-1 py-3 rounded-xl font-black text-white bg-[#1C1C1E] hover:bg-gray-800 disabled:opacity-40 flex items-center justify-center gap-2">
+                    <LogIn className="w-4 h-4" /> {busy ? '확인 중...' : '로그인'}
+                </button>
+            </div>
+        </form>
+    );
+}
+
+// ── 최초 등록 화면 (관리자) ──────────────────────────────────────
+function RegisterScreen({ onRegistered }) {
+    const [staff, setStaff] = useState(null);
+    const [checking, setChecking] = useState(true);
+    const [zones, setZones] = useState([]);
+    const [zoneId, setZoneId] = useState('');
+    const [name, setName] = useState('');
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState('');
+
+    // 이미 관리자로 로그인된 브라우저라면 로그인 단계 생략
+    useEffect(() => {
+        resolveStaffFromSession().then((s) => setStaff(s)).catch(() => {}).finally(() => setChecking(false));
+    }, []);
+
+    useEffect(() => {
+        if (staff?.role !== 'admin') return;
+        supabase.from('zones').select('id, name').eq('is_active', true).order('created_at', { ascending: true })
+            .then(({ data }) => {
+                setZones(data || []);
+                if (data?.length) {
+                    setZoneId(String(data[0].id));
+                    setName(`${data[0].name} 입구 태블릿`);
+                }
+            });
+    }, [staff]);
+
+    const register = async () => {
+        setBusy(true);
+        setError('');
+        try {
+            const { data, error: rpcError } = await supabase.rpc('kiosk_register', { p_name: name, p_zone_id: Number(zoneId) });
+            if (rpcError) throw rpcError;
+            saveKioskCredentials({ id: data.kiosk_id, secret: data.secret, name: name.trim() || '키오스크', zoneId: Number(zoneId) });
+            // 태블릿에 관리자 로그인을 남기지 않습니다 (이후 QR 발급은 기기 전용 열쇠로만)
+            await logoutStaff();
+            onRegistered();
+        } catch (err) {
+            setError(err.message || '등록에 실패했습니다.');
+            setBusy(false);
+        }
+    };
+
+    return (
+        <div className="min-h-dvh bg-[#F2F2F7] flex items-center justify-center p-6">
+            <div className="w-full max-w-md bg-white rounded-3xl shadow-xl p-8 space-y-6">
+                <div className="flex items-center gap-3">
+                    <div className="w-12 h-12 rounded-2xl bg-ios-amber/10 flex items-center justify-center"><QrCode className="w-6 h-6 text-ios-amber" /></div>
+                    <div>
+                        <h1 className="text-2xl font-black text-[#1C1C1E]">키오스크 등록</h1>
+                        <p className="text-sm font-bold text-ios-gray">이 태블릿을 입·퇴실 QR 화면으로 등록합니다.</p>
+                    </div>
+                </div>
+
+                {checking ? (
+                    <p className="text-sm font-bold text-ios-gray">확인 중...</p>
+                ) : !staff ? (
+                    <StaffLoginForm
+                        title="관리자 로그인"
+                        description="등록은 관리자만 할 수 있습니다. 등록 후에는 자동으로 로그아웃됩니다."
+                        onSuccess={setStaff}
+                    />
+                ) : staff.role !== 'admin' ? (
+                    <div className="space-y-4">
+                        <p className="text-sm font-bold text-ios-rose">관리자 계정으로 로그인해야 키오스크를 등록할 수 있습니다.</p>
+                        <button onClick={async () => { await logoutStaff(); setStaff(null); }} className="w-full py-3 rounded-xl font-black text-white bg-[#1C1C1E]">다른 계정으로 로그인</button>
+                    </div>
+                ) : (
+                    <div className="space-y-4">
+                        <label className="block space-y-1">
+                            <span className="text-xs font-black text-ios-gray">학습 공간</span>
+                            <select value={zoneId} onChange={(e) => {
+                                setZoneId(e.target.value);
+                                const z = zones.find((zz) => String(zz.id) === e.target.value);
+                                if (z) setName(`${z.name} 입구 태블릿`);
+                            }} className="w-full text-base font-bold border border-gray-200 rounded-xl px-4 py-3">
+                                {zones.map((z) => <option key={z.id} value={z.id}>{z.name}</option>)}
+                            </select>
+                        </label>
+                        <label className="block space-y-1">
+                            <span className="text-xs font-black text-ios-gray">태블릿 이름 (관리 화면에 표시)</span>
+                            <input value={name} onChange={(e) => setName(e.target.value)} className="w-full text-base font-bold border border-gray-200 rounded-xl px-4 py-3" />
+                        </label>
+                        {error && <p className="text-sm font-bold text-ios-rose">{error}</p>}
+                        <button onClick={register} disabled={busy || !zoneId} className="w-full py-4 rounded-xl font-black text-white bg-ios-amber hover:opacity-90 disabled:opacity-40">
+                            {busy ? '등록 중...' : '이 태블릿을 키오스크로 등록'}
+                        </button>
+                        <p className="text-[11px] font-bold text-ios-gray leading-relaxed">
+                            · 기기 전용 열쇠는 이 태블릿 브라우저에만 저장됩니다. 브라우저 데이터를 지우면 다시 등록해야 합니다.<br />
+                            · 학생 휴대폰이 QR 주소로 접속하므로, 이 화면은 실제 서비스 주소(https)에서 여는 것이 좋습니다.
+                        </p>
+                    </div>
+                )}
+            </div>
+        </div>
+    );
+}
+
+// ── 관리 전환 창 (오른쪽 아래 버튼) ──────────────────────────────
+function AdminSwitch({ creds, onClose, onUnregistered }) {
+    const [staff, setStaff] = useState(null);
+    const [left, setLeft] = useState(SWITCH_TIMEOUT_SEC);
+
+    const closeRef = useRef(onClose);
+    closeRef.current = onClose;
+
+    const closeAndLogout = useCallback(async () => {
+        await logoutStaff();
+        closeRef.current();
+    }, []);
+
+    // 로그인 후 메뉴도 20초 동안 아무것도 안 하면 로그아웃하고 QR 로 복귀
+    useEffect(() => {
+        if (!staff) return undefined;
+        const started = Date.now();
+        setLeft(SWITCH_TIMEOUT_SEC);
+        const timer = setInterval(() => {
+            const remain = SWITCH_TIMEOUT_SEC - Math.floor((Date.now() - started) / 1000);
+            setLeft(Math.max(0, remain));
+            if (remain <= 0) { clearInterval(timer); closeAndLogout(); }
+        }, 250);
+        return () => clearInterval(timer);
+    }, [staff, closeAndLogout]);
+
+    const goManage = () => {
+        window.location.href = getScaBasePath();
+    };
+
+    const unregister = async () => {
+        if (!confirm('이 태블릿의 키오스크 등록을 해제할까요?\n해제하면 이 태블릿의 QR 은 더 이상 사용할 수 없고, 다시 등록해야 합니다.')) return;
+        try {
+            await supabase.rpc('kiosk_set_active', { p_kiosk_id: creds.id, p_active: false });
+        } catch (e) { /* 서버 반영 실패해도 기기 정보는 지움 */ }
+        clearKioskCredentials();
+        await logoutStaff();
+        onUnregistered();
+    };
+
+    return (
+        <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-sm flex items-center justify-center p-6">
+            <div className="w-full max-w-md bg-white rounded-3xl shadow-2xl p-8">
+                {!staff ? (
+                    <StaffLoginForm
+                        title="관리 화면으로 전환"
+                        description="교사 또는 관리자 계정으로 로그인하세요."
+                        timeoutSec={SWITCH_TIMEOUT_SEC}
+                        onSuccess={setStaff}
+                        onCancel={onClose}
+                    />
+                ) : (
+                    <div className="space-y-4">
+                        <div className="flex items-start justify-between gap-4">
+                            <div>
+                                <h2 className="text-xl font-black text-[#1C1C1E]">{staff.full_name} ({staff.role === 'admin' ? '관리자' : '교사'})</h2>
+                                <p className="text-sm font-bold text-ios-gray mt-1">무엇을 할까요?</p>
+                            </div>
+                            <span className="shrink-0 text-xs font-black text-ios-rose bg-ios-rose/10 rounded-full px-3 py-1">{left}초 후 QR 화면으로</span>
+                        </div>
+                        <button onClick={goManage} className="w-full py-4 rounded-xl font-black text-white bg-[#1C1C1E] hover:bg-gray-800 flex items-center justify-center gap-2">
+                            <LayoutDashboard className="w-5 h-5" /> 관리 화면으로 이동
+                        </button>
+                        <button onClick={closeAndLogout} className="w-full py-4 rounded-xl font-black text-[#1C1C1E] bg-gray-100 hover:bg-gray-200 flex items-center justify-center gap-2">
+                            <QrCode className="w-5 h-5" /> QR 화면으로 돌아가기 (로그아웃)
+                        </button>
+                        {staff.role === 'admin' && (
+                            <button onClick={unregister} className="w-full py-3 rounded-xl font-bold text-sm text-ios-rose hover:bg-ios-rose/5 flex items-center justify-center gap-2">
+                                <Unplug className="w-4 h-4" /> 이 태블릿 키오스크 등록 해제
+                            </button>
+                        )}
+                    </div>
+                )}
+            </div>
+        </div>
+    );
+}
+
+// ── [개발용] PC 에서 '휴대폰으로 찍은 것'처럼 시험 (개발 서버에서만 표시) ──
+function DevScanTools({ url }) {
+    const [copied, setCopied] = useState('');
+    const copy = async () => {
+        try {
+            await navigator.clipboard.writeText(url);
+        } catch (e) {
+            window.prompt('아래 주소를 복사하세요 (Ctrl+C)', url);
+        }
+        setCopied(url);
+    };
+    return (
+        <div className="w-full mt-3 p-3 rounded-xl bg-ios-indigo/5 border border-ios-indigo/10 text-left space-y-2">
+            <p className="text-[10px] font-black text-ios-indigo">[개발용] 현재 QR 안의 주소</p>
+            <p className="text-[10px] font-mono text-[#1C1C1E] break-all select-all">{url}</p>
+            <div className="flex gap-2">
+                <a href={url} target="_blank" rel="noreferrer" className="flex-1 text-center text-[11px] font-bold text-white bg-ios-indigo rounded-lg py-1.5">새 탭에서 열기</a>
+                <button type="button" onClick={copy} className="flex-1 text-[11px] font-bold text-ios-indigo bg-white border border-ios-indigo/30 rounded-lg py-1.5">주소 복사</button>
+            </div>
+            {copied && (
+                <p className="text-[10px] font-bold text-ios-emerald break-all">복사됨: …{copied.slice(-12)} (QR 이 바뀌어도 복사한 주소는 그대로)</p>
+            )}
+        </div>
+    );
+}
+
+// ── QR 화면 ──────────────────────────────────────────────────────
+function QrScreen({ creds, onUnregistered }) {
+    const now = useNow();
+    const [wakeState, requestWake] = useWakeLock();
+    const [cafeName, setCafeName] = useState(getCachedBranding().cafeName);
+    const [qr, setQr] = useState(null);             // { img, issuedAt, expiresAt, zoneName, kioskName }
+    const [netError, setNetError] = useState(false);
+    const [fatal, setFatal] = useState('');
+    const [realtimeOk, setRealtimeOk] = useState(false);
+    const [scanFlash, setScanFlash] = useState(false);
+    const [showSwitch, setShowSwitch] = useState(false);
+
+    const timerRef = useRef(null);
+    const inflightRef = useRef(false);
+    const againRef = useRef(false);
+    const flashTimerRef = useRef(null);
+
+    useEffect(() => {
+        loadBranding().then((b) => setCafeName(b.cafeName)).catch(() => {});
+    }, []);
+
+    const issue = useCallback(async () => {
+        if (inflightRef.current) { againRef.current = true; return; }
+        inflightRef.current = true;
+        clearTimeout(timerRef.current);
+        try {
+            const { data, error } = await supabase.rpc('kiosk_issue_token', { p_kiosk_id: creds.id, p_secret: creds.secret });
+            if (error) throw error;
+            const img = await QRCode.toDataURL(getScanUrl(data.token), { errorCorrectionLevel: 'M', margin: 1, width: 720 });
+            const ttlMs = Date.parse(data.expires_at) - Date.parse(data.server_time);
+            setQr({ img, url: getScanUrl(data.token), issuedAt: Date.now(), expiresAt: Date.now() + ttlMs, zoneName: data.zone_name, kioskName: data.kiosk_name });
+            setNetError(false);
+            setFatal('');
+            timerRef.current = setTimeout(() => issue(), ROTATE_MS);
+        } catch (err) {
+            const msg = err?.message || '';
+            if (FATAL_PATTERNS.some((p) => msg.includes(p))) {
+                setFatal(msg);
+            } else {
+                console.warn('[kiosk] QR 발급 실패, 재시도:', msg);
+                setNetError(true);
+                timerRef.current = setTimeout(() => issue(), RETRY_MS);
+            }
+        } finally {
+            inflightRef.current = false;
+            if (againRef.current) {
+                againRef.current = false;
+                issue();
+            }
+        }
+    }, [creds]);
+
+    // 최초 발급 + 화면 복귀/네트워크 복구 시 즉시 새 QR
+    useEffect(() => {
+        issue();
+        const onVisible = () => { if (document.visibilityState === 'visible') issue(); };
+        const onOnline = () => issue();
+        document.addEventListener('visibilitychange', onVisible);
+        window.addEventListener('online', onOnline);
+        return () => {
+            clearTimeout(timerRef.current);
+            clearTimeout(flashTimerRef.current);
+            document.removeEventListener('visibilitychange', onVisible);
+            window.removeEventListener('online', onOnline);
+        };
+    }, [issue]);
+
+    // 학생이 스캔하면 서버가 kiosk_signals 를 갱신 → 즉시 새 QR
+    useEffect(() => {
+        const channel = supabase
+            .channel(`sca-kiosk-${creds.id}`)
+            .on('postgres_changes', { event: '*', schema: 'sca', table: 'kiosk_signals', filter: `kiosk_id=eq.${creds.id}` }, () => {
+                setScanFlash(true);
+                clearTimeout(flashTimerRef.current);
+                flashTimerRef.current = setTimeout(() => setScanFlash(false), 2500);
+                issue();
+            })
+            .subscribe((status) => setRealtimeOk(status === 'SUBSCRIBED'));
+        return () => { supabase.removeChannel(channel); };
+    }, [creds, issue]);
+
+    const enterFullscreen = () => {
+        requestWake();
+        const el = document.documentElement;
+        (el.requestFullscreen || el.webkitRequestFullscreen)?.call(el)?.catch?.(() => {});
+    };
+
+    const d = new Date(now);
+    const dateText = `${d.getMonth() + 1}월 ${d.getDate()}일 (${WEEKDAYS[d.getDay()]})`;
+    const timeText = `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+    const expired = !qr || now > qr.expiresAt;
+    const progress = qr ? Math.max(0, Math.min(1, 1 - (now - qr.issuedAt) / ROTATE_MS)) : 0;
+
+    return (
+        <div className="min-h-dvh h-dvh bg-[#F2F2F7] flex flex-col overflow-hidden select-none">
+            <div className="flex-1 flex flex-col landscape:flex-row items-center justify-center gap-8 landscape:gap-16 p-8">
+                {/* 안내 */}
+                <div className="text-center landscape:text-left max-w-md">
+                    <p className="text-sm font-black text-ios-amber tracking-widest">{qr?.zoneName || ''}</p>
+                    <h1 className="text-5xl font-black text-[#1C1C1E] tracking-tight mt-1">{cafeName}</h1>
+                    <p className="text-lg font-bold text-ios-gray mt-6">{dateText}</p>
+                    <p className="text-7xl font-black text-[#1C1C1E] tabular-nums leading-none mt-1">{timeText}</p>
+                    <ol className="mt-8 space-y-3 text-lg font-bold text-[#1C1C1E]">
+                        <li className="flex gap-3 justify-center landscape:justify-start"><span className="w-7 h-7 shrink-0 rounded-full bg-ios-amber text-white text-sm flex items-center justify-center">1</span>휴대폰 카메라로 QR을 찍으세요</li>
+                        <li className="flex gap-3 justify-center landscape:justify-start"><span className="w-7 h-7 shrink-0 rounded-full bg-ios-amber text-white text-sm flex items-center justify-center">2</span>휴대폰 화면에서 입실·퇴실을 확정하세요</li>
+                    </ol>
+                    <p className="mt-4 text-sm font-bold text-ios-gray">들어올 때도, 나갈 때도 꼭 찍어야 출석이 인정됩니다.</p>
+                </div>
+
+                {/* QR */}
+                <div className="relative bg-white rounded-[32px] shadow-xl p-6 flex flex-col items-center">
+                    <div className="relative w-[min(62vh,80vw)] landscape:w-[min(70vh,45vw)] aspect-square">
+                        {qr?.img && (
+                            <img src={qr.img} alt="입·퇴실 QR" className={`w-full h-full transition-all duration-300 ${expired || fatal ? 'blur-md opacity-30' : ''}`} draggable={false} />
+                        )}
+                        {(expired || fatal) && (
+                            <div className="absolute inset-0 flex items-center justify-center text-center p-6">
+                                <p className={`text-lg font-black ${fatal ? 'text-ios-rose' : 'text-ios-gray'}`}>
+                                    {fatal || 'QR을 준비하는 중입니다...'}
+                                </p>
+                            </div>
+                        )}
+                        {scanFlash && !fatal && (
+                            <div className="absolute inset-0 rounded-2xl bg-ios-emerald/95 flex flex-col items-center justify-center text-white animate-fade-in">
+                                <CheckCircle2 className="w-20 h-20" />
+                                <p className="text-2xl font-black mt-3">인식되었습니다</p>
+                                <p className="text-base font-bold mt-1 opacity-90">휴대폰 화면을 확인하세요</p>
+                            </div>
+                        )}
+                    </div>
+                    <div className="w-full h-1.5 bg-gray-100 rounded-full mt-5 overflow-hidden">
+                        <div className="h-full bg-ios-amber transition-[width] duration-1000 ease-linear" style={{ width: `${progress * 100}%` }} />
+                    </div>
+                    <p className="text-xs font-bold text-ios-gray mt-2">QR은 1분마다, 그리고 한 번 찍으면 바로 새로 바뀝니다.</p>
+                    {import.meta.env.DEV && qr?.url && <DevScanTools url={qr.url} />}
+                </div>
+            </div>
+
+            {/* 하단 상태줄 */}
+            <div className="flex items-center justify-between px-6 py-3 text-[11px] font-bold text-ios-gray">
+                <div className="flex items-center gap-4">
+                    <button onClick={enterFullscreen} className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg hover:bg-white/60"><Maximize className="w-3.5 h-3.5" /> 전체 화면</button>
+                    <span>{qr?.kioskName || creds.name}</span>
+                    <span className="flex items-center gap-1">
+                        {wakeState === 'on' ? <Sun className="w-3.5 h-3.5 text-ios-amber" /> : <SunDim className="w-3.5 h-3.5" />}
+                        {wakeState === 'on' ? '화면 꺼짐 방지 켜짐' : wakeState === 'unsupported' ? '화면 꺼짐 방지 미지원(태블릿 설정에서 화면 꺼짐 시간을 늘리세요)' : '화면 꺼짐 방지 꺼짐 — 전체 화면 버튼을 누르세요'}
+                    </span>
+                    <span className={`flex items-center gap-1 ${netError ? 'text-ios-rose' : ''}`}>
+                        {netError ? <WifiOff className="w-3.5 h-3.5" /> : <Wifi className="w-3.5 h-3.5" />}
+                        {netError ? '인터넷 연결 확인 중...' : realtimeOk ? '연결됨' : '연결됨 (실시간 대기)'}
+                    </span>
+                </div>
+                <button onClick={() => setShowSwitch(true)} className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg opacity-60 hover:opacity-100 hover:bg-white/60" title="관리 화면으로 전환">
+                    <Settings className="w-4 h-4" /> 관리
+                </button>
+            </div>
+
+            {showSwitch && (
+                <AdminSwitch
+                    creds={creds}
+                    onClose={() => { setShowSwitch(false); issue(); }}
+                    onUnregistered={onUnregistered}
+                />
+            )}
+        </div>
+    );
+}
+
+// ── 진입점 ────────────────────────────────────────────────────────
+export default function KioskApp() {
+    const [creds, setCreds] = useState(() => getKioskCredentials());
+
+    useEffect(() => {
+        document.title = `${getCachedBranding().cafeName} 키오스크`;
+    }, []);
+
+    if (!creds) {
+        return <RegisterScreen onRegistered={() => setCreds(getKioskCredentials())} />;
+    }
+    return <QrScreen creds={creds} onUnregistered={() => setCreds(null)} />;
+}
+

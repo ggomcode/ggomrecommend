@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { Layout, Calendar, User, Settings, LogOut, Search, MapPin, ShieldCheck, Map, Users, RefreshCw, Printer, Box } from 'lucide-react'
+import { Layout, Calendar, User, Settings, LogOut, Search, MapPin, ShieldCheck, Map, Users, RefreshCw, Printer, Box, QrCode } from 'lucide-react'
 import FloorPlanEditor from './components/admin/FloorPlanEditor'
 import AttendanceManager from './components/admin/AttendanceManager'
 import SafetySupervision from './components/admin/SafetySupervision'
@@ -23,6 +23,9 @@ import { supabase } from './lib/supabase'
 import { fetchSchoolInfoRow, getCachedSchoolInfo } from './lib/branding';
 import { resolveStaffFromSession, logoutStaff } from './lib/staffAuth';
 import { format, parseISO } from 'date-fns'
+import { getKioskCredentials, getKioskPath } from './kiosk/kioskDevice'
+
+const KIOSK_IDLE_RETURN_MS = 5 * 60 * 1000
 
 
 function App() {
@@ -182,6 +185,34 @@ function App() {
     sessionStorage.removeItem('adminSubTab');
     setActiveTab('map');
   };
+
+  // 이 기기가 키오스크 태블릿이면: 관리 화면을 쓰다가 나갈 때 로그아웃 후 QR 화면으로 복귀
+  const isKioskDevice = Boolean(getKioskCredentials());
+  const returnToKiosk = async () => {
+    await logoutStaff();
+    sessionStorage.removeItem('currentUser');
+    sessionStorage.removeItem('activeTab');
+    sessionStorage.removeItem('adminSubTab');
+    window.location.href = getKioskPath();
+  };
+
+  // 키오스크 태블릿에서 관리 화면을 5분간 조작하지 않으면 자동으로 QR 화면 복귀 (로그인 방치 방지)
+  useEffect(() => {
+    if (!isKioskDevice || !currentUser) return undefined;
+    let timer = null;
+    const reset = () => {
+      clearTimeout(timer);
+      timer = setTimeout(returnToKiosk, KIOSK_IDLE_RETURN_MS);
+    };
+    const events = ['pointerdown', 'keydown', 'wheel', 'touchstart'];
+    events.forEach((ev) => window.addEventListener(ev, reset, { passive: true }));
+    reset();
+    return () => {
+      clearTimeout(timer);
+      events.forEach((ev) => window.removeEventListener(ev, reset));
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isKioskDevice, currentUser]);
 
   if (!currentUser && isCheckingStaffSession) {
     return (
@@ -390,6 +421,28 @@ function App() {
               <Layout className="w-4 h-4" />
               <span className="font-bold text-[13px]">ggomsuite</span>
             </a>
+          )}
+
+          {['admin', 'teacher'].includes(currentUser?.role) && (
+            isKioskDevice ? (
+              <button
+                onClick={returnToKiosk}
+                className="flex items-center gap-2 p-2 px-5 rounded-apple-md text-ios-amber bg-ios-amber/10 hover:bg-ios-amber/20 transition-all ios-tap border border-ios-amber/20"
+                title="로그아웃하고 이 태블릿의 QR 화면으로 돌아갑니다 (5분간 조작이 없으면 자동 복귀)"
+              >
+                <QrCode className="w-4 h-4" />
+                <span className="font-bold text-[13px]">키오스크로 돌아가기</span>
+              </button>
+            ) : (
+              <a
+                href={getKioskPath()}
+                className="flex items-center gap-2 p-2 px-5 rounded-apple-md text-ios-gray hover:text-ios-amber hover:bg-ios-amber/5 transition-all ios-tap border border-transparent hover:border-ios-amber/10"
+                title="이 기기를 입·퇴실 QR 키오스크 화면으로 엽니다 (처음이면 등록 화면)"
+              >
+                <QrCode className="w-4 h-4" />
+                <span className="font-bold text-[13px]">키오스크</span>
+              </a>
+            )
           )}
 
           <button

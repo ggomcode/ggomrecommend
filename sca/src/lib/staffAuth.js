@@ -48,6 +48,10 @@ export async function loginStaff(rawId, password) {
 /** 교사/관리자 로그아웃 (같은 브라우저의 ggomsuite 로그인도 함께 해제됩니다) */
 export async function logoutStaff() {
   try {
+    // 이미 로그아웃된 상태면 서버에 요청하지 않음 (불필요한 403 콘솔 오류 방지)
+    const { data: { session } } = await supabase.auth.getSession()
+    if (!session) return
+    // 서버에서 이미 끝난 로그인이면 403 이 나올 수 있으나, 이 경우에도 브라우저의 로그인 정보는 지워집니다.
     await supabase.auth.signOut({ scope: 'local' })
   } catch (e) { /* 이미 로그아웃된 경우 무시 */ }
 }
