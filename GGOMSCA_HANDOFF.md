@@ -1,0 +1,92 @@
+# 꼼스카(ggomsca) 작업 인계 메모
+
+> 다른 컴퓨터에서 이어서 작업할 때 Claude에게: **"GGOMSCA_HANDOFF.md 읽고 이어서 진행해"**
+> 마지막 갱신: 2026-12-04 (D단계까지 만들고 배포한 시점)
+
+## 사용자와 일하는 방식
+- 사용자는 초보자입니다. **한국어로, 한 단계씩** 안내하고 각 단계가 끝나면 멈춰서 사용자가 확인하게 합니다.
+- 추천안을 제시하면 대체로 받아들입니다. 추천은 하나로 분명하게 제시합니다.
+- **커밋과 push는 사용자가 요청할 때만** 합니다.
+- **SQL 변경은 두 Supabase 프로젝트 모두에서** 실행해야 합니다(아래 표).
+
+## 저장소와 배포
+| 사이트 | git remote | Supabase 프로젝트 |
+|---|---|---|
+| ggomrecommend | `origin` (ggomcode/ggomrecommend) | `jjcqhytsoexciupdfdjk` |
+| pogokrecommend | `pogok` (pogokhi/pogokrecommend) | `nreuoyectuvgskgabdni` |
+
+- 작업 브랜치는 `main`입니다. `feature/ggomsca`는 2026-12-04에 main으로 합쳤습니다.
+- pogok 배포는 `deploy-pogok` 브랜치에서 합니다. 평소 절차:
+  ```
+  git add .
+  git commit -m '...'
+  git push origin main
+  git checkout deploy-pogok
+  git checkout main -- src/ sca/
+  git commit -m '...'
+  git push pogok deploy-pogok:main
+  git checkout main
+  ```
+  - `vite.config.js`나 `package.json`이 바뀐 경우에는 복사 줄에 그 파일도 추가합니다(사용자에게 미리 알려 줄 것).
+  - 사용자가 sca 폴더를 src/ 안으로 옮기는 방안을 물었으나, 꼼스카 주소(`/sca/`)가 바뀌고 Tailwind 분리가 깨지므로 하지 않기로 했습니다.
+- 배포는 GitHub Actions가 하고, Supabase 주소와 키는 GitHub secrets(VITE_SUPABASE_URL/ANON_KEY)에서 읽습니다.
+- 로컬 개발: `npm run dev`. 휴대폰으로 로컬 시험을 할 때만 `.env.local`(gitignore됨)에 VITE_SUPABASE_URL/ANON_KEY를 넣습니다.
+
+## 구조
+- `sca/`: 원래 React 앱(github.com/pogoksca/studycafe)을 그대로 가져온 것입니다. Vite 두 번째 입력(`sca/index.html`)으로 빌드되어 `/<저장소>/sca/` 주소로 배포됩니다.
+- DB는 Postgres 스키마 `sca`입니다. Supabase의 Exposed schemas에 `sca`가 등록되어 있어야 합니다.
+  - `supabase_sca.sql`: 기본 테이블
+  - `supabase_sca_kiosk.sql`: QR 키오스크 방식. 여러 번 실행해도 안전합니다.
+- 모듈 id는 `sca`입니다. 표시 이름 기본값은 '꼼스카'이고, 학교 스터디카페 이름은 '청람재'(설정 extra_config.cafeName)입니다.
+- 포털 헤더에서 캘린더와 로그아웃 사이에 ☕ 카페이름 버튼이 있고, 이 버튼으로 진입합니다. 큰 카드는 숨겼습니다(PortalView `SHOW_SCA_CARD = false`).
+- 교사와 관리자는 ggomsuite 로그인을 그대로 씁니다(SSO). 학생 명단은 applicant_pool에 있습니다.
+- URL 분기(`sca/src/main.jsx`):
+  - `?kiosk` → 키오스크(KioskApp)
+  - `?t=토큰` → 학생 휴대폰 화면(ScanLanding)
+  - 그 외 → 기존 앱
+
+## QR 키오스크 방식 (예약 방식을 대체, 합의 완료)
+- 태블릿 키오스크가 1회용 QR을 보여 줍니다. QR은 1분마다, 그리고 스캔 직후 즉시 바뀝니다.
+- 학생 흐름: 휴대폰으로 스캔 → 3분짜리 통행권 → 본인 확인(처음 한 번 이름·학번·전화번호, 이후에는 기기로 확인) → 입실이면 좌석 선택, 이미 입실 중이면 퇴실.
+- 기기 변경: 학생과 기기 각각 7일에 1번까지 가능하고, 기록이 남습니다.
+- 세션 묶음 규칙:
+  - 입실은 묶음 시작 2시간 10분 전부터 가능합니다.
+  - 퇴실은 묶음 종료 10분 후까지 가능합니다.
+  - 입실이나 퇴실이 빠지면 그 묶음 전체가 무효입니다.
+  - 조퇴는 유효로 치되 표시를 남깁니다.
+  - 이용 시간은 세션 시간 안에서만 계산합니다.
+- 자동 퇴실은 없습니다. GPS는 선택 기능이며 기본은 꺼져 있습니다.
+
+## 단계 진행 상황
+- [x] A: DB (`supabase_sca_kiosk.sql`)
+- [x] B: 세션 묶음 화면
+- [x] C: 태블릿 키오스크
+- [x] D: 학생 휴대폰 화면 — 만들어서 배포했지만 **사용자 실기기 시험은 아직** 하지 않았습니다. 시험 후 사용자가 "D단계 확인"이라고 말해 줄 예정입니다.
+  - 시험용 데이터(visits, student_devices, device_changes)를 지우는 SQL을 주기로 약속했습니다.
+- D 이후 추가한 것 (배포됨):
+  - 관리 메뉴를 개편했습니다.
+    - 학습 공간: 리스트 / 공간 배치 편집 / 구역별 학년 지정
+    - 학습 일정: 학습 일정 관리 / 세션 관리
+    - 학생 명단 관리는 시스템 설정으로 옮겼습니다.
+  - 날짜별 세션 조정: `sca.session_date_overrides`. 휴무가 조정보다 우선입니다. 조정으로 켠 세션이 있으면 운영 분기 밖이어도 그날은 운영합니다.
+  - 좌석 사용 금지: `seats.is_disabled`, `disabled_reason`. 편집기와 학생 화면에 빨간 X가 표시되고, check_in에서 거부합니다.
+  - 공간 배치 편집기의 화면 이동 범위를 배치 크기에 맞게 제한했습니다.
+- [ ] E: 관리자 화면과 통계
+  - 실시간 재실 현황과 수동 입·퇴실/무효 처리
+  - 기기 변경 기록
+  - 키오스크 목록과 비활성화 (개발용 노트북 키오스크가 남아 있음)
+  - attendance_report 기반 통계
+  - GPS 토글
+  - 날짜별 조정과 사용 금지 좌석을 옛 화면(실시간 출석 좌석 지도, 안전 관리·감독, 교사 모바일)에도 반영
+- [ ] F: 정리
+  - 예약 화면 제거(데이터는 보존)
+  - 리더보드와 학부모·학생 화면을 새 통계로 전환
+- [ ] G: 마무리
+  - pogok 사이트에서 카페 이름 '청람재' 입력
+  - 실제 태블릿을 배포 주소로 키오스크 등록 (등록은 주소별이라, 개발용 노트북에서는 등록 해제)
+  - 태블릿 화면 고정 안내 (Android 화면 고정 / iPad 사용 시간 제한)
+
+## 작업할 때 주의
+- 이 컴퓨터(Windows)에는 python이 없습니다. 여러 곳을 한 번에 고칠 때는 node 스크립트를 씁니다.
+- `OperationManager.jsx`, `FloorPlanEditor.jsx`는 CRLF 줄바꿈을 씁니다.
+- SQL을 고친 뒤에는 사용자에게 **두 프로젝트 모두에서** `supabase_sca_kiosk.sql` 재실행을 안내합니다.
