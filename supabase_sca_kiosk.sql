@@ -40,6 +40,12 @@ CREATE TABLE IF NOT EXISTS sca.session_groups (
 ALTER TABLE sca.sessions
     ADD COLUMN IF NOT EXISTS group_id INTEGER REFERENCES sca.session_groups(id) ON DELETE SET NULL;
 
+-- 특별 세션: 그 날짜 하루만 운영 (세션 관리·요일 표에는 나오지 않음)
+--   '학습 일정 관리 → 날짜별 예외 등록 → 세션 조정'에서 sca.add_one_off_session() 으로만 등록
+ALTER TABLE sca.sessions ADD COLUMN IF NOT EXISTS one_off_date DATE;
+ALTER TABLE sca.sessions ADD COLUMN IF NOT EXISTS one_off_reason TEXT;
+CREATE INDEX IF NOT EXISTS idx_sca_sessions_one_off ON sca.sessions (zone_id, one_off_date) WHERE one_off_date IS NOT NULL;
+
 -- 날짜별 세션 조정 (요일 기본값을 그 날짜에만 덮어씀)
 --   is_active = false : 그날 이 세션 운영 안 함   (예: 3/15 야간 2차시 끄기)
 --   is_active = true  : 그날 이 세션 추가 운영    (예: 토요일에 '주말 자습' 켜기, 방학 중 특별 운영)
@@ -241,15 +247,73 @@ RETURNS JSONB LANGUAGE sql IMMUTABLE AS $$
         'token_ttl_seconds',     70,    -- QR 토큰 유효 시간 (1분 갱신 + 여유)
         'token_overlap_seconds', 5,     -- 새 QR 발급 시 이전 QR 유예 시간
         'pass_ttl_seconds',      180,   -- 스캔 후 입·퇴실 완료까지 3분
-        'device_cooldown_days',  7      -- 휴대폰 변경 제한 기간
+        'device_cooldown_days',  7,     -- 휴대폰 변경 제한 기간
+        'attach_gap_minutes',    10     -- 특별 세션이 묶음 앞·뒤 10분 이내면 그 묶음에 이어 붙임
     );
 $$;
 
 
 -- ── 7. 날짜별 세션 묶음 시간표 ──────────────────────────────────────
--- 운영일 규칙: 휴무일 아님 + (운영 분기 기간 안 또는 그날 추가 운영 세션 있음)
---             + 세션은 '날짜별 조정'이 있으면 그것을, 없으면 그 요일 기본값을 따름
-CREATE OR REPLACE FUNCTION sca.session_group_windows(p_date DATE, p_zone_id INTEGER)
+-- 7-1. 그날 실제로 운영하는 세션 목록
+--   휴무일이면 아무 세션도 없음
+--   특별 세션: 그 날짜에만 운영
+--   일반 세션: '날짜별 조정'이 있으면 그것을 따르고, 없으면 운영 분기 기간 안에서만 요일 기본값을 따름
+--             (방학 등 분기 밖에서는 조정으로 켠 세션·특별 세션만 운영)
+CREATE OR REPLACE FUNCTION sca.day_sessions(p_date DATE, p_zone_id INTEGER)
+RETURNS TABLE (
+    session_id INTEGER,
+    session_name TEXT,
+    group_id INTEGER,
+    group_name TEXT,
+    start_time TIME,
+    end_time TIME,
+    is_one_off BOOLEAN
+)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = sca, public AS $$
+    WITH operating AS (
+        SELECT NOT EXISTS (
+                   SELECT 1 FROM sca.operation_exceptions e
+                   WHERE e.exception_date = p_date AND (e.zone_id = p_zone_id OR e.zone_id IS NULL)
+               ) AS is_open,
+               EXISTS (
+                   SELECT 1 FROM sca.operation_quarters q
+                   WHERE q.start_date IS NOT NULL AND q.end_date IS NOT NULL
+                     AND p_date BETWEEN q.start_date AND q.end_date
+               ) AS in_quarter
+    )
+    SELECT s.id,
+           s.name,
+           CASE WHEN s.one_off_date IS NULL THEN s.group_id END,
+           CASE WHEN s.one_off_date IS NULL THEN g.name END,
+           s.start_time,
+           s.end_time,
+           s.one_off_date IS NOT NULL
+    FROM sca.sessions s
+    LEFT JOIN sca.session_groups g ON g.id = s.group_id
+    CROSS JOIN operating
+    WHERE operating.is_open
+      AND s.zone_id = p_zone_id
+      AND CASE
+              WHEN s.one_off_date IS NOT NULL THEN s.one_off_date = p_date
+              ELSE COALESCE(
+                  (SELECT o.is_active FROM sca.session_date_overrides o
+                   WHERE o.session_id = s.id AND o.override_date = p_date),
+                  operating.in_quarter AND EXISTS (
+                      SELECT 1 FROM sca.session_operating_days d
+                      WHERE d.session_id = s.id AND d.is_active
+                        AND d.day_of_week = EXTRACT(DOW FROM p_date)::INT
+                  )
+              )
+          END
+    ORDER BY s.start_time;
+$$;
+
+-- 7-2. 그날의 세션 묶음 (입·퇴실 단위)
+--   특별 세션은 일반 묶음의 [중간 쉬는 시간 > 종료 후 10분 이내 > 시작 전 10분 이내] 순으로 이어 붙음 (없으면 단독)
+--   core_start/core_end : 원래 묶음 시간 → 지각·조퇴 판단 기준
+--   group_start/group_end: 특별 세션까지 포함한 시간 → 입실 가능 시작·퇴실 마감 기준
+DROP FUNCTION IF EXISTS sca.session_group_windows(DATE, INTEGER);
+CREATE FUNCTION sca.session_group_windows(p_date DATE, p_zone_id INTEGER)
 RETURNS TABLE (
     group_key TEXT,
     group_name TEXT,
@@ -257,58 +321,148 @@ RETURNS TABLE (
     group_start TIMESTAMPTZ,
     group_end TIMESTAMPTZ,
     entry_open TIMESTAMPTZ,
-    exit_close TIMESTAMPTZ
+    exit_close TIMESTAMPTZ,
+    core_start TIMESTAMPTZ,
+    core_end TIMESTAMPTZ,
+    has_extension BOOLEAN
 )
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = sca, public AS $$
     WITH rules AS (
         SELECT (sca.checkin_rules()->>'entry_lead_minutes')::INT AS lead_min,
-               (sca.checkin_rules()->>'exit_grace_minutes')::INT AS grace_min
+               (sca.checkin_rules()->>'exit_grace_minutes')::INT AS grace_min,
+               (sca.checkin_rules()->>'attach_gap_minutes')::INT AS gap_min
     ),
-    operating AS (
-        SELECT (EXISTS (
-                   SELECT 1 FROM sca.operation_quarters q
-                   WHERE q.start_date IS NOT NULL AND q.end_date IS NOT NULL
-                     AND p_date BETWEEN q.start_date AND q.end_date
-               ) OR EXISTS (
-                   SELECT 1 FROM sca.session_date_overrides o
-                   WHERE o.zone_id = p_zone_id AND o.override_date = p_date AND o.is_active
-               ))
-           AND NOT EXISTS (
-                   SELECT 1 FROM sca.operation_exceptions e
-                   WHERE e.exception_date = p_date AND (e.zone_id = p_zone_id OR e.zone_id IS NULL)
-               ) AS is_open
+    ds AS (
+        SELECT d.*,
+               (p_date + d.start_time) AT TIME ZONE 'Asia/Seoul' AS s_start,
+               (p_date + d.end_time)   AT TIME ZONE 'Asia/Seoul' AS s_end
+        FROM sca.day_sessions(p_date, p_zone_id) d
     ),
-    sess AS (
-        SELECT s.id,
-               COALESCE('g' || s.group_id::TEXT, 's' || s.id::TEXT) AS gkey,
-               COALESCE(g.name, s.name) AS gname,
-               (p_date + s.start_time) AT TIME ZONE 'Asia/Seoul' AS s_start,
-               (p_date + s.end_time)   AT TIME ZONE 'Asia/Seoul' AS s_end
-        FROM sca.sessions s
-        LEFT JOIN sca.session_groups g ON g.id = s.group_id
-        WHERE s.zone_id = p_zone_id
-          AND COALESCE(
-              (SELECT o.is_active FROM sca.session_date_overrides o
-               WHERE o.session_id = s.id AND o.override_date = p_date),
-              EXISTS (
-                  SELECT 1 FROM sca.session_operating_days d
-                  WHERE d.session_id = s.id AND d.is_active
-                    AND d.day_of_week = EXTRACT(DOW FROM p_date)::INT
-              )
-          )
+    base AS (   -- 일반 세션으로 이루어진 원래 묶음
+        SELECT COALESCE('g' || ds.group_id::TEXT, 's' || ds.session_id::TEXT) AS gkey,
+               COALESCE(MIN(ds.group_name), MIN(ds.session_name)) AS gname,
+               MIN(ds.s_start) AS b_start,
+               MAX(ds.s_end) AS b_end
+        FROM ds WHERE NOT ds.is_one_off
+        GROUP BY 1
+    ),
+    attach AS ( -- 특별 세션 → 붙을 묶음
+        SELECT o.session_id AS o_id,
+               (SELECT b.gkey FROM base b
+                WHERE (o.s_start >= b.b_start AND o.s_end <= b.b_end)
+                   OR (o.s_start >= b.b_end AND o.s_start <= b.b_end + make_interval(mins => r.gap_min))
+                   OR (o.s_end <= b.b_start AND o.s_end >= b.b_start - make_interval(mins => r.gap_min))
+                ORDER BY CASE WHEN o.s_start >= b.b_start AND o.s_end <= b.b_end THEN 0
+                              WHEN o.s_start >= b.b_end THEN 1 ELSE 2 END,
+                         b.b_start
+                LIMIT 1) AS gkey
+        FROM ds o CROSS JOIN rules r
+        WHERE o.is_one_off
+    ),
+    alls AS (
+        SELECT ds.session_id, ds.s_start, ds.s_end,
+               CASE WHEN ds.is_one_off THEN COALESCE(a.gkey, 's' || ds.session_id::TEXT)
+                    ELSE COALESCE('g' || ds.group_id::TEXT, 's' || ds.session_id::TEXT) END AS gkey,
+               CASE WHEN ds.is_one_off AND a.gkey IS NULL THEN ds.session_name END AS solo_name
+        FROM ds LEFT JOIN attach a ON a.o_id = ds.session_id
+    ),
+    grouped AS (
+        SELECT alls.gkey,
+               COALESCE(MIN(b.gname), MIN(alls.solo_name)) AS gname,
+               ARRAY_AGG(alls.session_id ORDER BY alls.s_start) AS ids,
+               MIN(alls.s_start) AS g_start,
+               MAX(alls.s_end) AS g_end,
+               COALESCE(MIN(b.b_start), MIN(alls.s_start)) AS c_start,
+               COALESCE(MAX(b.b_end), MAX(alls.s_end)) AS c_end
+        FROM alls LEFT JOIN base b ON b.gkey = alls.gkey
+        GROUP BY alls.gkey
     )
-    SELECT sess.gkey,
-           MIN(sess.gname),
-           ARRAY_AGG(sess.id ORDER BY sess.s_start),
-           MIN(sess.s_start),
-           MAX(sess.s_end),
-           MIN(sess.s_start) - make_interval(mins => (SELECT lead_min FROM rules)),
-           MAX(sess.s_end)   + make_interval(mins => (SELECT grace_min FROM rules))
-    FROM sess, operating
-    WHERE operating.is_open
-    GROUP BY sess.gkey
-    ORDER BY MIN(sess.s_start);
+    SELECT g.gkey, g.gname, g.ids, g.g_start, g.g_end,
+           g.g_start - make_interval(mins => r.lead_min),
+           g.g_end   + make_interval(mins => r.grace_min),
+           g.c_start, g.c_end,
+           (g.g_start < g.c_start OR g.g_end > g.c_end)
+    FROM grouped g CROSS JOIN rules r
+    ORDER BY g.g_start;
 $$;
+
+-- 7-3. 지각·조퇴 판단 (원래 묶음 시간 기준, 특별 세션만 이용한 학생은 표시하지 않음)
+CREATE OR REPLACE FUNCTION sca.judge_late(p_in TIMESTAMPTZ, p_core_start TIMESTAMPTZ, p_core_end TIMESTAMPTZ, p_group_end TIMESTAMPTZ)
+RETURNS BOOLEAN LANGUAGE sql IMMUTABLE AS $$
+    SELECT p_in > p_core_start
+       AND NOT (p_group_end > p_core_end
+                AND p_in >= p_core_end - make_interval(mins => (sca.checkin_rules()->>'attach_gap_minutes')::INT));
+$$;
+CREATE OR REPLACE FUNCTION sca.judge_early_leave(p_out TIMESTAMPTZ, p_core_start TIMESTAMPTZ, p_core_end TIMESTAMPTZ, p_group_start TIMESTAMPTZ)
+RETURNS BOOLEAN LANGUAGE sql IMMUTABLE AS $$
+    SELECT p_out < p_core_end
+       AND NOT (p_group_start < p_core_start
+                AND p_out <= p_core_start + make_interval(mins => (sca.checkin_rules()->>'attach_gap_minutes')::INT));
+$$;
+
+-- 7-4. 특별 세션 등록 (관리자). 그날 운영하는 세션과 1초라도 겹치면 거부 (맞닿는 것은 허용)
+CREATE OR REPLACE FUNCTION sca.add_one_off_session(
+    p_zone_id INTEGER, p_date DATE, p_name TEXT, p_start TIME, p_end TIME, p_reason TEXT DEFAULT NULL
+)
+RETURNS INTEGER LANGUAGE plpgsql SECURITY DEFINER SET search_path = sca, public AS $$
+DECLARE
+    v_conflict TEXT;
+    v_id INTEGER;
+BEGIN
+    IF NOT sca.is_admin() THEN RAISE EXCEPTION '관리자만 등록할 수 있습니다.'; END IF;
+    IF COALESCE(TRIM(p_name), '') = '' THEN RAISE EXCEPTION '세션 이름을 입력하세요.'; END IF;
+    IF p_date IS NULL THEN RAISE EXCEPTION '날짜를 선택하세요.'; END IF;
+    IF p_start IS NULL OR p_end IS NULL OR p_end <= p_start THEN
+        RAISE EXCEPTION '종료 시각은 시작 시각보다 늦어야 합니다. (자정을 넘길 수 없습니다)';
+    END IF;
+    IF EXISTS (SELECT 1 FROM sca.operation_exceptions e
+               WHERE e.exception_date = p_date AND (e.zone_id = p_zone_id OR e.zone_id IS NULL)) THEN
+        RAISE EXCEPTION '%은(는) 전체 휴무일이라 특별 세션을 등록할 수 없습니다.', p_date;
+    END IF;
+
+    -- 같은 공간에 동시에 등록하는 경우 차례로 처리
+    PERFORM pg_advisory_xact_lock(hashtext('sca_one_off_session'), p_zone_id);
+
+    SELECT string_agg(format('%s(%s~%s)', d.session_name, to_char(d.start_time, 'HH24:MI'), to_char(d.end_time, 'HH24:MI')),
+                      ', ' ORDER BY d.start_time)
+      INTO v_conflict
+    FROM sca.day_sessions(p_date, p_zone_id) d
+    WHERE d.start_time < p_end AND d.end_time > p_start;
+    IF v_conflict IS NOT NULL THEN
+        RAISE EXCEPTION '그날 운영하는 세션과 시간이 겹칩니다: %', v_conflict;
+    END IF;
+
+    INSERT INTO sca.sessions (zone_id, name, start_time, end_time, one_off_date, one_off_reason)
+    VALUES (p_zone_id, TRIM(p_name), p_start, p_end, p_date, NULLIF(TRIM(COALESCE(p_reason, '')), ''))
+    RETURNING id INTO v_id;
+    RETURN v_id;
+END;
+$$;
+
+-- 7-5. 그날 일반 세션을 켤 때 특별 세션과 겹치면 거부
+CREATE OR REPLACE FUNCTION sca.check_override_overlap()
+RETURNS TRIGGER LANGUAGE plpgsql SECURITY DEFINER SET search_path = sca, public AS $$
+DECLARE
+    v_s sca.sessions%ROWTYPE;
+    v_conflict TEXT;
+BEGIN
+    IF NOT NEW.is_active THEN RETURN NEW; END IF;
+    SELECT * INTO v_s FROM sca.sessions WHERE id = NEW.session_id;
+    SELECT string_agg(format('%s(%s~%s)', o.name, to_char(o.start_time, 'HH24:MI'), to_char(o.end_time, 'HH24:MI')), ', ')
+      INTO v_conflict
+    FROM sca.sessions o
+    WHERE o.zone_id = v_s.zone_id AND o.one_off_date = NEW.override_date AND o.id <> v_s.id
+      AND o.start_time < v_s.end_time AND o.end_time > v_s.start_time;
+    IF v_conflict IS NOT NULL THEN
+        RAISE EXCEPTION '''%'' 세션은 그날 특별 세션 %와(과) 시간이 겹쳐 켤 수 없습니다.', v_s.name, v_conflict;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+DROP TRIGGER IF EXISTS trg_sca_override_overlap ON sca.session_date_overrides;
+CREATE TRIGGER trg_sca_override_overlap
+    BEFORE INSERT OR UPDATE ON sca.session_date_overrides
+    FOR EACH ROW EXECUTE FUNCTION sca.check_override_overlap();
 
 -- 방문의 퇴실 마감 시각 (입실 시각이 속한 묶음들 중 가장 늦은 퇴실 마감)
 CREATE OR REPLACE FUNCTION sca.visit_deadline(p_check_in TIMESTAMPTZ, p_zone_id INTEGER)
@@ -451,12 +605,14 @@ DECLARE
     v_windows JSONB;
     v_can_enter BOOLEAN;
     v_base JSONB;
+    v_w RECORD;
 BEGIN
     SELECT student_id INTO v_student FROM sca.student_devices WHERE device_id = p_pass.device_id;
 
     SELECT COALESCE(jsonb_agg(jsonb_build_object(
                'name', w.group_name, 'group_start', w.group_start, 'group_end', w.group_end,
-               'entry_open', w.entry_open, 'exit_close', w.exit_close) ORDER BY w.group_start), '[]'::jsonb),
+               'entry_open', w.entry_open, 'exit_close', w.exit_close,
+               'core_start', w.core_start, 'core_end', w.core_end, 'has_extension', w.has_extension) ORDER BY w.group_start), '[]'::jsonb),
            COALESCE(bool_or(NOW() BETWEEN w.entry_open AND w.group_end), FALSE)
       INTO v_windows, v_can_enter
     FROM sca.session_group_windows(v_today, p_pass.zone_id) w;
@@ -487,11 +643,20 @@ BEGIN
     WHERE v.student_id = v_student AND v.status = 'open';
 
     IF FOUND THEN
+        -- 입실할 때 들어간 묶음 (원래 묶음 시간으로 '지금 나가면 조퇴인지' 판단)
+        SELECT * INTO v_w
+        FROM sca.session_group_windows((v_open.check_in_at AT TIME ZONE 'Asia/Seoul')::DATE, v_open.zone_id) gw
+        WHERE v_open.check_in_at BETWEEN gw.entry_open AND gw.exit_close
+        ORDER BY gw.group_start LIMIT 1;
         RETURN v_base || jsonb_build_object(
             'mode', 'check_out',
             'open_visit', jsonb_build_object('id', v_open.id, 'check_in_at', v_open.check_in_at,
                                              'seat_label', v_open.seat_label,
-                                             'deadline', sca.visit_deadline(v_open.check_in_at, v_open.zone_id)));
+                                             'deadline', sca.visit_deadline(v_open.check_in_at, v_open.zone_id),
+                                             'group_name', v_w.group_name,
+                                             'core_end', v_w.core_end,
+                                             'early_leave', CASE WHEN v_w.group_key IS NULL THEN FALSE
+                                                                 ELSE sca.judge_early_leave(NOW(), v_w.core_start, v_w.core_end, v_w.group_start) END));
     END IF;
 
     IF NOT v_can_enter THEN
@@ -693,7 +858,10 @@ BEGIN
         'group_start', w.group_start,
         'group_end', w.group_end,
         'exit_close', w.exit_close,
-        'is_late', NOW() > w.group_start
+        'core_start', w.core_start,
+        'core_end', w.core_end,
+        'has_extension', w.has_extension,
+        'is_late', sca.judge_late(NOW(), w.core_start, w.core_end, w.group_end)
     );
 END;
 $$;
@@ -824,7 +992,8 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = sca, public AS $$
     ),
     win AS (
         SELECT days.w_day, zs.w_zone, w.group_key AS w_key, w.group_name AS w_name, w.session_ids AS w_sessions,
-               w.group_start AS w_start, w.group_end AS w_end, w.entry_open AS w_open, w.exit_close AS w_close
+               w.group_start AS w_start, w.group_end AS w_end, w.entry_open AS w_open, w.exit_close AS w_close,
+               w.core_start AS w_cstart, w.core_end AS w_cend
         FROM days CROSS JOIN zs
         CROSS JOIN LATERAL sca.session_group_windows(days.w_day, zs.w_zone) w
     ),
@@ -880,8 +1049,8 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = sca, public AS $$
            BOOL_AND(j.bad IS NULL),
            CASE WHEN BOOL_OR(j.bad = 'no_checkout') THEN 'no_checkout'
                 WHEN BOOL_OR(j.bad = 'out_of_window') THEN 'out_of_window' END,
-           MIN(j.v_in) > MIN(j.w_start),
-           BOOL_AND(j.bad IS NULL) AND MAX(j.v_out) < MIN(j.w_end),
+           sca.judge_late(MIN(j.v_in), MIN(j.w_cstart), MIN(j.w_cend), MIN(j.w_end)),
+           BOOL_AND(j.bad IS NULL) AND sca.judge_early_leave(MAX(j.v_out), MIN(j.w_cstart), MIN(j.w_cend), MIN(j.w_start)),
            MIN(j.v_in),
            MAX(j.v_out),
            CASE WHEN BOOL_AND(j.bad IS NULL) THEN ROUND(COALESCE(SUM(m.m_minutes), 0), 1) ELSE 0 END,

@@ -49,7 +49,7 @@ const SeatBookingMap = ({ onSelectSeat, selectedProxyUser, viewDate, onDateChang
       const [qData, eData, sData] = await Promise.all([
         supabase.from('operation_quarters').select('*'),
         supabase.from('operation_exceptions').select('*').eq('zone_id', selectedZoneId),
-        supabase.from('sessions').select('*').eq('zone_id', selectedZoneId).order('start_time', { ascending: true })
+        supabase.from('sessions').select('*').is('one_off_date', null).eq('zone_id', selectedZoneId).order('start_time', { ascending: true })
       ]);
 
       if (isMounted) {

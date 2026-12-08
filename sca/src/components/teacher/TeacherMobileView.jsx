@@ -185,7 +185,7 @@ const TeacherMobileView = ({ onLogout, currentUser }) => {
             const [qData, eData, sData] = await Promise.all([
                 supabase.from('operation_quarters').select('*').order('academic_year', { ascending: false }).order('quarter', { ascending: true }),
                 supabase.from('operation_exceptions').select('*').eq('zone_id', firstZoneId),
-                supabase.from('sessions').select('id').eq('zone_id', firstZoneId)
+                supabase.from('sessions').select('id').is('one_off_date', null).eq('zone_id', firstZoneId)
             ]);
 
             if (qData.data) setQuarters(qData.data);
@@ -265,6 +265,7 @@ const TeacherMobileView = ({ onLogout, currentUser }) => {
         const { data } = await supabase
             .from('sessions')
             .select('*')
+            .is('one_off_date', null)
             .eq('zone_id', selectedZoneId)
             .order('start_time', { ascending: true });
             

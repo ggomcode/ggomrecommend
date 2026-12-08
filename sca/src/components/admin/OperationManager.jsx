@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { supabase } from '../../lib/supabase';
+import TimePickerPopover from '../common/TimePickerPopover';
 import { 
     Calendar as CalendarIcon, 
     ChevronLeft, 
@@ -45,6 +46,10 @@ const OperationManager = ({ embedded = false, zoneId: zoneIdProp = null, session
     const [overridesMissing, setOverridesMissing] = useState(false);
     const [adjustChecks, setAdjustChecks] = useState({});    // 세션 조정 폼: 세션 id → 운영 여부
     const [savingAdjust, setSavingAdjust] = useState(false);
+    const [oneOffs, setOneOffs] = useState([]);              // 특별 세션 (그 날짜 하루만, sessions.one_off_date)
+    const [groupNames, setGroupNames] = useState({});        // 세션 묶음 id → 이름
+    const [newOneOff, setNewOneOff] = useState({ name: '', start: '21:00:00', end: '22:00:00' });
+    const [savingOneOff, setSavingOneOff] = useState(false);
     const [sessions, setSessions] = useState([]);
     const [loading, setLoading] = useState(true);
     const [savingQuarters, setSavingQuarters] = useState(false);
@@ -107,7 +112,11 @@ const OperationManager = ({ embedded = false, zoneId: zoneIdProp = null, session
         setOverridesMissing(!!oData.error);
         setOverrides(oData.error ? [] : (oData.data || []));
 
-        const loadedSessions = sData.data || [];
+        const allSessions = sData.data || [];
+        const loadedSessions = allSessions.filter(s => !s.one_off_date);   // 일반 세션만 (요일 표·세션 조정 대상)
+        setOneOffs(allSessions.filter(s => s.one_off_date));
+        const { data: gData } = await supabase.from('session_groups').select('id, name').eq('zone_id', zoneId);
+        setGroupNames(Object.fromEntries((gData || []).map(g => [g.id, g.name])));
         setSessions(loadedSessions);
 
         const existingQuarters = qData.data || [];
@@ -312,14 +321,105 @@ const OperationManager = ({ embedded = false, zoneId: zoneIdProp = null, session
         const dow = parseISO(dateStr).getDay();
         return defaults.find(d => d.day_of_week === dow)?.active_session_ids || [];
     };
+    // 운영 분기 기간 밖(방학 등)에서는 요일 기본값이 적용되지 않음 (서버 sca.day_sessions 와 같은 규칙)
+    const inQuarter = (dateStr) => quarters.some(q => q.start_date && q.end_date && dateStr >= q.start_date && dateStr <= q.end_date);
+    const baseActiveFor = (dateStr) => (inQuarter(dateStr) ? defaultActiveFor(dateStr) : []);
     const overridesOn = (dateStr) => overrides.filter(o => o.override_date === dateStr);
     const effectiveActiveFor = (dateStr) => {
-        const set = new Set(defaultActiveFor(dateStr));
+        const set = new Set(baseActiveFor(dateStr));
         overridesOn(dateStr).forEach(o => (o.is_active ? set.add(o.session_id) : set.delete(o.session_id)));
         return set;
     };
     const sessionName = (id) => sessions.find(s => s.id === id)?.name || '(삭제된 세션)';
     const fmtTime = (t) => (t ? t.slice(0, 5) : '');
+
+    // --- 특별 세션 (그 날짜 하루만) ---
+    const ATTACH_GAP_MIN = 10;   // 서버 checkin_rules.attach_gap_minutes 와 같은 값
+    const toMin = (t) => { const [h, m] = String(t || '0:0').split(':').map(Number); return h * 60 + m; };
+    const oneOffsOn = (dateStr) => oneOffs.filter(o => o.one_off_date === dateStr);
+    const isOverlap = (a, b) => toMin(a.start_time) < toMin(b.end_time) && toMin(a.end_time) > toMin(b.start_time);
+    const daySessionsFor = (dateStr) => {
+        const eff = effectiveActiveFor(dateStr);
+        return [...sessions.filter(s => eff.has(s.id)), ...oneOffsOn(dateStr)];
+    };
+    const sessionLabel = (s) => `${s.one_off_date ? '★' : ''}${s.name}(${fmtTime(s.start_time)}~${fmtTime(s.end_time)})`;
+
+    // 특별 세션이 그날 어느 묶음에 붙는지 (서버 sca.session_group_windows 와 같은 규칙)
+    const attachInfo = (dateStr, start, end) => {
+        const eff = effectiveActiveFor(dateStr);
+        const groups = new Map();
+        sessions.filter(s => eff.has(s.id)).forEach(s => {
+            const key = s.group_id ? `g${s.group_id}` : `s${s.id}`;
+            const cur = groups.get(key) || { name: s.group_id ? (groupNames[s.group_id] || s.name) : s.name, start: Infinity, end: -Infinity };
+            cur.start = Math.min(cur.start, toMin(s.start_time));
+            cur.end = Math.max(cur.end, toMin(s.end_time));
+            groups.set(key, cur);
+        });
+        const st = toMin(start), en = toMin(end);
+        const found = [...groups.values()].map(g => {
+            if (st >= g.start && en <= g.end) return { ...g, kind: 0, gap: 0 };
+            if (st >= g.end && st - g.end <= ATTACH_GAP_MIN) return { ...g, kind: 1, gap: st - g.end };
+            if (en <= g.start && g.start - en <= ATTACH_GAP_MIN) return { ...g, kind: 2, gap: g.start - en };
+            return null;
+        }).filter(Boolean).sort((a, b) => a.kind - b.kind || a.start - b.start);
+        return found[0] || null;
+    };
+    const attachLabel = (info) => !info
+        ? '단독 세션 · 이 세션만 따로 QR 입·퇴실'
+        : info.kind === 0 ? `'${info.name}' 묶음의 쉬는 시간에 포함`
+        : info.kind === 1 ? `'${info.name}' 묶음 뒤에 이어 붙음 (공백 ${info.gap}분) · QR 한 번으로 이용`
+        : `'${info.name}' 묶음 앞에 이어 붙음 (공백 ${info.gap}분) · QR 한 번으로 이용`;
+
+    const newOneOffProblem = (() => {
+        const d = newException.date;
+        if (!d) return '';
+        if (toMin(newOneOff.end) <= toMin(newOneOff.start)) return '종료 시각은 시작 시각보다 늦어야 합니다. (자정을 넘길 수 없습니다)';
+        if (exceptions.some(e => e.exception_date === d)) return '전체 휴무일에는 특별 세션을 등록할 수 없습니다.';
+        const clash = daySessionsFor(d).filter(s => isOverlap(s, { start_time: newOneOff.start, end_time: newOneOff.end }));
+        if (clash.length) return `그날 운영하는 세션과 시간이 겹칩니다: ${clash.map(sessionLabel).join(', ')}`;
+        return '';
+    })();
+
+    const countVisitsOn = async (dateStr) => {
+        const next = format(addDays(parseISO(dateStr), 1), 'yyyy-MM-dd');
+        const { count } = await supabase.from('visits')
+            .select('id', { count: 'exact', head: true })
+            .eq('zone_id', selectedZoneId)
+            .gte('check_in_at', `${dateStr}T00:00:00+09:00`)
+            .lt('check_in_at', `${next}T00:00:00+09:00`);
+        return count || 0;
+    };
+
+    const addOneOff = async () => {
+        const d = newException.date;
+        if (!d || !selectedZoneId) return;
+        if (!newOneOff.name.trim()) return alert('특별 세션 이름을 입력하세요.');
+        if (newOneOffProblem) return alert('등록할 수 없습니다.\n' + newOneOffProblem);
+        setSavingOneOff(true);
+        const { error } = await supabase.rpc('add_one_off_session', {
+            p_zone_id: selectedZoneId,
+            p_date: d,
+            p_name: newOneOff.name.trim(),
+            p_start: newOneOff.start,
+            p_end: newOneOff.end,
+            p_reason: newException.reason || null
+        });
+        setSavingOneOff(false);
+        if (error) return alert('특별 세션 등록 실패: ' + error.message);
+        setNewOneOff(prev => ({ ...prev, name: '' }));
+        fetchData(academicYear, selectedZoneId);
+    };
+
+    const deleteOneOff = async (o) => {
+        const n = await countVisitsOn(o.one_off_date);
+        const msg = n > 0
+            ? `${o.one_off_date}에 이미 입·퇴실 기록이 ${n}건 있습니다.\n특별 세션 '${o.name}'을(를) 지우면 그날 출석 계산에서 이 세션 시간이 빠집니다.\n그래도 삭제할까요?`
+            : `특별 세션 '${o.name}' (${o.one_off_date} ${fmtTime(o.start_time)}~${fmtTime(o.end_time)})을(를) 삭제할까요?`;
+        if (!window.confirm(msg)) return;
+        const { error } = await supabase.from('sessions').delete().eq('id', o.id);
+        if (error) alert('삭제 중 오류가 발생했습니다: ' + error.message);
+        fetchData(academicYear, selectedZoneId);
+    };
 
     // 날짜·종류가 바뀌면 그 날짜의 현재 상태로 체크박스를 채움
     useEffect(() => {
@@ -345,7 +445,16 @@ const OperationManager = ({ embedded = false, zoneId: zoneIdProp = null, session
         if (exceptions.some(e => e.exception_date === date)) {
             if (!window.confirm(`${date}은(는) 전체 휴무일로 등록되어 있어 세션 조정이 적용되지 않습니다. 그래도 저장할까요?`)) return;
         }
-        const base = new Set(defaultActiveFor(date));
+        // 켜 둔 세션이 그날 특별 세션과 겹치면 저장하지 않음 (서버에서도 한 번 더 막음)
+        const clash = [];
+        sessions.filter(s => adjustChecks[s.id]).forEach(s => oneOffsOn(date).forEach(o => {
+            if (isOverlap(s, o)) clash.push(`${sessionLabel(s)} ↔ ${sessionLabel(o)}`);
+        }));
+        if (clash.length) {
+            alert('그날 특별 세션과 시간이 겹쳐 저장할 수 없습니다.\n겹치는 세션의 체크를 끄거나 특별 세션을 지우세요.\n\n' + clash.join('\n'));
+            return;
+        }
+        const base = new Set(baseActiveFor(date));
         const upserts = [];
         const same = [];
         sessions.forEach(s => {
@@ -382,10 +491,20 @@ const OperationManager = ({ embedded = false, zoneId: zoneIdProp = null, session
     };
 
     const deleteAdjust = async (dateStr) => {
-        if (!window.confirm(`${dateStr}의 세션 조정을 지우고 요일 기본 설정으로 되돌릴까요?`)) return;
+        const specials = oneOffsOn(dateStr);
+        let msg = `${dateStr}의 세션 조정${specials.length ? `과 특별 세션 ${specials.length}개` : ''}를 모두 지우고 요일 기본 설정으로 되돌릴까요?`;
+        if (specials.length) {
+            const n = await countVisitsOn(dateStr);
+            if (n > 0) msg += `\n\n※ 그날 입·퇴실 기록이 ${n}건 있습니다. 특별 세션을 지우면 그날 출석 계산에서 그 시간이 빠집니다.`;
+        }
+        if (!window.confirm(msg)) return;
         const { error } = await supabase.from('session_date_overrides')
             .delete().eq('zone_id', selectedZoneId).eq('override_date', dateStr);
         if (error) alert('삭제 중 오류가 발생했습니다: ' + error.message);
+        if (specials.length) {
+            const { error: e2 } = await supabase.from('sessions').delete().in('id', specials.map(o => o.id));
+            if (e2) alert('특별 세션 삭제 중 오류가 발생했습니다: ' + e2.message);
+        }
         fetchData(academicYear, selectedZoneId);
     };
 
@@ -485,11 +604,14 @@ const OperationManager = ({ embedded = false, zoneId: zoneIdProp = null, session
                         })
                     );
                     
-                    const baseActive = defaults.find(d => d.day_of_week === dayOfWeek)?.active_session_ids || [];
+                    const baseActive = baseActiveFor(dateStr);
                     const dayOverrides = overrides.filter(o => o.override_date === dateStr);
+                    const dayOneOffs = oneOffsOn(dateStr);
                     const activeSet = effectiveActiveFor(dateStr);
-                    const isAdjusted = dayOverrides.length > 0;
-                    const isOperatingDay = (quarter || dayOverrides.some(o => o.is_active)) && !exception && activeSet.size > 0;
+                    const isAdjusted = dayOverrides.length > 0 || dayOneOffs.length > 0;
+                    const isOperatingDay = !exception && (activeSet.size > 0 || dayOneOffs.length > 0);
+                    // 특별 세션을 만든 뒤 요일 기본·세션 시간을 바꿔 겹치게 된 경우 표시
+                    const hasClash = !exception && dayOneOffs.some(o => sessions.some(s => activeSet.has(s.id) && isOverlap(s, o)));
                     const isPicked = newException.date === dateStr;
 
                     return (
@@ -502,6 +624,7 @@ const OperationManager = ({ embedded = false, zoneId: zoneIdProp = null, session
                         }${
                             !isSameMonthDate ? 'opacity-30 bg-gray-50' : 
                             exception ? 'bg-red-50/30' :
+                            hasClash ? 'bg-red-50' :
                             isAdjusted ? 'bg-amber-50' :
                             (isOperatingDay) ? 'bg-[#f0f9ff]' : 'bg-white'
                         }`}>
@@ -510,7 +633,10 @@ const OperationManager = ({ embedded = false, zoneId: zoneIdProp = null, session
                                     {format(date, 'd')}
                                 </span>
                                 <div className="flex items-center gap-1">
-                                    {isAdjusted && !exception && (
+                                    {hasClash && (
+                                        <span className="text-[8px] font-black bg-red-500 text-white px-1.5 py-0.5 rounded-full tracking-tighter" title="특별 세션과 일반 세션 시간이 겹칩니다. 이 날짜를 눌러 확인하세요.">겹침</span>
+                                    )}
+                                    {isAdjusted && !exception && !hasClash && (
                                         <span className="text-[8px] font-black bg-amber-100 text-amber-700 px-1.5 py-0.5 rounded-full tracking-tighter">조정</span>
                                     )}
                                     {quarter && (
@@ -540,6 +666,12 @@ const OperationManager = ({ embedded = false, zoneId: zoneIdProp = null, session
                                             </div>
                                         );
                                     })}
+                                    {dayOneOffs.map(o => (
+                                        <div key={o.id} className="flex justify-between items-center rounded-[2px] px-1 py-0.5 bg-amber-200/70" title={`특별 세션 ${fmtTime(o.start_time)}~${fmtTime(o.end_time)}`}>
+                                            <span className="text-[8px] font-black text-amber-900 truncate max-w-[48px]">★{o.name}</span>
+                                            <span className="text-[8px] font-black text-amber-800">{fmtTime(o.start_time)}</span>
+                                        </div>
+                                    ))}
                                 </div>
                             ) : null}
                         </div>
@@ -584,6 +716,8 @@ const OperationManager = ({ embedded = false, zoneId: zoneIdProp = null, session
                             <span className="flex items-center gap-1"><i className="w-3 h-3 rounded-sm bg-[#f0f9ff] border border-sky-100 inline-block" />운영</span>
                             <span className="flex items-center gap-1"><i className="w-3 h-3 rounded-sm bg-amber-50 border border-amber-200 inline-block" />세션 조정</span>
                             <span className="flex items-center gap-1"><i className="w-3 h-3 rounded-sm bg-red-50 border border-red-100 inline-block" />휴무</span>
+                            <span className="flex items-center gap-1"><i className="w-3 h-3 rounded-sm bg-amber-200 inline-block" />★ 특별 세션</span>
+                            <span className="flex items-center gap-1"><i className="px-1 rounded-full bg-red-500 text-white not-italic text-[8px]">겹침</i>시간 겹침 확인 필요</span>
                             <span>· 날짜를 누르면 예외 등록에 선택됩니다</span>
                         </div>
                     </div>
@@ -781,7 +915,7 @@ const OperationManager = ({ embedded = false, zoneId: zoneIdProp = null, session
                                 )}
                                 <div className="space-y-1.5">
                                     {sessions.map(s => {
-                                        const base = defaultActiveFor(newException.date).includes(s.id);
+                                        const base = baseActiveFor(newException.date).includes(s.id);
                                         const on = !!adjustChecks[s.id];
                                         const changed = on !== base;
                                         return (
@@ -799,15 +933,70 @@ const OperationManager = ({ embedded = false, zoneId: zoneIdProp = null, session
                                                     <span className="block text-[10px] font-bold text-ios-gray">{fmtTime(s.start_time)} ~ {fmtTime(s.end_time)}</span>
                                                 </span>
                                                 <span className={`text-[10px] font-black whitespace-nowrap ${changed ? 'text-amber-700' : 'text-ios-gray'}`}>
-                                                    {changed ? (on ? '그날만 추가' : '그날만 빼기') : (base ? '기본 운영' : '기본 미운영')}
+                                                    {changed ? (on ? '그날만 추가' : '그날만 빼기') : (base ? '기본 운영' : (inQuarter(newException.date) ? '기본 미운영' : '운영 기간 밖'))}
                                                 </span>
                                             </label>
                                         );
                                     })}
                                 </div>
                                 <p className="text-[10px] font-bold text-ios-gray px-1 pt-1 leading-relaxed">
-                                    시간이 다른 세션이 필요하면(예: 시험 기간 단축) '세션 관리'에서 그 세션을 따로 만들고, 여기서 그날만 켜세요. 방학 중 특별 운영도 같은 방법으로 켤 수 있습니다.
+                                    체크를 바꾼 뒤 아래 '이 날짜 세션 조정 저장'을 눌러야 반영됩니다.
                                 </p>
+
+                                {/* 그날 하루만 운영하는 특별 세션 */}
+                                <div className="mt-4 rounded-[8px] border border-amber-200 bg-amber-50/50 p-3 space-y-3">
+                                    <p className="text-[11px] font-black text-amber-900">★ 이 날짜에만 특별 세션</p>
+                                    {oneOffsOn(newException.date).length === 0 && (
+                                        <p className="text-[10px] font-bold text-ios-gray">등록된 특별 세션이 없습니다.</p>
+                                    )}
+                                    {oneOffsOn(newException.date).map(o => (
+                                        <div key={o.id} className="flex items-center gap-2 bg-white rounded-[6px] border border-amber-100 px-3 py-2">
+                                            <span className="flex-1 min-w-0">
+                                                <span className="block text-xs font-black text-[#1C1C1E] truncate">★{o.name} <span className="text-ios-gray font-bold">{fmtTime(o.start_time)} ~ {fmtTime(o.end_time)}</span></span>
+                                                <span className="block text-[10px] font-bold text-amber-800">{attachLabel(attachInfo(o.one_off_date, o.start_time, o.end_time))}</span>
+                                                {sessions.some(s => effectiveActiveFor(o.one_off_date).has(s.id) && isOverlap(s, o)) && (
+                                                    <span className="block text-[10px] font-black text-red-600">⚠ 일반 세션과 시간이 겹칩니다. 겹치는 세션을 끄거나 이 특별 세션을 지우세요.</span>
+                                                )}
+                                            </span>
+                                            <button type="button" onClick={() => deleteOneOff(o)} className="p-1.5 text-ios-gray hover:text-ios-rose" title="특별 세션 삭제">
+                                                <Trash2 className="w-3.5 h-3.5" />
+                                            </button>
+                                        </div>
+                                    ))}
+
+                                    <div className="space-y-2 pt-1">
+                                        <input
+                                            type="text"
+                                            value={newOneOff.name}
+                                            onChange={(e) => setNewOneOff(prev => ({ ...prev, name: e.target.value }))}
+                                            placeholder="특별 세션 이름 (예: 시험 대비 야간)"
+                                            className="w-full bg-white border border-amber-100 rounded-[6px] px-3 py-2.5 text-xs font-bold focus:ring-1 focus:ring-amber-400 outline-hidden"
+                                        />
+                                        <div className="flex items-center gap-2 flex-wrap">
+                                            <TimePickerPopover label="특별 세션 시작 시간" value={newOneOff.start} onChange={(v) => setNewOneOff(prev => ({ ...prev, start: v }))} />
+                                            <span className="text-xs font-black text-ios-gray">~</span>
+                                            <TimePickerPopover label="특별 세션 종료 시간" value={newOneOff.end} onChange={(v) => setNewOneOff(prev => ({ ...prev, end: v }))} />
+                                        </div>
+                                        {newOneOffProblem ? (
+                                            <p className="text-[10px] font-black text-red-600 leading-relaxed">⚠ {newOneOffProblem}</p>
+                                        ) : (
+                                            <p className="text-[10px] font-bold text-amber-800 leading-relaxed">
+                                                {attachLabel(attachInfo(newException.date, newOneOff.start, newOneOff.end))}
+                                            </p>
+                                        )}
+                                        <button
+                                            type="button"
+                                            onClick={addOneOff}
+                                            disabled={savingOneOff || !!newOneOffProblem || !newOneOff.name.trim()}
+                                            className="w-full py-2.5 bg-amber-500 text-white rounded-[6px] font-black text-[11px] flex items-center justify-center gap-1.5 hover:bg-amber-600 transition-all disabled:opacity-40"
+                                        >
+                                            <Plus className="w-3 h-3" /> 특별 세션 추가 (바로 저장)
+                                        </button>
+                                        <p className="text-[10px] font-bold text-ios-gray leading-relaxed">
+                                            그날 운영하는 세션과 1초라도 겹치면 등록되지 않습니다. 묶음 시작 전·종료 후 {ATTACH_GAP_MIN}분 이내면 그 묶음에 이어 붙어 QR 한 번으로 이용합니다. 이어 붙여도 지각·조퇴는 원래 묶음 시간으로 판단합니다.
+                                        </p>
+                                    </div>
+                                </div>
                             </div>
                         )}
 
@@ -842,7 +1031,7 @@ const OperationManager = ({ embedded = false, zoneId: zoneIdProp = null, session
                             )}
                             {[
                                 ...exceptions.map(ex => ({ type: 'closed', date: ex.exception_date, ex })),
-                                ...[...new Set(overrides.map(o => o.override_date))].map(d => ({ type: 'adjust', date: d, list: overridesOn(d) }))
+                                ...[...new Set([...overrides.map(o => o.override_date), ...oneOffs.map(o => o.one_off_date)])].map(d => ({ type: 'adjust', date: d, list: overridesOn(d) }))
                             ].sort((a, b) => a.date.localeCompare(b.date) || a.type.localeCompare(b.type)).map(item => item.type === 'closed' ? (
                                 <div key={`c-${item.ex.id}`} className="flex items-center gap-3 p-3 bg-gray-50 rounded-[6px] hover:bg-ios-rose/5 transition-all group border border-transparent hover:border-ios-rose/10">
                                     <div className="flex-1 min-w-0">
@@ -868,10 +1057,15 @@ const OperationManager = ({ embedded = false, zoneId: zoneIdProp = null, session
                                             <span className="text-[9px] font-black bg-amber-100 text-amber-700 px-1.5 py-0.5 rounded-full">세션 조정</span>
                                         </p>
                                         <p className="text-[10px] font-bold text-amber-800 truncate">
-                                            {item.list.map(o => `${o.is_active ? '+' : '−'}${sessionName(o.session_id)}`).join(', ')}
+                                            {[
+                                                ...item.list.map(o => `${o.is_active ? '+' : '−'}${sessionName(o.session_id)}`),
+                                                ...oneOffsOn(item.date).map(sessionLabel)
+                                            ].join(', ')}
                                         </p>
-                                        {item.list.find(o => o.reason) && (
-                                            <p className="text-[10px] font-bold text-ios-gray truncate">{item.list.find(o => o.reason).reason}</p>
+                                        {(item.list.find(o => o.reason)?.reason || oneOffsOn(item.date).find(o => o.one_off_reason)?.one_off_reason) && (
+                                            <p className="text-[10px] font-bold text-ios-gray truncate">
+                                                {item.list.find(o => o.reason)?.reason || oneOffsOn(item.date).find(o => o.one_off_reason)?.one_off_reason}
+                                            </p>
                                         )}
                                     </button>
                                     <button 

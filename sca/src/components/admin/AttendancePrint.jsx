@@ -57,6 +57,7 @@ const AttendancePrint = () => {
             const { data: sData } = await supabase
                 .from('sessions')
                 .select('*')
+                .is('one_off_date', null)
                 .eq('zone_id', zData[0].id)
                 .order('start_time', { ascending: true });
             if (sData) {

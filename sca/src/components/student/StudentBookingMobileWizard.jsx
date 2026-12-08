@@ -115,6 +115,7 @@ const StudentBookingMobileWizard = ({ onCancel, onSuccess, currentUser }) => {
             const [sRes, eRes, seatsRes] = await Promise.all([
                  supabase.from('sessions')
                     .select('*')
+                    .is('one_off_date', null)
                     .eq('zone_id', selectedZoneId)
                     .order('start_time'),
                  supabase.from('operation_exceptions')

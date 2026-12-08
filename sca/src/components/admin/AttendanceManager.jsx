@@ -101,6 +101,7 @@ const AttendanceManager = ({
     const { data } = await supabase
       .from('sessions')
       .select('*')
+      .is('one_off_date', null)
       .eq('zone_id', zoneId)
       .order('start_time', { ascending: true });
     

@@ -82,7 +82,7 @@ const BookingWizard = ({ selectedSeat, onComplete, targetUser, loggedInUser, ini
       if (effectiveZoneId) {
         setLoading(true);
         const [sData, qData, eData, configData] = await Promise.all([
-          supabase.from('sessions').select('*').eq('zone_id', effectiveZoneId).order('start_time', { ascending: true }),
+          supabase.from('sessions').select('*').is('one_off_date', null).eq('zone_id', effectiveZoneId).order('start_time', { ascending: true }),
           supabase.from('operation_quarters').select('*'),
           supabase.from('operation_exceptions').select('*').eq('zone_id', effectiveZoneId),
           supabase.from('configs').select('*').eq('key', `zone_op_config_${effectiveZoneId}`).maybeSingle()

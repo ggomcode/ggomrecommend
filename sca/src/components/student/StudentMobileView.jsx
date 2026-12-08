@@ -81,7 +81,7 @@ const StudentMobileView = ({ onLogout, currentUser }) => {
   }, [currentUser, currentDate]);
 
   const fetchSession = React.useCallback(async () => {
-    const { data: sessions } = await supabase.from('sessions').select('*').order('start_time', { ascending: true });
+    const { data: sessions } = await supabase.from('sessions').select('*').is('one_off_date', null).order('start_time', { ascending: true });
     if (sessions) {
       const now = new Date();
       const currentTime = format(now, 'HH:mm:00');
@@ -138,7 +138,7 @@ const StudentMobileView = ({ onLogout, currentUser }) => {
   useEffect(() => {
     const interval = setInterval(() => {
         const fetchSess = async () => {
-             const { data: sessions } = await supabase.from('sessions').select('*').order('start_time', { ascending: true });
+             const { data: sessions } = await supabase.from('sessions').select('*').is('one_off_date', null).order('start_time', { ascending: true });
              if (sessions) {
                const now = new Date();
                const currentTime = format(now, 'HH:mm:00');

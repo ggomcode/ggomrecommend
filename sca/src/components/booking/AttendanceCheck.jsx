@@ -34,7 +34,7 @@ const AttendanceCheck = ({ user, isEarlyLeaveMode = false, onSuccess }) => {
   useEffect(() => {
     const fetchAndSetActiveSession = async () => {
       setLoadingSession(true);
-      const { data: sessions } = await supabase.from('sessions').select('*');
+      const { data: sessions } = await supabase.from('sessions').select('*').is('one_off_date', null);
 
       if (sessions) {
         const active = findActiveWindowSession(sessions);
@@ -66,7 +66,7 @@ const AttendanceCheck = ({ user, isEarlyLeaveMode = false, onSuccess }) => {
       const todayStr = format(now, 'yyyy-MM-dd');
 
       // Check if user has ANY active attendance for current or next session
-      const { data: allSessions } = await supabase.from('sessions').select('*').order('start_time', { ascending: true });
+      const { data: allSessions } = await supabase.from('sessions').select('*').is('one_off_date', null).order('start_time', { ascending: true });
 
       if (allSessions) {
         const currentTime = format(now, 'HH:mm:ss');
@@ -156,7 +156,7 @@ const AttendanceCheck = ({ user, isEarlyLeaveMode = false, onSuccess }) => {
 
         let targetSession = activeSession;
         if (!targetSession) {
-          const { data: allSess } = await supabase.from('sessions').select('*').order('start_time', { ascending: true });
+          const { data: allSess } = await supabase.from('sessions').select('*').is('one_off_date', null).order('start_time', { ascending: true });
           const curTime = format(new Date(), 'HH:mm:ss');
           targetSession = allSess.find(s => s.start_time > curTime);
         }

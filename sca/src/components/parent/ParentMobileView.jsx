@@ -189,7 +189,7 @@ const ParentMobileView = ({ onLogout, currentUser }) => {
       setExceptions(exData || []);
 
       // 3. Timing/Sessions
-      const { data: allSessions } = await supabase.from('sessions').select('*').order('start_time');
+      const { data: allSessions } = await supabase.from('sessions').select('*').is('one_off_date', null).order('start_time');
       
       const now = new Date();
       const currentTime = format(now, 'HH:mm:ss');

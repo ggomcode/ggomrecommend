@@ -271,7 +271,7 @@ export default function ScanLanding({ token }) {
                             {windows.map((w) => (
                                 <div key={w.name + w.group_start} className="flex justify-between bg-gray-50 rounded-xl px-4 py-3 text-sm font-bold">
                                     <span>{w.name}</span>
-                                    <span>{hm(w.entry_open)} ~ {hm(w.group_end)}</span>
+                                    <span>{hm(w.entry_open)} ~ {hm(w.group_end)}{w.has_extension ? ' ★' : ''}</span>
                                 </div>
                             ))}
                         </div>
@@ -283,8 +283,10 @@ export default function ScanLanding({ token }) {
 
     if (phase === 'check_out') {
         const v = info.open_visit;
-        const groupEnd = v?.deadline ? Date.parse(v.deadline) - 10 * 60 * 1000 : null;
-        const early = groupEnd && now < groupEnd;
+        // 조퇴 여부는 서버가 원래 묶음 시간(특별 세션 연장 제외)으로 판단
+        const early = typeof v?.early_leave === 'boolean'
+            ? v.early_leave
+            : !!(v?.deadline && now < Date.parse(v.deadline) - 10 * 60 * 1000);
         return (
             <Shell header={header}>
                 {toast}
@@ -335,7 +337,10 @@ export default function ScanLanding({ token }) {
                     <div className="bg-gray-50 rounded-2xl p-4 space-y-2 text-sm font-bold">
                         <div className="flex justify-between"><span className="text-ios-gray">좌석</span><span className="text-base">{result.seat_label}</span></div>
                         <div className="flex justify-between"><span className="text-ios-gray">입실 시각</span><span>{hm(result.check_in_at)}{result.is_late && <span className="ml-2 text-ios-rose">지각</span>}</span></div>
-                        <div className="flex justify-between"><span className="text-ios-gray">{result.group_name}</span><span>{hm(result.group_start)} ~ {hm(result.group_end)}</span></div>
+                        <div className="flex justify-between"><span className="text-ios-gray">{result.group_name}</span><span>{hm(result.core_start || result.group_start)} ~ {hm(result.core_end || result.group_end)}</span></div>
+                        {result.has_extension && (
+                            <div className="flex justify-between text-amber-700"><span>★ 특별 세션 포함</span><span>{hm(result.group_start)} ~ {hm(result.group_end)}</span></div>
+                        )}
                     </div>
                     <p className="text-sm font-black text-ios-rose text-center bg-ios-rose/5 rounded-xl p-3">
                         나갈 때 꼭 태블릿 QR을 다시 찍어 퇴실하세요.<br />{hm(result.exit_close)}까지 퇴실하지 않으면 오늘 기록이 무효가 됩니다.

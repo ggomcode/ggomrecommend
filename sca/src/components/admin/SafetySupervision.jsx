@@ -197,7 +197,7 @@ const SafetySupervision = () => {
         const [q, e, sData] = await Promise.all([
             supabase.from('operation_quarters').select('*').eq('academic_year', academicYear).order('quarter', { ascending: true }),
             supabase.from('operation_exceptions').select('*'),
-            supabase.from('sessions').select('*').eq('zone_id', selectedZoneId).order('start_time', { ascending: true })
+            supabase.from('sessions').select('*').is('one_off_date', null).eq('zone_id', selectedZoneId).order('start_time', { ascending: true })
         ]);
         if (q.data) setQuarters(q.data);
         if (e.data) setExceptions(e.data);
