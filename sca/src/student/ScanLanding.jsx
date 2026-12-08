@@ -85,9 +85,9 @@ function BigButton({ children, onClick, disabled, icon: Icon, variant = 'dark', 
 function Header({ cafeName, zoneName, student, passLeft }) {
     return (
         <div className="bg-white px-4 py-3 flex items-center justify-between shrink-0 border-b border-gray-100">
-            <div>
-                <p className="text-lg font-black text-[#1C1C1E] leading-tight">{cafeName}</p>
-                <p className="text-[10px] font-black text-ios-amber tracking-[0.25em]">
+            <div className="inline-flex flex-col items-center">
+                <p className="text-lg font-black text-[#1C1C1E] leading-none">{cafeName}</p>
+                <p className="text-[10px] font-black text-ios-amber tracking-[0.25em] pl-[0.25em] mt-1.5 leading-none whitespace-nowrap">
                     STUDY CAFE{zoneName && zoneName !== cafeName ? ` · ${zoneName}` : ''}
                 </p>
             </div>

@@ -123,7 +123,8 @@ function StaffSeatMap({ items, visitBySeat, onSeat }) {
     if (!items.length) return <p className="text-sm font-bold text-ios-gray p-6 text-center">'공간 배치 편집'에서 좌석을 먼저 배치하세요.</p>;
     return (
         <div ref={boxRef} className="w-full overflow-auto">
-            <div className="relative" style={{ width: (b.maxX - b.minX) * scale + 16, height: (b.maxY - b.minY) * scale + 16 }}>
+            {/* 화면이 배치보다 넓으면 가운데 정렬 (좁으면 왼쪽부터 가로 스크롤) */}
+            <div className="relative mx-auto" style={{ width: (b.maxX - b.minX) * scale + 16, height: (b.maxY - b.minY) * scale + 16 }}>
                 {items.map((s) => {
                     const base = {
                         position: 'absolute', left: ((s.pos_x || 0) - b.minX) * scale + 8, top: ((s.pos_y || 0) - b.minY) * scale + 8,

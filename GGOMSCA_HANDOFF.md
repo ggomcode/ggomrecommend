@@ -170,6 +170,10 @@
     - `_scan_state`의 mode 'banned'와 strike 정보, `check_in`·`staff_check_in` 차단, `student_overview`의 strike
   - 화면: ScanLanding(banned 화면, 좌석 선택 경고, 입실 완료 시 현재 횟수), StudentPortal 홈 배너, LivePresence 스트라이크 탭(제한 해제 버튼)
   - 학생용·교사용 안내문(Claude Docs)에도 규칙을 추가했습니다.
+- **사용자 안내서:** `sca/docs/MANUAL_STUDENT.md`(학생·학부모), `sca/docs/MANUAL_TEACHER.md`(감독 교사)
+  - `sca/` 안에 있어서 pogok 복사에도 같이 따라갑니다.
+  - 같은 내용의 Claude Docs 문서가 '청람재 이용 안내 (학생용)', '청람재 감독 교사 안내'로 있습니다(사용자 계정).
+  - 기능이 바뀌면 두 곳 모두 고칩니다.
 - [ ] G: 마무리 (진행 중: 커밋 → 배포 → pogok 카페 이름 → 운영 전 점검 → 시험 기록 정리 SQL → 실제 태블릿 등록·화면 고정 → 노트북 키오스크 정리 → 학생·교사 안내문(선택))
   - pogok 사이트에서 카페 이름 '청람재' 입력
   - 실제 태블릿을 배포 주소로 키오스크 등록 (등록은 주소별이라, 개발용 노트북에서는 등록 해제)
