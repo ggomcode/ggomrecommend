@@ -1,603 +1,412 @@
-import React, { useState, useEffect } from 'react';
-import { supabase } from '../../lib/supabase';
-import { Printer, Calendar, Users, Clock, CheckCircle2, ChevronRight, FileText, Download, Check } from 'lucide-react';
-import { format, startOfWeek, endOfWeek, eachDayOfInterval, addDays, isSameDay, getWeek, startOfMonth, startOfQuarter, endOfQuarter, eachWeekOfInterval, isWithinInterval } from 'date-fns';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { Printer, RefreshCw, FileText, ListChecks } from 'lucide-react';
+import { format, startOfWeek, endOfWeek, startOfMonth, endOfMonth } from 'date-fns';
 import { ko } from 'date-fns/locale';
+import { supabase } from '../../lib/supabase';
+import { fetchSchoolInfoRow, getCachedBranding } from '../../lib/branding';
 
-const AttendancePrint = () => {
-    const [loading, setLoading] = useState(true);
-    const [quarters, setQuarters] = useState([]);
-    const [selectedQuarter, setSelectedQuarter] = useState(null);
-    const [weeks, setWeeks] = useState([]);
-    const [selectedWeeks, setSelectedWeeks] = useState([]);
-    const [sessions, setSessions] = useState([]);
-    const [selectedSessions, setSelectedSessions] = useState([]);
-    const [selectedGrades, setSelectedGrades] = useState([1, 2, 3]);
-    
-    const [isPrinting, setIsPrinting] = useState(false);
-    const [printData, setPrintData] = useState([]);
+// ────────────────────────────────────────────────────────────────
+// 출석부 출력 (QR 입·퇴실 기록 기준)
+//  ① 날짜별 출석부: 그날 세션 묶음마다 학생·좌석·입실·퇴실·판정·공부 시간 + 감독 교사 서명
+//  ② 기간 요약표: 학생별 이용일·공부 시간·지각·조퇴·무효 (학년별 쪽 나눔)
+//  · 지난 날짜는 확정 기록, 오늘은 실시간 계산
+//  · 화면에서 미리 보고 [인쇄] → 인쇄용 내용만 따로 출력 (A4 세로)
+// ────────────────────────────────────────────────────────────────
+const todayStr = () => format(new Date(), 'yyyy-MM-dd');
+const hm = (iso) => (iso ? format(new Date(iso), 'HH:mm') : '');
+const minText = (m) => {
+    const v = Math.round(Number(m) || 0);
+    if (v <= 0) return '-';
+    const h = Math.floor(v / 60);
+    return h ? `${h}시간${v % 60 ? ` ${v % 60}분` : ''}` : `${v}분`;
+};
+const judge = (r) => {
+    if (!r.last_check_out && !r.invalid_reason) return '재실 중';
+    if (!r.is_valid) return r.invalid_reason === 'out_of_window' ? '무효(시간 밖)' : '무효(퇴실 누락)';
+    const marks = [r.is_late && '지각', r.is_early_leave && '조퇴'].filter(Boolean);
+    return marks.length ? `출석·${marks.join('·')}` : '출석';
+};
+const sortByCode = (a, b) => String(a.student_code || '').localeCompare(String(b.student_code || ''), 'ko', { numeric: true });
+const schoolYearOf = (d = new Date()) => (d.getMonth() + 1 >= 3 ? d.getFullYear() : d.getFullYear() - 1);
+
+async function fetchAll(build) {
+    const out = [];
+    for (let from = 0; from < 100000; from += 1000) {
+        const { data, error } = await build().range(from, from + 999);
+        if (error) throw error;
+        out.push(...(data || []));
+        if (!data || data.length < 1000) break;
+    }
+    return out;
+}
+
+// 인쇄용 스타일: 인쇄할 때는 앱 화면(#root)을 숨기고 인쇄 영역만 보여 줌
+const PRINT_CSS = `
+.sca-print-portal { display: none; }
+@media print {
+  @page { size: A4 portrait; margin: 12mm 10mm; }
+  body > #root { display: none !important; }
+  .sca-print-portal { display: block !important; font-family: 'Pretendard', -apple-system, sans-serif; color: #000; }
+  .sca-print-page { page-break-after: always; break-after: page; }
+  .sca-print-page:last-child { page-break-after: auto; break-after: auto; }
+  .sca-print-portal table { width: 100%; border-collapse: collapse; font-size: 9.5pt; }
+  .sca-print-portal th, .sca-print-portal td { border: 1px solid #000; padding: 3px 4px; text-align: center; }
+  .sca-print-portal th { background: #eee !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .sca-print-portal tr { page-break-inside: avoid; }
+}
+`;
+
+function SheetHeader({ title, right, sub }) {
+    return (
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', borderBottom: '2px solid #000', paddingBottom: 4, marginBottom: 8 }}>
+            <div>
+                <div style={{ fontSize: '18pt', fontWeight: 900, letterSpacing: '0.2em' }}>{title}</div>
+                {sub && <div style={{ fontSize: '9pt', marginTop: 2 }}>{sub}</div>}
+            </div>
+            <div style={{ fontSize: '9pt', textAlign: 'right' }}>{right}</div>
+        </div>
+    );
+}
+
+export default function AttendancePrint() {
+    const [mode, setMode] = useState('daily');          // daily / summary
+    const [zones, setZones] = useState([]);
+    const [zoneId, setZoneId] = useState(null);
+    const [schoolName, setSchoolName] = useState('');
+    const [date, setDate] = useState(todayStr());
+    const [grade, setGrade] = useState('all');
+    const [showSeat, setShowSeat] = useState(true);
+    const [preset, setPreset] = useState('month');
+    const [custom, setCustom] = useState({ from: format(startOfMonth(new Date()), 'yyyy-MM-dd'), to: todayStr() });
+    const [periods, setPeriods] = useState([]);
+    const [rows, setRows] = useState([]);
+    const [seats, setSeats] = useState({});             // student_id → 좌석
+    const [supervisors, setSupervisors] = useState([]);
+    const [loading, setLoading] = useState(false);
+    const [error, setError] = useState('');
+    const cafeName = getCachedBranding().cafeName;
 
     useEffect(() => {
-        fetchInitialData();
+        supabase.from('zones').select('id, name').eq('is_active', true).order('created_at', { ascending: true })
+            .then(({ data }) => {
+                setZones(data || []);
+                const saved = Number(sessionStorage.getItem('scaSelectedZoneId'));
+                setZoneId((data || []).some((z) => z.id === saved) ? saved : data?.[0]?.id ?? null);
+            });
+        fetchSchoolInfoRow().then(({ data }) => setSchoolName(data?.value?.name || data?.value?.name_en || '')).catch(() => {});
+        supabase.from('operation_quarters').select('quarter, start_date, end_date, semester').eq('academic_year', schoolYearOf())
+            .then(({ data }) => setPeriods(data || []));
+        supabase.rpc('refresh_attendance');   // 밀린 날짜 자동 확정
     }, []);
 
-    const fetchInitialData = async () => {
+    // 요약표 기간
+    const range = useMemo(() => {
+        const now = new Date();
+        if (preset === 'week') return { from: format(startOfWeek(now, { weekStartsOn: 1 }), 'yyyy-MM-dd'), to: format(endOfWeek(now, { weekStartsOn: 1 }), 'yyyy-MM-dd') };
+        if (preset === 'month') return { from: format(startOfMonth(now), 'yyyy-MM-dd'), to: format(endOfMonth(now), 'yyyy-MM-dd') };
+        if (preset === 'semester') {
+            const semOf = (p) => p.semester ?? (p.quarter <= 2 ? 1 : 2);
+            const t = todayStr();
+            const cur = periods.find((p) => p.start_date && p.end_date && p.start_date <= t && p.end_date >= t)
+                || [...periods].filter((p) => p.start_date && p.start_date <= t).sort((a, b) => b.start_date.localeCompare(a.start_date))[0];
+            if (cur) {
+                const ps = periods.filter((p) => p.start_date && semOf(p) === semOf(cur));
+                return { from: ps.map((p) => p.start_date).sort()[0], to: ps.map((p) => p.end_date).sort().slice(-1)[0], label: `${semOf(cur)}학기` };
+            }
+        }
+        return { from: custom.from, to: custom.to };
+    }, [preset, periods, custom]);
+
+    const load = useCallback(async () => {
+        if (!zoneId) return;
         setLoading(true);
-        // Fetch Quarters - Sorted by year and quarter ascending
-        const { data: qData } = await supabase
-            .from('operation_quarters')
-            .select('*')
-            .order('academic_year', { ascending: true })
-            .order('quarter', { ascending: true });
-        
-        if (qData && qData.length > 0) {
-            setQuarters(qData);
-            
-            // Default: Find the quarter closest to today
-            const todayStr = format(new Date(), 'yyyy-MM-dd');
-            let defaultQ = qData.find(q => todayStr >= q.start_date && todayStr <= q.end_date);
-            
-            if (!defaultQ) {
-                // If not within any quarter, pick the one with the closest start_date or the latest one?
-                // User said "closest to today". Let's calculate distance.
-                const today = new Date();
-                defaultQ = qData.reduce((prev, curr) => {
-                    const prevDist = Math.abs(new Date(prev.start_date) - today);
-                    const currDist = Math.abs(new Date(curr.start_date) - today);
-                    return currDist < prevDist ? curr : prev;
-                });
-            }
-            
-            if (defaultQ) handleQuarterChange(defaultQ);
-        }
-
-        // Fetch Sessions (Default from first zone)
-        const { data: zData } = await supabase.from('zones').select('id').limit(1);
-        if (zData && zData.length > 0) {
-            const { data: sData } = await supabase
-                .from('sessions')
-                .select('*')
-                .is('one_off_date', null)
-                .eq('zone_id', zData[0].id)
-                .order('start_time', { ascending: true });
-            if (sData) {
-                setSessions(sData);
-                setSelectedSessions(sData.map(s => s.id));
-            }
-        }
-        setLoading(false);
-    };
-
-    const handleQuarterChange = (quarter) => {
-        setSelectedQuarter(quarter);
-        
-        // Calculate weeks in quarter
-        const startDate = new Date(quarter.start_date);
-        const endDate = new Date(quarter.end_date);
-        
-        const quarterWeeks = eachWeekOfInterval({
-            start: startDate,
-            end: endDate
-        }, { weekStartsOn: 1 }); // Start from Monday
-
-        const weekItems = quarterWeeks.map((weekStart, index) => {
-            let weekEnd = endOfWeek(weekStart, { weekStartsOn: 1 });
-            
-            // Clamp dates to quarter boundaries
-            const clampedStart = weekStart < startDate ? startDate : weekStart;
-            const clampedEnd = weekEnd > endDate ? endDate : weekEnd;
-            
-            return {
-                id: index + 1,
-                start: clampedStart,
-                end: clampedEnd,
-                label: `${index + 1}주차 (${format(clampedStart, 'MM/dd(eee)', { locale: ko })} - ${format(clampedEnd, 'MM/dd(eee)', { locale: ko })})`
-            };
-        });
-
-        setWeeks(weekItems);
-        setSelectedWeeks(weekItems.map(w => w.id));
-    };
-
-    const toggleWeek = (weekId) => {
-        setSelectedWeeks(prev => 
-            prev.includes(weekId) ? prev.filter(id => id !== weekId) : [...prev, weekId]
-        );
-    };
-
-    const toggleGrade = (grade) => {
-        setSelectedGrades(prev => 
-            prev.includes(grade) ? prev.filter(g => g !== grade) : [...prev, grade]
-        );
-    };
-
-    const toggleSession = (sessionId) => {
-        setSelectedSessions(prev => 
-            prev.includes(sessionId) ? prev.filter(id => id !== sessionId) : [...prev, sessionId]
-        );
-    };
-
-    const handlePrint = async () => {
-        if (selectedWeeks.length === 0 || selectedGrades.length === 0 || selectedSessions.length === 0) {
-            alert('출력할 주차, 학년, 세션을 최소 하나씩 선택해주세요.');
-            return;
-        }
-
-        setIsPrinting(true);
-        
+        setError('');
         try {
-            // 1. Fetch Students
-            const { data: students } = await supabase
-                .from('profiles_student')
-                .select('*')
-                .order('grade', { ascending: true })
-                .order('class_number', { ascending: true })
-                .order('student_number', { ascending: true });
-
-            if (!students || students.length === 0) {
-                alert('해당하는 학생 정보가 없습니다.');
-                setIsPrinting(false);
-                return;
+            const t = todayStr();
+            const from = mode === 'daily' ? date : range.from;
+            const to = mode === 'daily' ? date : range.to;
+            if (!from || !to || from > to) { setRows([]); return; }
+            const past = from < t ? await fetchAll(() => supabase.from('attendance_daily').select('*')
+                .eq('zone_id', zoneId).gte('report_date', from).lte('report_date', to < t ? to : t).lt('report_date', t)) : [];
+            let live = [];
+            if (t >= from && t <= to) {
+                const { data, error: e } = await supabase.rpc('attendance_report', { p_from: t, p_to: t, p_zone_id: zoneId });
+                if (e) throw e;
+                live = mode === 'daily' ? (data || []) : (data || []).filter((r) => r.last_check_out);   // 요약표: 퇴실한 학생만
             }
+            setRows([...past, ...live]);
 
-            // 2. Prepare Data for Each Selected Week and Grade Combination
-            const fullPrintData = [];
-            
-            for (const weekId of selectedWeeks) {
-                const week = weeks.find(w => w.id === weekId);
-                const startDateStr = format(week.start, 'yyyy-MM-dd');
-                const endDateStr = format(week.end, 'yyyy-MM-dd');
-
-                // Fetch ALL bookings for all selected grades for this week at once (perf optimization)
-                const { data: allBookings } = await supabase
-                    .from('bookings')
-                    .select(`
-                        *,
-                        attendance(*)
-                    `)
-                    .gte('date', startDateStr)
-                    .lte('date', endDateStr)
-                    .in('session_id', selectedSessions);
-
-                const weekDays = eachDayOfInterval({ start: week.start, end: week.end });
-                
-                // Identify which days have actual bookings
-                const datesWithBookings = new Set((allBookings || []).map(b => b.date));
-                
-                // Keep the day if it's a weekday OR if it has a booking (handles weekend operations)
-                const businessDays = weekDays.filter(d => {
-                    const isWeekend = [0, 6].includes(d.getDay());
-                    const dateStr = format(d, 'yyyy-MM-dd');
-                    return !isWeekend || datesWithBookings.has(dateStr);
+            if (mode === 'daily') {
+                // 좌석 (그날 처음 앉은 좌석)
+                const vis = await fetchAll(() => supabase.from('visits')
+                    .select('student_id, check_in_at, seat:seats(display_number, seat_number)')
+                    .eq('zone_id', zoneId).neq('status', 'void')
+                    .gte('check_in_at', `${date}T00:00:00+09:00`).lte('check_in_at', `${date}T23:59:59+09:00`)
+                    .order('check_in_at', { ascending: true }));
+                const m = {};
+                vis.forEach((v) => {
+                    const label = v.seat?.display_number || v.seat?.seat_number || '';
+                    if (!label) return;
+                    m[v.student_id] = m[v.student_id] ? (m[v.student_id].includes(label) ? m[v.student_id] : `${m[v.student_id]}→${label}`) : label;
                 });
-
-                // Now loop through each grade to separate into different pages
-                for (const grade of selectedGrades.sort()) {
-                    const gradeStudents = students.filter(s => s.grade === grade);
-                    
-                    if (gradeStudents.length === 0) continue;
-
-                    // Filter bookings for students of this specific grade
-                    const gradeStudentIds = gradeStudents.map(s => s.id);
-                    const gradeBookings = (allBookings || []).filter(b => gradeStudentIds.includes(b.student_id));
-
-                    fullPrintData.push({
-                        weekInfo: week,
-                        grade: grade,
-                        students: gradeStudents,
-                        bookings: gradeBookings,
-                        businessDays: businessDays,
-                        sessions: sessions.filter(s => selectedSessions.includes(s.id))
-                    });
-                }
+                setSeats(m);
+                const { data: sup } = await supabase.from('supervision_assignments').select('*').eq('date', date);
+                setSupervisors(sup || []);
             }
-
-            setPrintData(fullPrintData);
-            
-            // Trigger Print after a short delay for rendering
-            setTimeout(() => {
-                window.print();
-                setIsPrinting(false);
-            }, 1000);
-
-        } catch (error) {
-            console.error('Print error:', error);
-            alert('인쇄 데이터를 불러오는 중 오류가 발생했습니다.');
-            setIsPrinting(false);
+        } catch (e) {
+            setError(e.message || String(e));
+        } finally {
+            setLoading(false);
         }
-    };
+    }, [zoneId, mode, date, range]);
 
-    if (loading) return (
-        <div className="h-full flex flex-col items-center justify-center gap-4 bg-white/50 backdrop-blur-xs">
-            <div className="w-10 h-10 border-4 border-ios-indigo border-t-transparent rounded-full animate-spin"></div>
-            <p className="text-[13px] font-black text-ios-gray animate-pulse">출석부 시스템 초기화 중...</p>
+    useEffect(() => { load(); }, [load]);
+
+    const filtered = useMemo(() => (grade === 'all' ? rows : rows.filter((r) => String(r.grade) === grade)), [rows, grade]);
+
+    // ① 날짜별: 묶음별로 나눔
+    const groups = useMemo(() => {
+        const by = {};
+        filtered.forEach((r) => {
+            const k = r.group_key || r.group_name;
+            (by[k] = by[k] || { key: k, name: r.group_name, start: r.core_start || r.group_start, end: r.core_end || r.group_end, rows: [] }).rows.push(r);
+        });
+        return Object.values(by).sort((a, b) => String(a.start).localeCompare(String(b.start)))
+            .map((g) => ({ ...g, rows: [...g.rows].sort(sortByCode) }));
+    }, [filtered]);
+
+    // ② 요약: 학생별 → 학년별
+    const summary = useMemo(() => {
+        const by = {};
+        filtered.forEach((r) => {
+            const s = (by[r.student_id] = by[r.student_id] || {
+                id: r.student_id, name: r.student_name, code: r.student_code, grade: r.grade, cls: r.class_number, no: r.student_number,
+                days: new Set(), minutes: 0, late: 0, early: 0, invalid: 0, valid: 0,
+            });
+            if (r.is_valid) { s.valid += 1; s.days.add(r.report_date); s.minutes += Number(r.study_minutes || 0); } else s.invalid += 1;
+            if (r.is_late) s.late += 1;
+            if (r.is_early_leave) s.early += 1;
+        });
+        const list = Object.values(by).map((s) => ({ ...s, student_code: s.code, dayCount: s.days.size })).sort(sortByCode);
+        const grades = [...new Set(list.map((s) => s.grade || 0))].sort();
+        return grades.map((g) => ({ grade: g, students: list.filter((s) => (s.grade || 0) === g) }));
+    }, [filtered]);
+
+    const zoneName = zones.find((z) => z.id === zoneId)?.name || '';
+    const dateLabel = date ? format(new Date(`${date}T00:00:00`), 'yyyy년 M월 d일 (EEE)', { locale: ko }) : '';
+    const gradeLabel = grade === 'all' ? '전체 학년' : `${grade}학년`;
+
+    // ── 출석부 본문 (화면 미리 보기와 인쇄에서 같이 사용) ──
+    const DailySheet = () => (
+        <div className="sca-print-page">
+            <SheetHeader title="출 석 부" sub={`${schoolName} ${cafeName} · ${zoneName} · ${gradeLabel}`} right={<><b>{dateLabel}</b><br />출력 {format(new Date(), 'yyyy-MM-dd HH:mm')}</>} />
+            {groups.length === 0 ? (
+                <p style={{ fontSize: '10pt', padding: '20px 0' }}>이 날 출결 기록이 없습니다.</p>
+            ) : groups.map((g) => (
+                <div key={g.key} style={{ marginBottom: 12 }}>
+                    <div style={{ fontSize: '10.5pt', fontWeight: 800, margin: '6px 0 4px' }}>
+                        ■ {g.name} ({hm(g.start)}~{hm(g.end)}) · {g.rows.length}명
+                    </div>
+                    <table>
+                        <thead>
+                            <tr>
+                                <th style={{ width: '6%' }}>번호</th>
+                                <th style={{ width: '10%' }}>학번</th>
+                                <th style={{ width: '13%' }}>이름</th>
+                                {showSeat && <th style={{ width: '9%' }}>좌석</th>}
+                                <th style={{ width: '9%' }}>입실</th>
+                                <th style={{ width: '9%' }}>퇴실</th>
+                                <th>판정</th>
+                                <th style={{ width: '13%' }}>공부 시간</th>
+                                <th style={{ width: '7%' }}>비고</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {g.rows.map((r, i) => (
+                                <tr key={r.student_id}>
+                                    <td>{i + 1}</td>
+                                    <td>{r.student_code}</td>
+                                    <td style={{ fontWeight: 700 }}>{r.student_name}</td>
+                                    {showSeat && <td>{seats[r.student_id] || ''}</td>}
+                                    <td>{hm(r.first_check_in)}</td>
+                                    <td>{r.last_check_out ? hm(r.last_check_out) : ''}</td>
+                                    <td style={{ fontWeight: r.is_valid ? 400 : 800 }}>{judge(r)}{r.visit_count > 1 ? ` (외출 ${r.visit_count - 1})` : ''}</td>
+                                    <td>{r.last_check_out && r.is_valid ? minText(r.study_minutes) : ''}</td>
+                                    <td>{r.has_manual ? '수동' : ''}</td>
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+                </div>
+            ))}
+            {/* 감독 교사 확인 */}
+            <table style={{ marginTop: 14 }}>
+                <tbody>
+                    <tr>
+                        <th style={{ width: '16%' }}>감독 교사</th>
+                        {(supervisors.length ? supervisors : [{}, {}]).map((s, i) => (
+                            <td key={i} style={{ height: 46 }}>
+                                <div style={{ fontSize: '9.5pt', fontWeight: 700 }}>{s.supervisor_name ? `${s.supervisor_name} 선생님` : ''}</div>
+                                {s.signature_url && <img src={s.signature_url} alt="서명" style={{ maxHeight: 30, margin: '2px auto 0' }} />}
+                                {!s.signature_url && <div style={{ fontSize: '8pt', color: '#666' }}>(서명)</div>}
+                            </td>
+                        ))}
+                    </tr>
+                </tbody>
+            </table>
+            <p style={{ fontSize: '8pt', marginTop: 6 }}>
+                ※ 출석: 입·퇴실 QR을 모두 시간 안에 찍음 / 지각·조퇴: 세션 묶음 시작 뒤 입실·끝나기 전 퇴실 / 무효: 퇴실 누락 또는 허용 시간 밖 입·퇴실 / 수동: 교사가 처리한 기록
+                {date >= todayStr() ? ' / 오늘 기록은 출력 시각 기준이며 확정 전입니다.' : ''}
+            </p>
         </div>
     );
+
+    const SummarySheet = () => (
+        <>
+            {summary.length === 0 && (
+                <div className="sca-print-page">
+                    <SheetHeader title="출결 요약표" sub={`${schoolName} ${cafeName} · ${zoneName}`} right={`${range.from} ~ ${range.to}`} />
+                    <p style={{ fontSize: '10pt', padding: '20px 0' }}>이 기간에 출결 기록이 없습니다.</p>
+                </div>
+            )}
+            {summary.map((sec) => (
+                <div key={sec.grade} className="sca-print-page">
+                    <SheetHeader title="출결 요약표"
+                        sub={`${schoolName} ${cafeName} · ${zoneName} · ${sec.grade ? `${sec.grade}학년` : '학년 미상'} ${sec.students.length}명`}
+                        right={<><b>{range.from} ~ {range.to}</b>{range.label ? ` (${range.label})` : ''}<br />출력 {format(new Date(), 'yyyy-MM-dd HH:mm')}</>} />
+                    <table>
+                        <thead>
+                            <tr>
+                                <th style={{ width: '6%' }}>번호</th>
+                                <th style={{ width: '10%' }}>학번</th>
+                                <th style={{ width: '13%' }}>이름</th>
+                                <th>이용일</th>
+                                <th>공부 시간</th>
+                                <th>하루 평균</th>
+                                <th>지각</th>
+                                <th>조퇴</th>
+                                <th>무효</th>
+                                <th style={{ width: '14%' }}>확인</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {sec.students.map((s, i) => (
+                                <tr key={s.id}>
+                                    <td>{i + 1}</td>
+                                    <td>{s.code}</td>
+                                    <td style={{ fontWeight: 700 }}>{s.name}</td>
+                                    <td>{s.dayCount}일</td>
+                                    <td>{minText(s.minutes)}</td>
+                                    <td>{s.dayCount ? minText(s.minutes / s.dayCount) : '-'}</td>
+                                    <td>{s.late || ''}</td>
+                                    <td>{s.early || ''}</td>
+                                    <td>{s.invalid || ''}</td>
+                                    <td />
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+                    <p style={{ fontSize: '8pt', marginTop: 6 }}>
+                        ※ 이용일·공부 시간은 유효한 출결만 셉니다. 공부 시간은 세션 시간 안에서만, 쉬는 시간을 빼고 계산합니다. 지난 날짜는 확정 기록, 오늘은 퇴실한 학생만 포함합니다.
+                    </p>
+                </div>
+            ))}
+        </>
+    );
+
+    const presets = [{ id: 'week', label: '이번 주' }, { id: 'month', label: '이번 달' }, { id: 'semester', label: '이번 학기' }, { id: 'custom', label: '기간 직접' }];
+    const nothing = mode === 'daily' ? groups.length === 0 : summary.length === 0;
 
     return (
-        <div className="h-full flex flex-col bg-[#F2F2F7]">
-            {/* Control Panel (Hide during print) */}
-            <div className="flex-1 overflow-y-auto p-8 pt-6 hide-on-print">
-                <div className="max-w-4xl mx-auto space-y-8">
-                    {/* Header */}
-                    <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-4">
-                            <div className="w-12 h-12 rounded-2xl bg-[#1C1C1E] flex items-center justify-center shadow-lg shadow-black/10">
-                                <Printer className="w-6 h-6 text-white" />
-                            </div>
-                            <div>
-                                <h2 className="text-2xl font-black text-[#1C1C1E] tracking-tight">분기별 출석부 출력</h2>
-                                <p className="text-sm font-bold text-ios-gray">주차 및 학년별 맞춤 출석부 PDF 생성을 지원합니다.</p>
-                            </div>
-                        </div>
-                        <button 
-                            onClick={handlePrint}
-                            disabled={isPrinting}
-                            className="bg-ios-indigo text-white px-8 py-4 rounded-2xl font-black text-[15px] shadow-lg shadow-ios-indigo/20 hover:scale-[1.02] active:scale-95 transition-all flex items-center gap-3 disabled:opacity-50"
-                        >
-                            {isPrinting ? (
-                                <>
-                                    <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin"></div>
-                                    데이터 처리 중
-                                </>
-                            ) : (
-                                <>
-                                    <Download className="w-5 h-5" />
-                                    PDF 생성 및 인쇄
-                                </>
-                            )}
+        <div className="bg-white rounded-t-[6px] h-full overflow-y-auto animate-spring-up">
+            <style>{PRINT_CSS}</style>
+            <div className="p-6 md:p-8 space-y-5 max-w-5xl mx-auto">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                        <h2 className="text-2xl font-black text-[#1C1C1E] tracking-tight">출석부 출력</h2>
+                        <p className="text-sm font-bold text-ios-gray">QR 입·퇴실 기록으로 출석부와 요약표를 출력합니다. 아래 미리 보기를 확인한 뒤 인쇄하세요.</p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                        <button onClick={load} className="p-2 rounded-lg border border-gray-200 hover:bg-gray-50" title="새로고침">
+                            <RefreshCw className={`w-4 h-4 text-ios-gray ${loading ? 'animate-spin' : ''}`} />
+                        </button>
+                        <button onClick={() => window.print()} disabled={loading || nothing}
+                            className="flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-black text-white bg-[#1C1C1E] disabled:opacity-40">
+                            <Printer className="w-4 h-4" /> 인쇄
                         </button>
                     </div>
-
-                    <div className="space-y-8">
-                        {/* Row 1: Quarter & Week Selection (Equal Height) */}
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-                            {/* 1. Quarter Selection */}
-                            <div className="bg-white rounded-[24px] p-6 shadow-xs border border-gray-100 flex flex-col h-full">
-                                <div className="flex items-center gap-2 mb-6">
-                                    <Calendar className="w-4 h-4 text-ios-indigo" />
-                                    <h3 className="text-sm font-black text-[#1C1C1E] uppercase tracking-wider">분기 선택</h3>
-                                </div>
-                                <div className="space-y-2 flex-1 overflow-y-auto pr-2 custom-scrollbar max-h-[300px]">
-                                    {quarters.map(q => (
-                                        <button
-                                            key={q.id}
-                                            onClick={() => handleQuarterChange(q)}
-                                            className={`w-full text-left p-4 rounded-xl border-2 transition-all flex items-center justify-between group ${
-                                                selectedQuarter?.id === q.id 
-                                                    ? 'bg-ios-indigo/5 border-ios-indigo text-ios-indigo' 
-                                                    : 'bg-white border-gray-50 text-ios-gray hover:border-gray-200'
-                                            }`}
-                                        >
-                                            <div>
-                                                <p className="text-[13px] font-black">{q.quarter_name} ({q.academic_year}학년도)</p>
-                                                <p className="text-[11px] opacity-70 mt-0.5">
-                                                    {format(new Date(q.start_date), 'yyyy-MM-dd(eee)', { locale: ko })} ~ {format(new Date(q.end_date), 'yyyy-MM-dd(eee)', { locale: ko })}
-                                                </p>
-                                            </div>
-                                            {selectedQuarter?.id === q.id && <CheckCircle2 className="w-5 h-5" />}
-                                        </button>
-                                    ))}
-                                </div>
-                            </div>
-
-                             {/* 2. Week Selection */}
-                            <div className="bg-white rounded-[24px] p-6 shadow-xs border border-gray-100 flex flex-col h-full">
-                                <div className="flex items-center justify-between mb-6">
-                                    <div className="flex items-center gap-2">
-                                        <FileText className="w-4 h-4 text-ios-indigo" />
-                                        <h3 className="text-sm font-black text-[#1C1C1E] uppercase tracking-wider">출력 주차 선택</h3>
-                                    </div>
-                                    <div className="flex gap-2">
-                                        <button 
-                                            onClick={() => setSelectedWeeks(weeks.map(w => w.id))}
-                                            className="text-[11px] font-black text-ios-indigo hover:underline"
-                                        >
-                                            전체
-                                        </button>
-                                        <span className="text-gray-200">|</span>
-                                        <button 
-                                            onClick={() => setSelectedWeeks([])}
-                                            className="text-[11px] font-black text-ios-rose hover:underline"
-                                        >
-                                            해제
-                                        </button>
-                                    </div>
-                                </div>
-                                <div className="grid grid-cols-2 gap-3 flex-1 overflow-y-auto pr-2 custom-scrollbar max-h-[300px]">
-                                    {weeks.map(w => (
-                                        <button
-                                            key={w.id}
-                                            onClick={() => toggleWeek(w.id)}
-                                            className={`relative p-4 rounded-2xl border-2 transition-all group ${
-                                                selectedWeeks.includes(w.id)
-                                                    ? 'bg-ios-indigo/5 border-ios-indigo'
-                                                    : 'bg-white border-gray-100 hover:border-gray-200'
-                                            }`}
-                                        >
-                                            <p className={`text-[13px] font-black ${selectedWeeks.includes(w.id) ? 'text-ios-indigo' : 'text-[#1C1C1E]'}`}>{w.id}주차</p>
-                                            <p className="text-[10px] text-ios-gray font-bold mt-1">
-                                                {format(w.start, 'MM/dd(eee)', { locale: ko })} - {format(w.end, 'MM/dd(eee)', { locale: ko })}
-                                            </p>
-                                            {selectedWeeks.includes(w.id) && (
-                                                <div className="absolute top-2 right-2 flex items-center justify-center w-5 h-5 rounded-full bg-ios-indigo text-white shadow-xs scale-110">
-                                                    <Check className="w-3 h-3" strokeWidth={4} />
-                                                </div>
-                                            )}
-                                        </button>
-                                    ))}
-                                </div>
-                            </div>
-                        </div>
-
-                        {/* Row 2: Grade & Session Selection */}
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-8 items-start">
-                            {/* 3. Grade Filter */}
-                            <div className="bg-white rounded-[24px] p-6 shadow-xs border border-gray-100">
-                                <div className="flex items-center gap-2 mb-6">
-                                    <Users className="w-4 h-4 text-ios-indigo" />
-                                    <h3 className="text-sm font-black text-[#1C1C1E] uppercase tracking-wider">학년 필터</h3>
-                                </div>
-                                <div className="flex gap-3">
-                                    {[1, 2, 3].map(grade => (
-                                        <button
-                                            key={grade}
-                                            onClick={() => toggleGrade(grade)}
-                                            className={`flex-1 py-3 px-4 rounded-xl font-black text-[13px] transition-all border-2 flex items-center justify-between gap-2 ${
-                                                selectedGrades.includes(grade)
-                                                    ? 'bg-ios-indigo text-white border-ios-indigo shadow-md shadow-ios-indigo/20'
-                                                    : 'bg-white text-ios-gray border-gray-100'
-                                            }`}
-                                        >
-                                            <span className="flex-1 text-center">{grade}학년</span>
-                                            {selectedGrades.includes(grade) && <Check className="w-4 h-4" strokeWidth={3} />}
-                                        </button>
-                                    ))}
-                                </div>
-                            </div>
-
-                            {/* 4. Sessions */}
-                            <div className="bg-white rounded-[24px] p-6 shadow-xs border border-gray-100">
-                                <div className="flex items-center gap-2 mb-6">
-                                    <Clock className="w-4 h-4 text-ios-indigo" />
-                                    <h3 className="text-sm font-black text-[#1C1C1E] uppercase tracking-wider">출력 세션</h3>
-                                </div>
-                                <div className="grid grid-cols-2 gap-3">
-                                    {sessions.map(s => (
-                                        <button
-                                            key={s.id}
-                                            onClick={() => toggleSession(s.id)}
-                                            className={`py-3 px-4 rounded-xl font-black text-[12px] transition-all border-2 flex items-center justify-between ${
-                                                selectedSessions.includes(s.id)
-                                                    ? 'bg-ios-indigo/5 border-ios-indigo text-ios-indigo'
-                                                    : 'bg-white text-ios-gray border-gray-100'
-                                            }`}
-                                        >
-                                            <span>{s.name}</span>
-                                            {selectedSessions.includes(s.id) && <Check className="w-4 h-4" />}
-                                        </button>
-                                    ))}
-                                </div>
-                            </div>
-                        </div>
-                    </div>
                 </div>
-            </div>
 
-            {/* Print Area - use opacity-0 to hide from users but keep 'block' for print engines */}
-            <div className={`print-area ${isPrinting ? 'block opacity-0 pointer-events-none' : 'hidden'} fixed inset-0 z-[-1]`}>
-                <style>{`
-                    @media print {
-                        @page { 
-                            size: A4 portrait; 
-                            margin: 20mm 10mm 10mm 10mm; 
-                        }
-                        
-                        /* Reset EVERYTHING to non-scrolling block layout */
-                        html, body, #root, #root > div, main, main > div, 
-                        .flex-1.flex, .admin-content-view, 
-                        div[class*="rounded-2xl"], div[class*="bg-white"],
-                        .flex-1.bg-\\[\\#F2F2F7\\] { 
-                            height: auto !important;
-                            overflow: visible !important;
-                            display: block !important;
-                            position: static !important;
-                            margin: 0 !important;
-                            padding: 0 !important;
-                            border: none !important;
-                            box-shadow: none !important;
-                            flex: none !important;
-                            width: 100% !important;
-                        }
-
-                        /* Hide app UI */
-                        header, aside, .sidebar, .header, .nav-tabs, .selection-ui, .hide-on-print { 
-                            display: none !important;
-                        }
-
-                        /* Force the printable content back to visible and opacity-1 */
-                        .print-area { 
-                            display: block !important; 
-                            visibility: visible !important;
-                            opacity: 1 !important;
-                            position: static !important;
-                            z-index: auto !important;
-                        }
-
-                        .print-area * {
-                            visibility: visible !important;
-                        }
-
-                        /* Use standard flow for reliable pagination */
-                        .print-area {
-                            display: block !important;
-                            position: static !important;
-                            width: 100% !important;
-                            margin: 0 !important;
-                            padding: 0 !important;
-                        }
-
-                        .page-break { 
-                            display: block !important;
-                            page-break-after: always !important;
-                            break-after: page !important;
-                            width: 100% !important;
-                            margin: 0 !important;
-                            padding: 0 !important;
-                            position: relative !important;
-                        }
-
-                        /* Ensure no top margin on the first page beyond the @page margin */
-                        .page-break:first-child {
-                            margin-top: 0 !important;
-                        }
-
-                        .header-row { 
-                            display: flex; 
-                            justify-content: space-between; 
-                            align-items: flex-end; 
-                            margin: 0 0 10px 0 !important; 
-                            padding: 0 0 5px 0 !important;
-                            border-bottom: 2px solid #000 !important; 
-                        }
-                        
-                        .school-title { 
-                            font-size: 20px !important; 
-                            font-weight: 900 !important;
-                            margin: 0 !important;
-                            padding: 0 !important;
-                            line-height: 1 !important;
-                        }
-
-                        .doc-title {
-                            font-size: 10px !important;
-                            margin: 0 !important;
-                            padding: 0 !important;
-                        }
-
-                        .attendance-table { 
-                            width: 100% !important; 
-                            border-collapse: collapse !important; 
-                            margin: 10px 0 0 0 !important;
-                            font-size: 10px !important; 
-                            table-layout: fixed !important;
-                        }
-
-                        .attendance-table th, .attendance-table td { 
-                            border: 1px solid #000 !important; 
-                            padding: 4px !important; 
-                            text-align: center !important; 
-                        }
-
-                        .attendance-table th { 
-                            background-color: #eee !important; 
-                            -webkit-print-color-adjust: exact !important;
-                        }
-                    }
-                `}</style>
-
-                <div className="print-root">
-                    {printData.map((page, pIdx) => (
-                        <div key={pIdx} className="page-break">
-                            <div className="header-row">
-                                <h1 className="school-title">출 석 부 ({selectedQuarter?.quarter_name}, {page.weekInfo.id}주차)</h1>
-                                <div className="doc-title">
-                                    {format(page.weekInfo.start, 'yyyy-MM-dd(eee)', { locale: ko })} ~ {format(page.weekInfo.end, 'yyyy-MM-dd(eee)', { locale: ko })}
-                                </div>
-                            </div>
-
-                            <div className="flex justify-between items-center mb-2 px-1 text-[10px] font-bold">
-                                <div className="flex gap-4">
-                                    <span>학년도: {selectedQuarter?.academic_year}</span>
-                                    <span>대상: {page.grade}학년</span>
-                                </div>
-                                 <div className="flex gap-3 text-[9px] font-normal items-center">
-                                    <span>[출결기호]</span>
-                                    <span>출석: <span style={{ fontWeight: 'bold' }}>O</span></span>
-                                    <span>조퇴: <span style={{ color: '#ff3b30', fontWeight: 'bold' }}>/</span></span>
-                                    <span>지각: <span style={{ color: '#007aff', fontWeight: 'bold' }}>△</span></span>
-                                    <span>결석: <span style={{ color: '#ff3b30', fontWeight: 'bold' }}>Ｘ</span></span>
-                                    <span>미예약: -</span>
-                                </div>
-                            </div>
-
-                            <table className="attendance-table">
-                                <thead>
-                                    <tr>
-                                        <th style={{ width: '40px' }}>No</th>
-                                         <th style={{ width: '60px' }}>학번</th>
-                                         <th style={{ width: '60px' }}>성명</th>
-                                        {page.businessDays.map(day => (
-                                            <th key={day.toString()} colSpan={page.sessions.length}>
-                                                {format(day, 'MM/dd')} ({format(day, 'E', { locale: ko })[0]})
-                                            </th>
-                                        ))}
-                                    </tr>
-                                    <tr>
-                                        <th colSpan={3}>학습차시</th>
-                                        {page.businessDays.map(day => 
-                                            page.sessions.map(s => (
-                                                 <th key={`${day}-${s.id}`} style={{ fontSize: '8px', padding: '2px 0', whiteSpace: 'nowrap' }}>{s.name}</th>
-                                            ))
-                                        )}
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    {page.students.map((student, sIdx) => (
-                                        <tr key={student.id}>
-                                            <td>{sIdx + 1}</td>
-                                            <td>
-                                                {student.grade}
-                                                {String(student.class_number).padStart(2, '0')}
-                                                {String(student.student_number).padStart(2, '0')}
-                                            </td>
-                                            <td style={{ fontWeight: 'bold' }}>{student.full_name}</td>
-                                            {page.businessDays.map(day => {
-                                                const dateStr = format(day, 'yyyy-MM-dd');
-                                                return page.sessions.map(s => {
-                                                    const booking = page.bookings.find(b => 
-                                                        b.student_id === student.id && 
-                                                        b.date === dateStr && 
-                                                        b.session_id === s.id
-                                                    );
-                                                    const attStatus = booking?.attendance?.[0]?.status;
-                                                    const todayStr = format(new Date(), 'yyyy-MM-dd');
-                                                    
-                                                    let finalAttStatus = attStatus;
-                                                    // Logic: If booking exists for past date but no attendance record, it's 'absent'
-                                                    if (booking && !attStatus && dateStr < todayStr) {
-                                                        finalAttStatus = 'absent';
-                                                    }
-
-                                                     const displayText = finalAttStatus === 'present' ? 'O' : 
-                                                                         finalAttStatus === 'late' ? '△' : 
-                                                                         finalAttStatus === 'early' ? '/' : 
-                                                                         finalAttStatus === 'absent' ? 'Ｘ' : 
-                                                                         booking ? '' : '-';
-                                                    
-                                                    const getStatusColor = () => {
-                                                        if (finalAttStatus === 'absent' || finalAttStatus === 'early') return '#ff3b30';
-                                                        if (finalAttStatus === 'late') return '#007aff';
-                                                        return 'inherit';
-                                                    };
-                                                    
-                                                     return (
-                                                        <td key={`${student.id}-${dateStr}-${s.id}`} style={{ fontSize: '10px', fontWeight: 'bold', color: getStatusColor() }}>
-                                                            {displayText}
-                                                        </td>
-                                                    );
-                                                });
-                                            })}
-                                        </tr>
-                                    ))}
-                                </tbody>
-                            </table>
-                        </div>
+                {/* 종류 */}
+                <div className="grid grid-cols-2 gap-2">
+                    {[
+                        { id: 'daily', icon: ListChecks, t: '날짜별 출석부', d: '그날 세션 묶음별 학생·좌석·입퇴실·판정 + 감독 서명' },
+                        { id: 'summary', icon: FileText, t: '기간 요약표', d: '학생별 이용일·공부 시간·지각·조퇴·무효 (학년별 쪽)' },
+                    ].map((m) => (
+                        <button key={m.id} onClick={() => setMode(m.id)}
+                            className={`text-left rounded-2xl border-2 p-4 ${mode === m.id ? 'border-ios-indigo bg-ios-indigo/5' : 'border-gray-100 hover:border-gray-200'}`}>
+                            <p className="flex items-center gap-1.5 text-sm font-black text-[#1C1C1E]"><m.icon className="w-4 h-4 text-ios-indigo" /> {m.t}</p>
+                            <p className="text-xs font-bold text-ios-gray mt-1">{m.d}</p>
+                        </button>
                     ))}
                 </div>
+
+                {/* 조건 */}
+                <div className="flex flex-wrap items-center gap-2 bg-gray-50 rounded-2xl p-3">
+                    {zones.length > 1 && (
+                        <select value={zoneId ?? ''} onChange={(e) => setZoneId(Number(e.target.value))} className="text-xs font-black border border-gray-200 rounded-lg px-2.5 py-2 bg-white">
+                            {zones.map((z) => <option key={z.id} value={z.id}>{z.name}</option>)}
+                        </select>
+                    )}
+                    {mode === 'daily' ? (
+                        <>
+                            <input type="date" value={date} max={todayStr()} onChange={(e) => setDate(e.target.value)} className="text-xs font-bold border border-gray-200 rounded-lg px-2.5 py-1.5 bg-white" />
+                            <label className="flex items-center gap-1.5 text-xs font-bold text-ios-gray">
+                                <input type="checkbox" checked={showSeat} onChange={(e) => setShowSeat(e.target.checked)} /> 좌석 번호 표시
+                            </label>
+                        </>
+                    ) : (
+                        <>
+                            <div className="flex gap-1 bg-white border border-gray-200 rounded-lg p-0.5">
+                                {presets.map((p) => (
+                                    <button key={p.id} onClick={() => setPreset(p.id)}
+                                        className={`px-2.5 py-1.5 rounded-md text-xs font-black ${preset === p.id ? 'bg-[#1C1C1E] text-white' : 'text-ios-gray'}`}>{p.label}</button>
+                                ))}
+                            </div>
+                            {preset === 'custom' && (
+                                <span className="flex items-center gap-1">
+                                    <input type="date" value={custom.from} onChange={(e) => setCustom((c) => ({ ...c, from: e.target.value }))} className="text-xs font-bold border border-gray-200 rounded-lg px-2 py-1.5" />
+                                    <span className="text-xs text-ios-gray">~</span>
+                                    <input type="date" value={custom.to} onChange={(e) => setCustom((c) => ({ ...c, to: e.target.value }))} className="text-xs font-bold border border-gray-200 rounded-lg px-2 py-1.5" />
+                                </span>
+                            )}
+                            <span className="text-xs font-bold text-ios-gray">{range.from} ~ {range.to}</span>
+                        </>
+                    )}
+                    <select value={grade} onChange={(e) => setGrade(e.target.value)} className="text-xs font-black border border-gray-200 rounded-lg px-2.5 py-2 bg-white ml-auto">
+                        <option value="all">전체 학년</option>
+                        <option value="1">1학년</option><option value="2">2학년</option><option value="3">3학년</option>
+                    </select>
+                </div>
+
+                {error && <p className="text-sm font-bold text-red-600 bg-red-50 rounded-xl p-3">불러오지 못했습니다: {error}</p>}
+
+                {/* 미리 보기 (A4 비슷한 종이 모양) */}
+                <div className="bg-gray-100 rounded-2xl p-4 overflow-x-auto">
+                    <div className="sca-preview bg-white shadow-md mx-auto p-8 text-black" style={{ width: 794, minHeight: 400 }}>
+                        <style>{`.sca-preview table{width:100%;border-collapse:collapse;font-size:12px}.sca-preview th,.sca-preview td{border:1px solid #000;padding:3px 4px;text-align:center}.sca-preview th{background:#eee}.sca-preview .sca-print-page{margin-bottom:28px;padding-bottom:28px;border-bottom:2px dashed #ccc}.sca-preview .sca-print-page:last-child{border-bottom:none;margin-bottom:0;padding-bottom:0}`}</style>
+                        {loading ? <p className="text-sm text-gray-400">불러오는 중...</p> : mode === 'daily' ? <DailySheet /> : <SummarySheet />}
+                    </div>
+                    <p className="text-[11px] font-bold text-ios-gray text-center mt-2">점선은 인쇄할 때 쪽이 나뉘는 곳입니다. 인쇄 창에서 '배경 그래픽'을 켜면 표 머리글 음영이 나옵니다.</p>
+                </div>
             </div>
+
+            {/* 인쇄 전용 (화면에는 안 보임) */}
+            {createPortal(
+                <div className="sca-print-portal">{mode === 'daily' ? <DailySheet /> : <SummarySheet />}</div>,
+                document.body
+            )}
         </div>
     );
-};
-
-export default AttendancePrint;
+}

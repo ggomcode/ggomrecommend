@@ -1,24 +1,18 @@
 import { useState, useEffect } from 'react'
-import { Layout, Calendar, User, Settings, LogOut, Search, MapPin, ShieldCheck, Map, Users, RefreshCw, Printer, Box, QrCode, Unplug, CalendarDays, Clock } from 'lucide-react'
+import { Layout, Calendar, User, Settings, LogOut, Search, MapPin, ShieldCheck, Map, Users, RefreshCw, Printer, Box, QrCode, Unplug, CalendarDays, Clock, BarChart3 } from 'lucide-react'
 import FloorPlanEditor from './components/admin/FloorPlanEditor'
 import LivePresence from './components/admin/LivePresence'
 import KioskDeviceManager from './components/admin/KioskDeviceManager'
+import AttendanceStats from './components/admin/AttendanceStats'
 import SafetySupervision from './components/admin/SafetySupervision'
 import TeacherMobileView from './components/teacher/TeacherMobileView'
-import StudentMobileView from './components/student/StudentMobileView'
-import SeatBookingMap from './components/booking/SeatBookingMap'
-import AttendanceCheck from './components/booking/AttendanceCheck'
-import BookingWizard from './components/booking/BookingWizard'
-import UserProfile from './components/profile/UserProfile'
+import StudentPortal from './components/student/StudentPortal'
 import StudentManagement from './components/admin/StudentManagement'
 import CustomLogin from './components/auth/CustomLogin'
-import ParentMobileView from './components/parent/ParentMobileView'
 import SystemSettings from './components/admin/SystemSettings'
 import AttendancePrint from './components/admin/AttendancePrint'
 import ZoneManagement from './components/admin/ZoneManagement'
 import ZoneGradeManager from './components/admin/ZoneGradeManager'
-import SeatMapModal from './components/booking/SeatMapModal'
-import SeatManualSelectionModal from './components/booking/SeatManualSelectionModal'
 import { supabase } from './lib/supabase'
 import { fetchSchoolInfoRow, getCachedSchoolInfo } from './lib/branding';
 import { resolveStaffFromSession, logoutStaff } from './lib/staffAuth';
@@ -31,7 +25,7 @@ const KIOSK_IDLE_RETURN_MS = 5 * 60 * 1000
 function App() {
   const [activeTab, setActiveTab] = useState(() => {
     const savedTab = sessionStorage.getItem('activeTab');
-    if (savedTab) return savedTab;
+    if (savedTab && savedTab !== 'map') return savedTab;   // 예약 탭은 없어짐 (QR 입·퇴실로 대체)
     
     // Check initial user from sessionStorage to decide default landing page
     const savedUserStr = sessionStorage.getItem('currentUser');
@@ -43,7 +37,7 @@ function App() {
         console.error('Failed to parse saved user', e);
       }
     }
-    return 'map';
+    return 'admin';
   })
   const [adminSubTab, setAdminSubTab] = useState(() => {
     const saved = sessionStorage.getItem('adminSubTab');
@@ -184,7 +178,7 @@ function App() {
     sessionStorage.removeItem('currentUser');
     sessionStorage.removeItem('activeTab');
     sessionStorage.removeItem('adminSubTab');
-    setActiveTab('map');
+    setActiveTab('admin');
   };
 
   // 이 기기가 키오스크 태블릿이면: 관리 화면을 쓰다가 나갈 때 로그아웃 후 QR 화면으로 복귀
@@ -245,7 +239,6 @@ function App() {
   // Define Menu Items by Role - Swapped 'admin' and 'map' order
   const mainNavItems = [
     { id: 'admin', icon: Settings, label: '관리자/교사용 도구', roles: ['admin', 'teacher'] },
-    { id: 'map', icon: Layout, label: '예약하기', roles: ['admin', 'student', 'parent', 'teacher'] },
     { id: 'attendance', icon: MapPin, label: '출석 인증', roles: ['student'] },
     { id: 'profile', icon: User, label: '나의 학습 현황', roles: ['student', 'parent'] },
   ].filter(item => !item.roles || item.roles.includes(currentUser.role));
@@ -257,6 +250,12 @@ function App() {
         { id: 'attendance', label: '실시간 출석 현황', icon: Search, roles: ['admin', 'teacher'] },
         { id: 'attendance_print', label: '출석부 출력', icon: Printer, roles: ['admin', 'teacher'] },
         { id: 'safety', label: '안전 관리/감독', icon: ShieldCheck, roles: ['admin', 'teacher'] },
+      ]
+    },
+    {
+      group: '통계',
+      items: [
+        { id: 'stats', label: '출결 통계', icon: BarChart3, roles: ['admin'] },
       ]
     },
     {
@@ -295,11 +294,11 @@ function App() {
   }
 
   if (currentUser.role === 'student') {
-    return <StudentMobileView onLogout={handleLogout} currentUser={currentUser} />;
+    return <StudentPortal onLogout={handleLogout} currentUser={currentUser} />;
   }
 
   if (currentUser.role === 'parent') {
-    return <ParentMobileView onLogout={handleLogout} currentUser={currentUser} />;
+    return <StudentPortal parent onLogout={handleLogout} currentUser={currentUser} />;
   }
 
   return (
@@ -336,85 +335,6 @@ function App() {
             ))}
           </nav>
 
-          {/* Proxy Booking Search Bar (Admin/Teacher Only - Visible when Booking Tab is active) */}
-          {activeTab === 'map' && ['admin', 'teacher'].includes(currentUser.role) && (
-             <div className="relative ml-4 z-50">
-               {selectedProxyUser ? (
-                 // Selected State UI
-                 <div className="flex items-center gap-3 bg-white px-3 py-1.5 rounded-[12px] border-2 border-ios-indigo/20 shadow-xs animate-fade-in-scale">
-                    <div className="flex items-center gap-2 pr-2 border-r border-gray-100">
-                      <div className="w-6 h-6 rounded-full bg-gray-100 text-gray-700 flex items-center justify-center text-[10px] font-black shadow-xs border border-gray-200">
-                          {selectedProxyUser.full_name[0]}
-                      </div>
-                      <div className="flex flex-col gap-0.5">
-                          <span className="text-[12px] font-black text-[#1C1C1E]">{selectedProxyUser.full_name}</span>
-                          <span className="text-[9px] text-gray-500 font-medium">대리 예약 중 ({selectedProxyUser.username})</span>
-                      </div>
-                    </div>
-                    
-                    <button 
-                      onClick={() => {
-                          setProxySearchQuery('');
-                          setProxySearchResults([]);
-                          setSelectedProxyUser(null);
-                      }}
-                      className="flex items-center gap-1.5 bg-gray-50 hover:bg-ios-rose/10 text-gray-500 hover:text-ios-rose px-2 py-1.5 rounded-[8px] transition-all group"
-                    >
-                      <RefreshCw className="w-3 h-3 group-hover:rotate-180 transition-transform duration-500" />
-                      <span className="text-[10px] font-bold">다른 학생 선택</span>
-                    </button>
-                 </div>
-               ) : (
-                 // Search Input UI
-                 <div className="group flex items-center gap-2 bg-gray-50/80 px-3 py-1.5 rounded-[10px] border border-gray-100 backdrop-blur-md transition-all focus-within:bg-white focus-within:shadow-md focus-within:w-72 w-56 focus-within:border-ios-indigo/50">
-                   <Search className="w-3.5 h-3.5 text-gray-400 group-focus-within:text-ios-indigo transition-colors" />
-                   <input 
-                      type="text"
-                      value={proxySearchQuery}
-                      onChange={(e) => {
-                        setProxySearchQuery(e.target.value);
-                        if(e.target.value.length >= 1) handleProxySearch(e.target.value);
-                        else setProxySearchResults([]);
-                      }}
-                      placeholder="학생 검색 (이름 또는 학번)"
-                      className="bg-transparent border-none outline-hidden text-[12px] font-bold placeholder:text-gray-400 w-full text-gray-700"
-                   />
-                 </div>
-               )}
-
-               {/* Dropdown Results */}
-               {proxySearchResults.length > 0 && !selectedProxyUser && (
-                 <div className="absolute top-full left-0 mt-2 w-72 bg-white/90 backdrop-blur-xl rounded-[12px] shadow-xl border border-gray-100 overflow-hidden animate-spring-up p-1 z-50">
-                   {proxySearchResults.map(s => (
-                     <button
-                       key={s.id}
-                       onClick={() => {
-                         setSelectedProxyUser(s);
-                         setProxySearchQuery('');
-                         setProxySearchResults([]);
-                       }}
-                       className="w-full text-left px-3 py-2.5 hover:bg-ios-indigo/5 rounded-[8px] transition-colors flex items-center justify-between group border-b border-gray-50 last:border-0"
-                     >
-                        <div className="flex items-center gap-3">
-                          <div className="w-8 h-8 rounded-[8px] bg-gray-100 group-hover:bg-white group-hover:shadow-xs flex items-center justify-center text-[10px] font-bold text-gray-500 group-hover:text-ios-indigo transition-all">
-                            {s.full_name[0]}
-                          </div>
-                          <div>
-                            <div className="text-[13px] font-bold text-[#1C1C1E] group-hover:text-ios-indigo transition-colors">{s.full_name}</div>
-                            <div className="text-[10px] text-gray-400 font-mono flex items-center gap-1">
-                              {s.grade > 0 && <span>{s.grade}학년 {s.class_number}반 {s.student_number}번</span>}
-                            </div>
-                          </div>
-                        </div>
-                        <div className="text-[10px] bg-gray-50 text-gray-400 px-2 py-1 rounded-[6px] group-hover:bg-ios-indigo group-hover:text-white transition-colors font-bold">
-                          선택
-                        </div>
-                     </button>
-                   ))}
-                 </div>
-               )}
-             </div>
-          )}
         </div>
 
          <div className="flex items-center gap-7">
@@ -530,78 +450,13 @@ function App() {
                  adminSubTab === 'attendance_print' ? <AttendancePrint /> :
                  adminSubTab === 'students' ? <StudentManagement /> :
                  adminSubTab === 'kiosks' ? <KioskDeviceManager /> :
+                 adminSubTab === 'stats' ? <AttendanceStats /> :
                  adminSubTab === 'settings' ? <SystemSettings /> :
                  <SafetySupervision />}
               </div>
             </div>
           </div>
-        ) : (
-          <div className="flex-1 h-full flex flex-col overflow-hidden p-6">
-            {activeTab === 'attendance' ? (
-              <div className="h-full flex flex-col items-center justify-center">
-                <AttendanceCheck />
-              </div>
-            ) : activeTab === 'profile' ? (
-              <div className="h-full overflow-y-auto">
-                <UserProfile />
-              </div>
-            ) : (
-               <div className="flex-1 flex flex-col overflow-hidden pt-2">
-                <section className="flex-1 flex flex-col xl:flex-row gap-6 leading-normal overflow-hidden h-full">
-                  {/* Map View */}
-                  <div className="flex-1 flex flex-col overflow-hidden h-full">
-                    <div className="flex-1 w-full glass-card overflow-hidden p-2 shadow-xs h-full">
-                      <SeatBookingMap 
-                        onSelectSeat={setSelectedSeat} 
-                        selectedProxyUser={selectedProxyUser}
-                        viewDate={viewDate}
-                        onDateChange={setViewDate}
-                        selectedZoneId={selectedZoneId}
-                        onZoneChange={handleZoneChange}
-                      />
-                    </div>
-                  </div>
-
-                  {/* Sidebar / Wizard */}
-                  <div className="xl:w-[340px] h-full overflow-y-auto scrollbar-hide glass-card shadow-xs">
-                    <BookingWizard 
-                      selectedSeat={selectedSeat} 
-                      onComplete={() => setSelectedSeat(null)} 
-                      targetUser={selectedProxyUser}
-                      loggedInUser={currentUser}
-                      initialDate={viewDate}
-                      onDateChange={setViewDate}
-                      currentZoneId={selectedZoneId}
-                      onOpenSeatModal={() => setIsManualSeatModalOpen(true)}
-                    />
-                  </div>
-                </section>
-                                <SeatMapModal 
-                    isOpen={isSeatModalOpen} 
-                    onClose={() => setIsSeatModalOpen(false)} 
-                    zoneId={selectedZoneId} 
-                    onSelect={(seat) => { 
-                      setSelectedSeat(seat); 
-                      setIsSeatModalOpen(false); 
-                    }} 
-                    selectedDate={parseISO(viewDate)} 
-                  />
-
-                  <SeatManualSelectionModal
-                    isOpen={isManualSeatModalOpen}
-                    onClose={() => setIsManualSeatModalOpen(false)}
-                    zoneId={selectedZoneId}
-                    currentUser={selectedProxyUser || currentUser}
-                    onOpenMap={() => setIsSeatModalOpen(true)}
-                    onSelect={(seat) => {
-                      setSelectedSeat(seat);
-                      setIsManualSeatModalOpen(false);
-                    }}
-                  />
-              </div>
-            )}
-          </div>
-        )}
+        ) : null}
       </main>
     </div>
   );

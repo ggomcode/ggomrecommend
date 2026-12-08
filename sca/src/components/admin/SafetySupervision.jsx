@@ -145,6 +145,8 @@ const SafetySupervision = () => {
     const [currentUser, setCurrentUser] = useState(null);
     const [quarters, setQuarters] = useState([]);
     const [operatingRules, setOperatingRules] = useState([]);
+    const [dateOverrides, setDateOverrides] = useState([]);   // 날짜별 세션 조정 (학습 일정 관리)
+    const [oneOffs, setOneOffs] = useState([]);               // 그 날짜만 운영하는 특별 세션
     const [exceptions, setExceptions] = useState([]);
     const [schoolInfo, setSchoolInfo] = useState({ name: '', level: '' });
     
@@ -210,6 +212,23 @@ const SafetySupervision = () => {
             .eq('is_active', true);
             
         setOperatingRules(rulesData || []);
+
+        // 날짜별 세션 조정·특별 세션 (없으면 빈 목록)
+        const [ovr, one] = await Promise.all([
+            supabase.from('session_date_overrides').select('override_date, session_id, is_active').eq('zone_id', selectedZoneId),
+            supabase.from('sessions').select('id, one_off_date').eq('zone_id', selectedZoneId).not('one_off_date', 'is', null),
+        ]);
+        setDateOverrides(ovr.error ? [] : (ovr.data || []));
+        setOneOffs(one.error ? [] : (one.data || []));
+    };
+
+    // 그날 운영하는 세션 수 (서버 sca.day_sessions 와 같은 규칙)
+    //   운영 기간 안이면 요일 기본값 → 날짜별 조정 반영 → 특별 세션 더함. 운영 기간 밖은 조정으로 켠 세션·특별 세션만
+    const operatingCountOn = (date, inQuarter) => {
+        const dateStr = format(date, 'yyyy-MM-dd');
+        const set = new Set(inQuarter ? operatingRules.filter(r => r.day_of_week === date.getDay()).map(r => r.session_id) : []);
+        dateOverrides.filter(o => o.override_date === dateStr).forEach(o => (o.is_active ? set.add(o.session_id) : set.delete(o.session_id)));
+        return set.size + oneOffs.filter(o => o.one_off_date === dateStr).length;
     };
 
 
@@ -470,11 +489,11 @@ const SafetySupervision = () => {
                         })
                     );
 
-                    const dayOperatingRules = operatingRules.filter(r => r.day_of_week === dayOfWeek);
-                    const isOperatingDay = quarter && !exception && (dayOperatingRules.length > 0);
+                    const operatingCount = operatingCountOn(date, !!quarter);
+                    const isOperatingDay = !exception && operatingCount > 0;
                     // Determine if short day (no period 1 or period 2)
                     // We need session metadata for this, but as a heuristic:
-                    const isShortDay = dayOperatingRules.length <= 2;
+                    const isShortDay = operatingCount <= 2;
 
                     const maxSlots = isOperatingDay ? (isShortDay ? 1 : 2) : 0;
 
@@ -832,7 +851,7 @@ const SafetySupervision = () => {
                                                                 start: parseISO(printData.quarter.start_date), 
                                                                 end: parseISO(printData.quarter.end_date) 
                                                             });
-                                                            const isOperatingDay = isWithinRange && !exception && printData.operatingRules.some(r => r.day_of_week === date.getDay());
+                                                            const isOperatingDay = !exception && operatingCountOn(date, isWithinRange) > 0;
 
                                                             return (
                                                                 <tr key={dIndex} className="h-[7mm] text-[7pt] text-black">

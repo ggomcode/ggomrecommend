@@ -110,7 +110,7 @@
       - 셋 다 사유가 필수이고, note에 '[시각] 처리(교사): 사유'를 남깁니다.
     - 사용자 결정: 교사와 관리자 모두 구제할 수 있고, 기본 시각은 지금이며 오늘 안에서 바꿀 수 있습니다.
     - 옛 AttendanceManager.jsx는 TeacherMobileView의 seatmap 뷰에서만 참조합니다. F단계에서 정리합니다.
-  - **E3 키오스크·휴대폰 관리 (2026-12-08 만듦, 사용자 확인 전, SQL 재실행 필요)**
+  - **E3 키오스크·휴대폰 관리 (2026-12-08 완료, 사용자 확인)**
     - 화면은 `components/admin/KioskDeviceManager.jsx`이고, 관리자 메뉴 '시스템 설정 → 키오스크·휴대폰 관리'(id `kiosks`)에 넣었습니다.
     - 탭은 키오스크 / 휴대폰 변경 기록(90일) / 등록된 휴대폰입니다.
     - 키오스크: 이름 변경, 사용 중지·다시 사용, 삭제(사용 중지된 것만), 새 태블릿 등록 주소 복사
@@ -121,11 +121,45 @@
       - `kiosk_issue_token(id, secret, p_status JSONB DEFAULT NULL)`: 옛 2인자 함수는 지웠습니다.
       - `kiosk_rename`, `kiosk_delete`를 추가했습니다.
     - 키오스크 화면(KioskApp)은 `buildStatus()`로 상태를 1분마다 보냅니다.
-  - E4 통계 화면은 다음 차례입니다. 열 때 `refresh_attendance`로 자동 확정하고, 오늘은 TodayAttendancePreview를 다시 씁니다.
+  - **E4 출결 통계 (2026-12-08 만듦, 사용자 확인 전, SQL 변경 없음)**
+    - 화면은 `components/admin/AttendanceStats.jsx`이고, 관리자 메뉴 '통계 → 출결 통계'(id `stats`)에 넣었습니다.
+    - 데이터: 지난 날짜는 `attendance_daily`, 오늘은 `attendance_report`(퇴실한 학생만)를 씁니다. 열 때 `refresh_attendance`를 호출합니다.
+    - 기간: 이번 주 / 이번 달 / 1학기 / 2학기(학년도의 운영 기간 학기로 묶음) / 학년도(3월~2월) / 직접 지정. 학년별로 거를 수 있습니다.
+    - 요약 타일, 일별 공부 시간·이용 학생(차트 2개, recharts), 요일×시간 혼잡도(visits 원본, 평균 재실 인원), 반별 1인 평균, 학생별 누적(순위·정렬)
+    - 엑셀 내보내기: 학생별 / 반별 / 일별 / 기록 시트
+    - E3은 사용자 확인을 마쳤습니다.
   - E 남은 일: 통계 화면(E4), GPS 토글(선택), 날짜별 조정·사용 금지 좌석을 옛 화면(안전 관리·감독 등)에도 반영
-- [ ] F: 정리
-  - 예약 화면 제거(데이터는 보존)
-  - 리더보드와 학부모·학생 화면을 새 통계로 전환
+- [ ] F: 정리 — 사용자와 F1~F4로 나눠 진행하기로 했습니다.
+  - 사용자 결정:
+    - 학생 화면 랭킹: 상위 10명(이름 일부 가림) + 본인 순위
+    - 출석부 출력: 날짜·묶음별 출석부와 기간 학생별 요약표를 모두 만듭니다.
+  - **F1 예약 기능 제거 (2026-12-08 만듦, 사용자 확인 전, SQL 재실행 필요; E4도 함께 미커밋)**
+    - App: 위쪽 '예약하기' 탭, 대리 예약 검색, 예약 지도·마법사 분기, booking 관련 import를 없앴습니다. 직원은 항상 관리 화면입니다.
+    - TeacherMobileView를 다시 만들었습니다. 메뉴는 실시간 출석 현황 / 감독 서명 / 학습 랭킹이고, 학생 좌석 예약과 옛 출결 체크는 없앴습니다.
+    - `AttendanceManager.jsx`(옛 실시간 출석·자동 퇴실)를 삭제했습니다.
+    - 안전 관리·감독의 운영일 판정에 날짜별 조정과 특별 세션을 반영했습니다(`operatingCountOn`).
+    - 랭킹(F3 일부):
+      - SQL `sca.study_ranking(from, to, zone, limit, student_id, student_code)`와 `sca.mask_name`을 추가했습니다.
+      - 교사·관리자에게는 전체를, 그 외에는 상위 10명(이름 가림)과 학번이 맞는 본인 순위를 보여 줍니다.
+      - 공통 컴포넌트는 `components/common/StudyRanking.jsx`입니다. 기준은 어제까지 확정된 기록이고, 기간은 이번 주 / 이번 달 / 이번 학기 / 학년도입니다.
+    - 아직 남은 booking 코드: StudentMobileView, ParentMobileView, BookingWizard 등은 F2에서 정리합니다.
+  - **F2 학생·학부모 화면 (2026-12-08 만듦, 사용자 확인 전, SQL 재실행 필요)**
+    - 화면은 `components/student/StudentPortal.jsx` 하나로, 학생 화면과 학부모 화면(`parent` 속성, 읽기 전용)을 같이 씁니다.
+    - 탭: 홈 / 출결 달력 / 랭킹
+      - 홈: 지금 입실 상태, 이번 주·이번 달 공부 시간, 오늘 운영 시간, 오늘 출결, 오늘 학습 계획(`study_plans`)
+    - SQL `sca.student_overview(student_id, code, phone, from, to)`:
+      - 본인 확인은 학생 id(= applicant_pool.id = profiles_student.id), 학번, 휴대폰 번호(applicant_pool.phone_number, 숫자만 비교)로 합니다.
+      - 반환: open_visit, windows, today(실시간), days(확정 기록)
+    - 학생·학부모 로그인은 같은 applicant_pool 행을 씁니다(역할만 다름).
+    - 삭제한 파일: StudentMobileView, ParentMobileView, StudentBookingMobileWizard, UserProfile, components/booking/* 전부. booking·attendance 표와 get_elite_leaderboard 함수는 DB에 그대로 남아 있습니다.
+    - pogok 배포 참고: `git checkout main -- sca/`는 지워진 파일까지 지우지 않습니다. 남은 파일은 어디서도 불러오지 않아 빌드에는 영향이 없습니다.
+  - **F4 출석부 출력 (2026-12-08 만듦, 사용자 확인 전)**
+    - `components/admin/AttendancePrint.jsx`를 다시 만들었습니다. 옛 예약 기반 주간 표는 없앴습니다.
+    - 종류:
+      - ① 날짜별 출석부: 묶음별로 번호·학번·이름·좌석·입실·퇴실·판정·공부 시간·비고, 그리고 그날 `supervision_assignments`의 감독 교사 서명
+      - ② 기간 요약표: 이번 주 / 이번 달 / 이번 학기 / 직접 지정. 학생별 이용일·공부 시간·하루 평균·지각·조퇴·무효·확인란이고, 학년별로 쪽을 나눕니다.
+    - 인쇄: 화면에서 A4 모양으로 미리 보고, `createPortal`로 body에 붙인 `.sca-print-portal`만 출력합니다(`@media print`에서 #root는 숨김).
+  - E4 + F1·F2·F4는 아직 커밋하지 않았습니다. 확인 후 커밋할 예정이고, SQL 재실행이 필요합니다(study_ranking, student_overview).
 - [ ] G: 마무리
   - pogok 사이트에서 카페 이름 '청람재' 입력
   - 실제 태블릿을 배포 주소로 키오스크 등록 (등록은 주소별이라, 개발용 노트북에서는 등록 해제)

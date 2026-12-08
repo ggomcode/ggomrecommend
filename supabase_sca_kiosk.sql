@@ -1382,6 +1382,142 @@ CREATE TRIGGER trg_sca_visits_refinalize_del AFTER DELETE ON sca.visits
     REFERENCING OLD TABLE AS old_rows FOR EACH STATEMENT EXECUTE FUNCTION sca._visits_changed();
 
 
+-- ── 11-3. 공부 시간 랭킹 (확정 기록 기준) ───────────────────────────
+-- 이름 가리기: 김민수 → 김○수, 이현 → 이○
+CREATE OR REPLACE FUNCTION sca.mask_name(p TEXT)
+RETURNS TEXT LANGUAGE sql IMMUTABLE AS $fn$
+    SELECT CASE
+        WHEN p IS NULL OR length(p) < 2 THEN p
+        WHEN length(p) = 2 THEN left(p, 1) || '○'
+        ELSE left(p, 1) || repeat('○', length(p) - 2) || right(p, 1)
+    END;
+$fn$;
+
+-- 교사/관리자: 전체 순위와 실명·학번
+-- 학생·학부모: 상위 10명(이름 가림) + 본인 순위 (p_student_id + p_student_code 가 맞을 때만 본인 표시)
+DROP FUNCTION IF EXISTS sca.study_ranking(DATE, DATE, INTEGER, INTEGER, UUID, TEXT);
+CREATE FUNCTION sca.study_ranking(
+    p_from DATE, p_to DATE, p_zone_id INTEGER DEFAULT NULL, p_limit INTEGER DEFAULT 10,
+    p_student_id UUID DEFAULT NULL, p_student_code TEXT DEFAULT NULL
+)
+RETURNS TABLE (
+    rank INTEGER, is_me BOOLEAN, student_id UUID, display_name TEXT, student_code TEXT,
+    grade INTEGER, class_number INTEGER, study_minutes NUMERIC, days INTEGER
+)
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = sca, public AS $fn$
+DECLARE
+    v_staff BOOLEAN := sca.is_staff();
+    v_me UUID;
+BEGIN
+    IF p_to - p_from > 400 THEN RAISE EXCEPTION '한 번에 400일까지만 계산할 수 있습니다.'; END IF;
+    -- 본인 확인: 학번이 맞아야 본인 순위를 보여 줌
+    SELECT ps.id INTO v_me FROM sca.profiles_student ps
+    WHERE ps.id = p_student_id AND ps.username = TRIM(COALESCE(p_student_code, ''));
+
+    RETURN QUERY
+    WITH agg AS (
+        SELECT a.student_id AS sid,
+               (ARRAY_AGG(a.student_name ORDER BY a.report_date DESC))[1] AS nm,
+               (ARRAY_AGG(a.student_code ORDER BY a.report_date DESC))[1] AS code,
+               (ARRAY_AGG(a.grade ORDER BY a.report_date DESC))[1] AS gr,
+               (ARRAY_AGG(a.class_number ORDER BY a.report_date DESC))[1] AS cls,
+               SUM(CASE WHEN a.is_valid THEN a.study_minutes ELSE 0 END) AS mins,
+               COUNT(DISTINCT a.report_date) FILTER (WHERE a.is_valid) AS dys
+        FROM sca.attendance_daily a
+        WHERE a.report_date BETWEEN p_from AND p_to
+          AND (p_zone_id IS NULL OR a.zone_id = p_zone_id)
+        GROUP BY a.student_id
+        HAVING SUM(CASE WHEN a.is_valid THEN a.study_minutes ELSE 0 END) > 0
+    ),
+    ranked AS (
+        SELECT agg.*, (RANK() OVER (ORDER BY agg.mins DESC))::INT AS rk FROM agg
+    )
+    SELECT r.rk,
+           (v_me IS NOT NULL AND r.sid = v_me),
+           CASE WHEN v_staff THEN r.sid END,
+           CASE WHEN v_staff OR (v_me IS NOT NULL AND r.sid = v_me) THEN r.nm ELSE sca.mask_name(r.nm) END,
+           CASE WHEN v_staff THEN r.code END,
+           r.gr,
+           CASE WHEN v_staff THEN r.cls END,
+           ROUND(r.mins, 0),
+           r.dys::INT
+    FROM ranked r
+    WHERE r.rk <= CASE WHEN v_staff THEN GREATEST(COALESCE(p_limit, 10), 1) ELSE LEAST(GREATEST(COALESCE(p_limit, 10), 1), 10) END
+       OR (v_me IS NOT NULL AND r.sid = v_me)
+    ORDER BY r.rk, r.nm;
+END;
+$fn$;
+
+
+-- ── 11-4. 학생·학부모 화면용 내 출결 (본인 확인: 학생 id + 학번 + 휴대폰 번호) ──
+CREATE OR REPLACE FUNCTION sca.student_overview(p_student_id UUID, p_student_code TEXT, p_phone TEXT, p_from DATE, p_to DATE)
+RETURNS JSONB LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = sca, public AS $fn$
+DECLARE
+    ps sca.profiles_student%ROWTYPE;
+    v_today DATE := (NOW() AT TIME ZONE 'Asia/Seoul')::DATE;
+    v_zone INTEGER;
+    v_vid UUID; v_in TIMESTAMPTZ; v_vzone INTEGER; v_seat TEXT;
+BEGIN
+    SELECT * INTO ps FROM sca.profiles_student WHERE id = p_student_id AND username = TRIM(COALESCE(p_student_code, ''));
+    IF NOT FOUND OR NOT EXISTS (
+        SELECT 1 FROM sca.applicant_pool a
+        WHERE a.id = p_student_id
+          AND regexp_replace(COALESCE(a.phone_number, ''), '\D', '', 'g') <> ''
+          AND regexp_replace(COALESCE(a.phone_number, ''), '\D', '', 'g') = regexp_replace(COALESCE(p_phone, ''), '\D', '', 'g')
+    ) THEN
+        RAISE EXCEPTION '학생 정보를 확인할 수 없습니다. 다시 로그인하세요.';
+    END IF;
+    IF p_to - p_from > 400 THEN RAISE EXCEPTION '한 번에 400일까지만 볼 수 있습니다.'; END IF;
+
+    SELECT v.id, v.check_in_at, v.zone_id, COALESCE(st.display_number, st.seat_number)
+      INTO v_vid, v_in, v_vzone, v_seat
+    FROM sca.visits v LEFT JOIN sca.seats st ON st.id = v.seat_id
+    WHERE v.student_id = ps.id AND v.status = 'open'
+    LIMIT 1;
+
+    v_zone := COALESCE(
+        v_vzone,
+        (SELECT v.zone_id FROM sca.visits v WHERE v.student_id = ps.id ORDER BY v.check_in_at DESC LIMIT 1),
+        (SELECT z.id FROM sca.zones z WHERE z.is_active ORDER BY z.created_at LIMIT 1)
+    );
+
+    RETURN jsonb_build_object(
+        'server_time', NOW(),
+        'student', jsonb_build_object(
+            'name', ps.full_name, 'code', ps.username,
+            'grade', COALESCE(ps.grade, CASE WHEN ps.username ~ '^[1-3][0-9]{4}$' THEN substring(ps.username, 1, 1)::INT END),
+            'class', COALESCE(ps.class_number, CASE WHEN ps.username ~ '^[1-3][0-9]{4}$' THEN substring(ps.username, 2, 2)::INT END)
+        ),
+        'zone', jsonb_build_object('id', v_zone, 'name', (SELECT z.name FROM sca.zones z WHERE z.id = v_zone)),
+        'open_visit', CASE WHEN v_vid IS NULL THEN NULL ELSE jsonb_build_object(
+            'check_in_at', v_in, 'seat_label', v_seat,
+            'zone_name', (SELECT z.name FROM sca.zones z WHERE z.id = v_vzone),
+            'deadline', sca.visit_deadline(v_in, v_vzone)) END,
+        'windows', (SELECT COALESCE(jsonb_agg(jsonb_build_object(
+                'name', w.group_name, 'core_start', w.core_start, 'core_end', w.core_end,
+                'group_start', w.group_start, 'group_end', w.group_end,
+                'entry_open', w.entry_open, 'exit_close', w.exit_close, 'has_extension', w.has_extension
+            ) ORDER BY w.group_start), '[]'::jsonb)
+            FROM sca.session_group_windows(v_today, v_zone) w),
+        'today', (SELECT COALESCE(jsonb_agg(jsonb_build_object(
+                'group_name', t.group_name, 'core_start', t.core_start, 'core_end', t.core_end,
+                'is_valid', t.is_valid, 'invalid_reason', t.invalid_reason, 'is_late', t.is_late, 'is_early_leave', t.is_early_leave,
+                'first_check_in', t.first_check_in, 'last_check_out', t.last_check_out, 'study_minutes', t.study_minutes,
+                'visit_count', t.visit_count
+            ) ORDER BY t.first_check_in), '[]'::jsonb)
+            FROM sca._attendance_report(v_today, v_today, NULL) t WHERE t.student_id = ps.id),
+        'days', (SELECT COALESCE(jsonb_agg(jsonb_build_object(
+                'date', a.report_date, 'group_name', a.group_name,
+                'is_valid', a.is_valid, 'invalid_reason', a.invalid_reason, 'is_late', a.is_late, 'is_early_leave', a.is_early_leave,
+                'first_check_in', a.first_check_in, 'last_check_out', a.last_check_out, 'study_minutes', a.study_minutes
+            ) ORDER BY a.report_date, a.group_start), '[]'::jsonb)
+            FROM sca.attendance_daily a
+            WHERE a.student_id = ps.id AND a.report_date BETWEEN p_from AND p_to AND a.report_date < v_today)
+    );
+END;
+$fn$;
+
+
 -- ── 12. 함수 실행 권한 ─────────────────────────────────────────────
 GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA sca TO anon, authenticated, service_role;
 -- 내부용 함수는 외부 직접 호출 차단
@@ -1405,10 +1541,16 @@ EXCEPTION WHEN undefined_object THEN
 END $$;
 
 
--- ── 14. 확인용 (결과에 새 테이블 12개가 보이면 성공) ────────────────
-SELECT table_name FROM information_schema.tables
+-- ── 14. 확인용 (결과: 테이블 12개 + 최근 추가한 함수 5개 = 17줄이 보이면 성공) ──
+SELECT '테이블' AS 종류, table_name AS 이름
+FROM information_schema.tables
 WHERE table_schema = 'sca'
   AND table_name IN ('session_groups', 'kiosks', 'kiosk_signals', 'qr_tokens', 'scan_passes',
                      'student_devices', 'device_changes', 'visits', 'seat_occupancy', 'session_date_overrides',
                      'attendance_daily', 'attendance_days')
-ORDER BY table_name;
+UNION ALL
+SELECT DISTINCT '함수', routine_name
+FROM information_schema.routines
+WHERE routine_schema = 'sca'
+  AND routine_name IN ('kiosk_rename', 'kiosk_delete', 'mask_name', 'study_ranking', 'student_overview')
+ORDER BY 1, 2;
