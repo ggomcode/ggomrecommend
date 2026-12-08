@@ -945,7 +945,10 @@ const FloorPlanEditor = () => {
         if (textObj) textObj.set('text', displayNumber);
       }
       
+      // 적용 후 선택 해제 → 속성 창 닫힘 (저장은 위쪽 '저장' 버튼)
+      fabricRef.current.discardActiveObject();
       fabricRef.current.renderAll();
+      setSelectedSeat(null);
     }
   };
 

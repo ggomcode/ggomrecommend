@@ -102,11 +102,31 @@ function Header({ cafeName, zoneName, student, passLeft }) {
 }
 
 // ── 본인 확인 ────────────────────────────────────────────────────
-function IdentifyForm({ onSubmit, busy }) {
+// 서버 오류 문구로 어느 칸이 틀렸는지 판단
+const identifyErrorFields = (msg) => ({
+    phone: /휴대폰|전화/.test(msg || ''),
+    person: /이름|학번/.test(msg || ''),
+});
+
+const fieldClass = (bad) =>
+    `w-full text-lg font-bold rounded-xl px-4 py-3 ${bad ? 'border-2 border-red-500 bg-red-50 text-red-900' : 'border border-gray-200'}`;
+
+function FieldHint({ children }) {
+    return <p className="-mt-1 text-xs font-black text-red-600 flex items-center gap-1"><AlertTriangle className="w-3.5 h-3.5 shrink-0" />{children}</p>;
+}
+
+function IdentifyForm({ onSubmit, busy, error, onEdit }) {
     const [name, setName] = useState('');
     const [code, setCode] = useState('');
     const [phone, setPhone] = useState('');
-    const ok = name.trim() && /^\d{5}$/.test(code) && phone.replace(/\D/g, '').length >= 10;
+    const [errorKey, setErrorKey] = useState(0);   // 같은 오류가 다시 나도 흔들리도록
+    useEffect(() => { if (error) setErrorKey((k) => k + 1); }, [error]);
+    const phoneDigits = phone.replace(/\D/g, '');
+    const ok = name.trim() && /^\d{5}$/.test(code) && phoneDigits.length >= 10;
+    const bad = identifyErrorFields(error);
+    const edit = (setter) => (e) => { setter(e); if (error) onEdit?.(); };
+    const codeShort = code.length > 0 && code.length < 5;
+    const phoneShort = phoneDigits.length > 0 && phoneDigits.length < 10;
     return (
         <form onSubmit={(e) => { e.preventDefault(); if (ok) onSubmit({ name, code, phone }); }}>
             <Card>
@@ -114,12 +134,30 @@ function IdentifyForm({ onSubmit, busy }) {
                 <p className="text-sm font-bold text-ios-gray leading-relaxed">
                     이 휴대폰을 처음 사용합니다. 한 번만 입력하면 다음부터는 QR만 찍으면 됩니다.
                 </p>
-                <input value={name} onChange={(e) => setName(e.target.value)} placeholder="이름" autoComplete="name"
-                    className="w-full text-lg font-bold border border-gray-200 rounded-xl px-4 py-3" />
-                <input value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 5))} placeholder="학번 5자리 (예: 30215)" inputMode="numeric"
-                    className="w-full text-lg font-bold border border-gray-200 rounded-xl px-4 py-3" />
-                <input value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="학생 휴대폰 번호 (이용 신청 때 쓴 번호)" inputMode="tel" autoComplete="tel"
-                    className="w-full text-lg font-bold border border-gray-200 rounded-xl px-4 py-3" />
+                <input value={name} onChange={edit((e) => setName(e.target.value))} placeholder="이름" autoComplete="name"
+                    aria-invalid={bad.person} className={fieldClass(bad.person)} />
+                <input value={code} onChange={edit((e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 5)))} placeholder="학번 5자리 (예: 30215)" inputMode="numeric"
+                    aria-invalid={bad.person || codeShort} className={fieldClass(bad.person || codeShort)} />
+                {codeShort && <FieldHint>학번은 5자리입니다. (예: 3학년 2반 15번 → 30215)</FieldHint>}
+                <input value={phone} onChange={edit((e) => setPhone(e.target.value))} placeholder="학생 휴대폰 번호 (이용 신청 때 쓴 번호)" inputMode="tel" autoComplete="tel"
+                    aria-invalid={bad.phone || phoneShort} className={fieldClass(bad.phone || phoneShort)} />
+                {phoneShort && <FieldHint>휴대폰 번호를 끝까지 입력하세요.</FieldHint>}
+
+                {error && (
+                    <div key={errorKey} role="alert" className="animate-shake flex items-start gap-3 bg-red-50 border-2 border-red-500 rounded-xl p-4">
+                        <AlertTriangle className="w-6 h-6 text-red-600 shrink-0" />
+                        <div className="space-y-1">
+                            <p className="text-base font-black text-red-700 leading-snug">{error}</p>
+                            <p className="text-xs font-bold text-red-700/80 leading-relaxed">
+                                {bad.phone
+                                    ? '스터디카페 이용 신청할 때 적은 학생 본인 휴대폰 번호를 입력하세요. (부모님 번호 X)'
+                                    : bad.person
+                                        ? '이름은 띄어쓰기 없이, 학번은 학년·반·번호 5자리로 입력하세요. 이용 신청을 하지 않았다면 담당 선생님께 문의하세요.'
+                                        : '입력한 내용을 다시 확인하세요.'}
+                            </p>
+                        </div>
+                    </div>
+                )}
                 <div className="bg-ios-amber/10 rounded-xl p-3 text-xs font-bold text-[#1C1C1E] leading-relaxed">
                     · 이 휴대폰은 <b>입력한 학생 전용</b>으로 등록됩니다.<br />
                     · 휴대폰 변경은 <b>7일에 한 번</b>만 가능합니다. 친구 휴대폰으로 대신 찍으면 두 사람 모두 7일간 바꿀 수 없습니다.<br />
@@ -139,6 +177,7 @@ export default function ScanLanding({ token }) {
     const [phase, setPhase] = useState('loading');   // loading / error / identify / check_in / check_out / not_open / done_in / done_out / expired
     const [error, setError] = useState('');
     const [notice, setNotice] = useState('');
+    const [identifyError, setIdentifyError] = useState('');   // 본인 확인 실패 (입력 칸 아래 빨간 경고)
     const [busy, setBusy] = useState(false);
     const [result, setResult] = useState(null);
     const [seat, setSeat] = useState(null);
@@ -181,7 +220,7 @@ export default function ScanLanding({ token }) {
 
     useEffect(() => {
         if (!notice) return undefined;
-        const id = setTimeout(() => setNotice(''), 3500);
+        const id = setTimeout(() => setNotice(''), 5000);   // 경고는 5초간 표시
         return () => clearTimeout(id);
     }, [notice]);
 
@@ -193,8 +232,14 @@ export default function ScanLanding({ token }) {
     };
 
     const identify = async ({ name, code, phone }) => {
+        setIdentifyError('');
         const { data, e } = await call('identify_student', { p_name: name, p_student_code: code, p_phone: phone });
-        if (e) { setNotice(e.message); return; }
+        if (e) {
+            if (/시간이 초과|이미 처리|유효하지 않은/.test(e.message)) { setError(e.message); setPhase('error'); return; }
+            setIdentifyError(e.message);
+            try { navigator.vibrate?.(200); } catch { /* 진동 미지원 */ }
+            return;
+        }
         applyState(data);
     };
 
@@ -224,7 +269,9 @@ export default function ScanLanding({ token }) {
     const grade = student?.grade || (/^[1-3]\d{4}$/.test(student?.student_code || '') ? Number(student.student_code[0]) : null);
     const header = <Header cafeName={cafeName} zoneName={info?.zone?.name} student={student} passLeft={passLeft} />;
     const toast = notice && (
-        <div className="fixed left-4 right-4 top-20 z-50 bg-[#1C1C1E] text-white text-sm font-bold rounded-2xl px-4 py-3 shadow-xl">{notice}</div>
+        <div role="alert" className="animate-shake fixed left-4 right-4 top-20 z-50 bg-red-600 text-white text-sm font-black rounded-2xl px-4 py-3 shadow-xl shadow-red-600/30 flex items-start gap-2">
+            <AlertTriangle className="w-5 h-5 shrink-0" /><span>{notice}</span>
+        </div>
     );
     const staleBanner = info?.stale_closed > 0 && (
         <div className="mx-4 mt-4 bg-ios-rose/10 text-ios-rose text-xs font-bold rounded-xl p-3">
@@ -252,7 +299,7 @@ export default function ScanLanding({ token }) {
     }
 
     if (phase === 'identify') {
-        return <Shell header={header}>{toast}<IdentifyForm onSubmit={identify} busy={busy} /></Shell>;
+        return <Shell header={header}>{toast}<IdentifyForm onSubmit={identify} busy={busy} error={identifyError} onEdit={() => setIdentifyError('')} /></Shell>;
     }
 
     if (phase === 'not_open') {
