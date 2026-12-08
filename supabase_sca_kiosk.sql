@@ -229,6 +229,17 @@ CREATE TABLE IF NOT EXISTS sca.attendance_daily (
 CREATE INDEX IF NOT EXISTS idx_sca_attendance_daily_student ON sca.attendance_daily (student_id, report_date);
 CREATE INDEX IF NOT EXISTS idx_sca_attendance_daily_year ON sca.attendance_daily (academic_year, semester, report_date);
 
+-- 퇴실 누락 스트라이크 해제 기록 (관리자). 해제하면 그 운영 기간의 스트라이크를 해제 시각 이후부터 다시 셈
+CREATE TABLE IF NOT EXISTS sca.strike_releases (
+    id BIGSERIAL PRIMARY KEY,
+    student_id UUID NOT NULL REFERENCES sca.profiles_student(id) ON DELETE CASCADE,
+    period_start DATE NOT NULL,            -- 해제한 운영 기간 (operation_quarters.start_date)
+    reason TEXT NOT NULL,
+    released_by UUID,
+    released_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_sca_strike_releases_student ON sca.strike_releases (student_id, period_start);
+
 -- 확정을 마친 날짜 (기록이 없는 날도 표시 → 다시 계산하지 않음)
 CREATE TABLE IF NOT EXISTS sca.attendance_days (
     report_date DATE NOT NULL,
@@ -264,7 +275,7 @@ BEGIN
     FOREACH t IN ARRAY ARRAY[
         'session_groups', 'kiosks', 'kiosk_signals', 'qr_tokens', 'scan_passes',
         'student_devices', 'device_changes', 'visits', 'seat_occupancy', 'session_date_overrides',
-        'attendance_daily', 'attendance_days'
+        'attendance_daily', 'attendance_days', 'strike_releases'
     ] LOOP
         EXECUTE format('ALTER TABLE sca.%I ENABLE ROW LEVEL SECURITY', t);
         EXECUTE format('DROP POLICY IF EXISTS "sca public access" ON sca.%I', t);
@@ -290,6 +301,7 @@ CREATE POLICY "sca staff read" ON sca.kiosks          FOR SELECT TO authenticate
 CREATE POLICY "sca staff read" ON sca.student_devices FOR SELECT TO authenticated USING (sca.is_staff());
 CREATE POLICY "sca staff read" ON sca.attendance_daily FOR SELECT TO authenticated USING (sca.is_staff());
 CREATE POLICY "sca staff read" ON sca.attendance_days  FOR SELECT TO authenticated USING (sca.is_staff());
+CREATE POLICY "sca staff read" ON sca.strike_releases  FOR SELECT TO authenticated USING (sca.is_staff());
 -- qr_tokens, scan_passes: 정책 없음 = 외부 접근 완전 차단 (서버 함수만 사용)
 
 
@@ -303,7 +315,8 @@ RETURNS JSONB LANGUAGE sql IMMUTABLE AS $$
         'token_overlap_seconds', 5,     -- 새 QR 발급 시 이전 QR 유예 시간
         'pass_ttl_seconds',      180,   -- 스캔 후 입·퇴실 완료까지 3분
         'device_cooldown_days',  7,     -- 휴대폰 변경 제한 기간
-        'attach_gap_minutes',    10     -- 특별 세션이 묶음 앞·뒤 10분 이내면 그 묶음에 이어 붙임
+        'attach_gap_minutes',    10,    -- 특별 세션이 묶음 앞·뒤 10분 이내면 그 묶음에 이어 붙임
+        'strike_limit',          3      -- 운영 기간 안 퇴실 누락(하루 1회로 셈) 3회째 → 다음 날부터 그 기간 이용 제한
     );
 $$;
 
@@ -715,6 +728,7 @@ BEGIN
 
     v_base := v_base || jsonb_build_object(
         'stale_closed', v_stale,
+        'strike', sca.strike_status(v_student),
         'student', (SELECT jsonb_build_object('id', ps.id, 'name', ps.full_name, 'student_code', ps.username, 'grade', ps.grade)
                     FROM sca.profiles_student ps WHERE ps.id = v_student)
     );
@@ -739,6 +753,11 @@ BEGIN
                                              'core_end', v_w.core_end,
                                              'early_leave', CASE WHEN v_w.group_key IS NULL THEN FALSE
                                                                  ELSE sca.judge_early_leave(NOW(), v_w.core_start, v_w.core_end, v_w.group_start) END));
+    END IF;
+
+    -- 퇴실 누락 3회 → 이용 제한 (퇴실은 위에서 이미 허용)
+    IF COALESCE((v_base->'strike'->>'banned')::BOOLEAN, FALSE) THEN
+        RETURN v_base || jsonb_build_object('mode', 'banned');
     END IF;
 
     IF NOT v_can_enter THEN
@@ -889,6 +908,9 @@ BEGIN
     IF EXISTS (SELECT 1 FROM sca.visits WHERE student_id = v_student AND status = 'open') THEN
         RAISE EXCEPTION '이미 입실 중입니다. 퇴실하려면 QR을 다시 스캔하세요.';
     END IF;
+    IF COALESCE((sca.strike_status(v_student)->>'banned')::BOOLEAN, FALSE) THEN
+        RAISE EXCEPTION '퇴실 누락 3회로 이번 운영 기간 동안 이용이 제한되었습니다. 담당 선생님께 문의하세요.';
+    END IF;
 
     SELECT * INTO s FROM sca.seats WHERE id = p_seat_id;
     IF NOT FOUND OR s.zone_id IS DISTINCT FROM p.zone_id OR COALESCE(s.type, 'seat') <> 'seat' THEN
@@ -1028,6 +1050,9 @@ BEGIN
     IF v_zone IS NULL THEN RAISE EXCEPTION '좌석을 찾을 수 없습니다.'; END IF;
     IF v_disabled THEN RAISE EXCEPTION '사용 금지된 좌석입니다.'; END IF;
     PERFORM sca.close_stale_visits(NULL, p_student_id);
+    IF COALESCE((sca.strike_status(p_student_id)->>'banned')::BOOLEAN, FALSE) THEN
+        RAISE EXCEPTION '퇴실 누락 3회로 이용 제한 중인 학생입니다. 관리자가 해제해야 입실할 수 있습니다.';
+    END IF;
     BEGIN
         INSERT INTO sca.visits (student_id, zone_id, seat_id, check_in_at, check_in_source, manual_by, note)
         VALUES (p_student_id, v_zone, p_seat_id, v_at, 'manual', auth.uid(), sca._staff_note(NULL, '수동 입실', p_note))
@@ -1489,6 +1514,7 @@ BEGIN
             'class', COALESCE(ps.class_number, CASE WHEN ps.username ~ '^[1-3][0-9]{4}$' THEN substring(ps.username, 2, 2)::INT END)
         ),
         'zone', jsonb_build_object('id', v_zone, 'name', (SELECT z.name FROM sca.zones z WHERE z.id = v_zone)),
+        'strike', sca.strike_status(ps.id),
         'open_visit', CASE WHEN v_vid IS NULL THEN NULL ELSE jsonb_build_object(
             'check_in_at', v_in, 'seat_label', v_seat,
             'zone_name', (SELECT z.name FROM sca.zones z WHERE z.id = v_vzone),
@@ -1518,6 +1544,109 @@ END;
 $fn$;
 
 
+-- ── 11-5. 퇴실 누락 스트라이크 (3회 아웃) ───────────────────────────
+--   지금 운영 기간 안에서 퇴실 누락(no_checkout)이 있었던 날을 하루 1회로 셈 (관리자 해제 이후 것만)
+--   스트라이크 한도(3)째 날의 다음 날부터 그 운영 기간이 끝날 때까지 입실 제한. 운영 기간 밖(방학)은 제한 없음
+--   교사가 '퇴실 누락 구제'를 하면 그 기록은 no_checkout 이 아니므로 자동으로 빠짐
+CREATE OR REPLACE FUNCTION sca._strike_list(p_student_id UUID DEFAULT NULL)
+RETURNS TABLE (
+    student_id UUID, student_name TEXT, student_code TEXT,
+    period_name TEXT, period_start DATE, period_end DATE,
+    strikes INTEGER, strike_dates DATE[], banned BOOLEAN, banned_from DATE, released_at TIMESTAMPTZ
+)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = sca, public AS $fn$
+    WITH t AS (
+        SELECT (NOW() AT TIME ZONE 'Asia/Seoul')::DATE AS today,
+               GREATEST((sca.checkin_rules()->>'strike_limit')::INT, 1) AS lim
+    ),
+    per AS (
+        SELECT q.start_date AS ps, q.end_date AS pe,
+               COALESCE(NULLIF(TRIM(q.quarter_name), ''), q.quarter || '번 기간') AS pn
+        FROM sca.operation_quarters q CROSS JOIN t
+        WHERE q.start_date IS NOT NULL AND q.end_date IS NOT NULL AND t.today BETWEEN q.start_date AND q.end_date
+        ORDER BY q.start_date DESC
+        LIMIT 1
+    ),
+    rel AS (
+        SELECT r.student_id AS sid, MAX(r.released_at) AS ra
+        FROM sca.strike_releases r JOIN per ON r.period_start = per.ps
+        GROUP BY r.student_id
+    ),
+    sd AS (
+        SELECT v.student_id AS sid, (v.check_in_at AT TIME ZONE 'Asia/Seoul')::DATE AS d
+        FROM sca.visits v
+        CROSS JOIN per
+        LEFT JOIN rel ON rel.sid = v.student_id
+        WHERE v.status = 'no_checkout'
+          AND (p_student_id IS NULL OR v.student_id = p_student_id)
+          AND (v.check_in_at AT TIME ZONE 'Asia/Seoul')::DATE BETWEEN per.ps AND per.pe
+          AND (rel.ra IS NULL OR v.check_in_at > rel.ra)
+        GROUP BY 1, 2
+    ),
+    agg AS (
+        SELECT sd.sid, ARRAY_AGG(sd.d ORDER BY sd.d) AS ds FROM sd GROUP BY sd.sid
+    )
+    SELECT agg.sid, p.full_name, p.username,
+           per.pn, per.ps, per.pe,
+           cardinality(agg.ds),
+           agg.ds,
+           (cardinality(agg.ds) >= t.lim AND agg.ds[t.lim] < t.today),
+           CASE WHEN cardinality(agg.ds) >= t.lim THEN agg.ds[t.lim] + 1 END,
+           rel.ra
+    FROM agg
+    CROSS JOIN per
+    CROSS JOIN t
+    LEFT JOIN sca.profiles_student p ON p.id = agg.sid
+    LEFT JOIN rel ON rel.sid = agg.sid
+    ORDER BY cardinality(agg.ds) DESC, p.username;
+$fn$;
+
+-- 학생 한 명의 스트라이크 상태 (키오스크·학생 화면용)
+CREATE OR REPLACE FUNCTION sca.strike_status(p_student_id UUID)
+RETURNS JSONB LANGUAGE sql STABLE SECURITY DEFINER SET search_path = sca, public AS $fn$
+    SELECT COALESCE(
+        (SELECT jsonb_build_object(
+                    'strikes', s.strikes, 'limit', GREATEST((sca.checkin_rules()->>'strike_limit')::INT, 1),
+                    'dates', to_jsonb(s.strike_dates), 'banned', s.banned,
+                    'banned_from', s.banned_from, 'banned_until', s.period_end, 'period_name', s.period_name)
+         FROM sca._strike_list(p_student_id) s),
+        jsonb_build_object('strikes', 0, 'limit', GREATEST((sca.checkin_rules()->>'strike_limit')::INT, 1), 'banned', FALSE)
+    );
+$fn$;
+
+-- 교사·관리자: 지금 운영 기간 스트라이크 목록
+DROP FUNCTION IF EXISTS sca.strike_overview();
+CREATE FUNCTION sca.strike_overview()
+RETURNS TABLE (
+    student_id UUID, student_name TEXT, student_code TEXT,
+    period_name TEXT, period_start DATE, period_end DATE,
+    strikes INTEGER, strike_dates DATE[], banned BOOLEAN, banned_from DATE, released_at TIMESTAMPTZ
+)
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = sca, public AS $fn$
+BEGIN
+    IF NOT sca.is_staff() THEN RAISE EXCEPTION '교사/관리자만 볼 수 있습니다.'; END IF;
+    RETURN QUERY SELECT * FROM sca._strike_list(NULL);
+END;
+$fn$;
+
+-- 관리자: 이용 제한(스트라이크) 해제. 지금 운영 기간의 스트라이크를 0부터 다시 셈
+CREATE OR REPLACE FUNCTION sca.strike_release(p_student_id UUID, p_reason TEXT)
+RETURNS VOID LANGUAGE plpgsql SECURITY DEFINER SET search_path = sca, public AS $fn$
+DECLARE v_ps DATE;
+BEGIN
+    IF NOT sca.is_admin() THEN RAISE EXCEPTION '관리자만 해제할 수 있습니다.'; END IF;
+    IF COALESCE(TRIM(p_reason), '') = '' THEN RAISE EXCEPTION '해제 사유를 입력하세요.'; END IF;
+    SELECT q.start_date INTO v_ps FROM sca.operation_quarters q
+    WHERE q.start_date IS NOT NULL AND q.end_date IS NOT NULL
+      AND (NOW() AT TIME ZONE 'Asia/Seoul')::DATE BETWEEN q.start_date AND q.end_date
+    ORDER BY q.start_date DESC LIMIT 1;
+    IF v_ps IS NULL THEN RAISE EXCEPTION '지금은 운영 기간이 아니라 해제할 스트라이크가 없습니다.'; END IF;
+    INSERT INTO sca.strike_releases (student_id, period_start, reason, released_by)
+    VALUES (p_student_id, v_ps, TRIM(p_reason), auth.uid());
+END;
+$fn$;
+
+
 -- ── 12. 함수 실행 권한 ─────────────────────────────────────────────
 GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA sca TO anon, authenticated, service_role;
 -- 내부용 함수는 외부 직접 호출 차단
@@ -1529,6 +1658,8 @@ REVOKE EXECUTE ON FUNCTION sca.finalize_day(DATE, INTEGER) FROM anon, authentica
 REVOKE EXECUTE ON FUNCTION sca._finalize_pending(INTEGER, INTEGER) FROM anon, authenticated, public;
 REVOKE EXECUTE ON FUNCTION sca._refinalize_if_done(DATE, INTEGER) FROM anon, authenticated, public;
 REVOKE EXECUTE ON FUNCTION sca._staff_note(TEXT, TEXT, TEXT) FROM anon, authenticated, public;
+REVOKE EXECUTE ON FUNCTION sca._strike_list(UUID) FROM anon, authenticated, public;
+REVOKE EXECUTE ON FUNCTION sca.strike_status(UUID) FROM anon, authenticated, public;
 
 
 -- ── 13. 실시간 반영 등록 (좌석 사용 현황, 키오스크 스캔 신호) ────────
@@ -1541,16 +1672,17 @@ EXCEPTION WHEN undefined_object THEN
 END $$;
 
 
--- ── 14. 확인용 (결과: 테이블 12개 + 최근 추가한 함수 5개 = 17줄이 보이면 성공) ──
+-- ── 14. 확인용 (결과: 테이블 13개 + 최근 추가한 함수 8개 = 21줄이 보이면 성공) ──
 SELECT '테이블' AS 종류, table_name AS 이름
 FROM information_schema.tables
 WHERE table_schema = 'sca'
   AND table_name IN ('session_groups', 'kiosks', 'kiosk_signals', 'qr_tokens', 'scan_passes',
                      'student_devices', 'device_changes', 'visits', 'seat_occupancy', 'session_date_overrides',
-                     'attendance_daily', 'attendance_days')
+                     'attendance_daily', 'attendance_days', 'strike_releases')
 UNION ALL
 SELECT DISTINCT '함수', routine_name
 FROM information_schema.routines
 WHERE routine_schema = 'sca'
-  AND routine_name IN ('kiosk_rename', 'kiosk_delete', 'mask_name', 'study_ranking', 'student_overview')
+  AND routine_name IN ('kiosk_rename', 'kiosk_delete', 'mask_name', 'study_ranking', 'student_overview',
+                       'strike_status', 'strike_overview', 'strike_release')
 ORDER BY 1, 2;

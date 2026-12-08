@@ -302,6 +302,40 @@ export default function ScanLanding({ token }) {
         return <Shell header={header}>{toast}<IdentifyForm onSubmit={identify} busy={busy} error={identifyError} onEdit={() => setIdentifyError('')} /></Shell>;
     }
 
+    // 퇴실 누락 스트라이크 (3회 아웃)
+    const strike = info?.strike;
+    const mdText = (d) => (d ? `${Number(d.slice(5, 7))}월 ${Number(d.slice(8, 10))}일` : '');
+    const strikeWarn = strike && strike.strikes > 0 && !strike.banned && (
+        <div className="mx-4 mt-3 bg-red-50 border-2 border-red-300 rounded-xl p-3 flex gap-2">
+            <AlertTriangle className="w-5 h-5 text-red-600 shrink-0" />
+            <p className="text-xs font-black text-red-700 leading-relaxed">
+                퇴실 누락 스트라이크 {strike.strikes}/{strike.limit}회 ({(strike.dates || []).map(mdText).join(', ')})<br />
+                {strike.strikes >= strike.limit
+                    ? `${mdText(strike.banned_from)}부터 이번 운영 기간 동안 이용이 제한됩니다.`
+                    : `${strike.limit}회가 되면 다음 날부터 이번 운영 기간 동안 이용이 제한됩니다. 나갈 때 꼭 퇴실 QR을 찍으세요.`}
+            </p>
+        </div>
+    );
+
+    if (phase === 'banned') {
+        return (
+            <Shell header={header}>
+                <Card>
+                    <AlertTriangle className="w-14 h-14 text-red-600 mx-auto" />
+                    <h1 className="text-xl font-black text-center text-red-700">이용이 제한되었습니다</h1>
+                    <div className="bg-red-50 border-2 border-red-300 rounded-2xl p-4 space-y-1.5 text-sm font-bold text-red-800">
+                        <p>이번 운영 기간({strike?.period_name})에 퇴실 QR을 찍지 않은 날이 {strike?.strikes}번 있었습니다.</p>
+                        <p className="text-xs">{(strike?.dates || []).map(mdText).join(', ')}</p>
+                        <p>{mdText(strike?.banned_until)}까지 입실할 수 없습니다.</p>
+                    </div>
+                    <p className="text-xs font-bold text-ios-gray text-center leading-relaxed">
+                        잘못된 기록이거나 사정이 있었다면 담당 선생님께 말씀드리세요.<br />관리자 선생님이 확인 후 해제할 수 있습니다.
+                    </p>
+                </Card>
+            </Shell>
+        );
+    }
+
     if (phase === 'not_open') {
         const windows = info?.windows || [];
         return (
@@ -361,6 +395,7 @@ export default function ScanLanding({ token }) {
             <Shell header={header}>
                 {toast}
                 {staleBanner}
+                {strikeWarn}
                 <div className="px-4 pt-3 shrink-0">
                     <h1 className="text-lg font-black flex items-center gap-2"><Armchair className="w-5 h-5 text-ios-indigo" /> 앉을 좌석을 고르세요</h1>
                 </div>
@@ -390,7 +425,8 @@ export default function ScanLanding({ token }) {
                         )}
                     </div>
                     <p className="text-sm font-black text-ios-rose text-center bg-ios-rose/5 rounded-xl p-3">
-                        나갈 때 꼭 태블릿 QR을 다시 찍어 퇴실하세요.<br />{hm(result.exit_close)}까지 퇴실하지 않으면 오늘 기록이 무효가 됩니다.
+                        나갈 때 꼭 태블릿 QR을 다시 찍어 퇴실하세요.<br />{hm(result.exit_close)}까지 퇴실하지 않으면 오늘 기록이 무효가 되고,
+                        퇴실 누락 스트라이크가 1회 쌓입니다{strike ? ` (지금 ${strike.strikes}/${strike.limit}회)` : ''}.
                     </p>
                     <p className="text-xs font-bold text-ios-gray text-center">이 화면은 닫아도 됩니다.</p>
                 </Card>

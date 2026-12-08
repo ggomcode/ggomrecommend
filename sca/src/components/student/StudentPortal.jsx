@@ -132,9 +132,34 @@ export default function StudentPortal({ currentUser, onLogout, parent = false })
     const open = data?.open_visit;
     const who = parent ? `${s?.name || currentUser?.name || ''} 학생` : `${s?.name || currentUser?.name || ''}`;
 
+    // 퇴실 누락 스트라이크
+    const strike = data?.strike;
+    const md = (d) => (d ? `${Number(d.slice(5, 7))}월 ${Number(d.slice(8, 10))}일` : '');
+    const strikeBanner = strike && strike.strikes > 0 && (
+        <div className={`rounded-2xl p-4 flex gap-3 ${strike.banned ? 'bg-red-600 text-white' : 'bg-red-50 border-2 border-red-300 text-red-800'}`}>
+            <AlertTriangle className="w-6 h-6 shrink-0" />
+            <div className="space-y-1">
+                <p className="text-sm font-black">
+                    {strike.banned
+                        ? `이용 제한 중 · ${md(strike.banned_until)}까지 입실할 수 없습니다`
+                        : `퇴실 누락 스트라이크 ${strike.strikes}/${strike.limit}회`}
+                </p>
+                <p className="text-xs font-bold opacity-90 leading-relaxed">
+                    이번 운영 기간({strike.period_name}) 퇴실 QR을 안 찍은 날: {(strike.dates || []).map(md).join(', ')}.
+                    {strike.banned
+                        ? ' 사정이 있었다면 담당 선생님께 말씀드리세요.'
+                        : strike.strikes >= strike.limit
+                            ? ` ${md(strike.banned_from)}부터 이번 운영 기간 동안 이용이 제한됩니다.`
+                            : ` ${strike.limit}회가 되면 다음 날부터 이번 운영 기간 동안 이용이 제한됩니다.`}
+                </p>
+            </div>
+        </div>
+    );
+
     // ── 홈 ──
     const renderHome = () => (
         <div className="space-y-4">
+            {strikeBanner}
             {/* 지금 상태 */}
             <div className={`rounded-3xl p-5 ${open ? 'bg-ios-indigo text-white' : 'bg-white border border-gray-100'}`}>
                 {open ? (

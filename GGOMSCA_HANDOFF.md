@@ -160,6 +160,16 @@
       - ② 기간 요약표: 이번 주 / 이번 달 / 이번 학기 / 직접 지정. 학생별 이용일·공부 시간·하루 평균·지각·조퇴·무효·확인란이고, 학년별로 쪽을 나눕니다.
     - 인쇄: 화면에서 A4 모양으로 미리 보고, `createPortal`로 body에 붙인 `.sca-print-portal`만 출력합니다(`@media print`에서 #root는 숨김).
   - E4 + F1·F2·F4는 2026-12-08에 커밋했습니다(13c2929). SQL은 두 프로젝트에 적용했고, 화면 확인은 배포 후 G단계와 함께 합니다.
+- **퇴실 누락 3회 아웃 (2026-12-08 만듦, 사용자 확인 전, SQL 재실행 필요)**
+  - 사용자 결정: QR 입실 차단과 로그인 시 제한 안내, 해제는 관리자만, 스트라이크는 하루 최대 1회로 셈.
+  - 규칙: 지금 운영 기간(operation_quarters) 안의 no_checkout 방문을 날짜당 1회로 셉니다. 한도(`checkin_rules.strike_limit` = 3)째 날의 다음 날부터 그 기간 끝까지 제한합니다. 방학에는 제한이 없습니다.
+  - 교사가 구제(closed)하면 그 날은 스트라이크에서 자동으로 빠집니다.
+  - SQL:
+    - 표 `strike_releases`, 내부 함수 `_strike_list`·`strike_status`(외부 호출 차단)
+    - `strike_overview()`(교사·관리자), `strike_release(student, reason)`(관리자)
+    - `_scan_state`의 mode 'banned'와 strike 정보, `check_in`·`staff_check_in` 차단, `student_overview`의 strike
+  - 화면: ScanLanding(banned 화면, 좌석 선택 경고, 입실 완료 시 현재 횟수), StudentPortal 홈 배너, LivePresence 스트라이크 탭(제한 해제 버튼)
+  - 학생용·교사용 안내문(Claude Docs)에도 규칙을 추가했습니다.
 - [ ] G: 마무리 (진행 중: 커밋 → 배포 → pogok 카페 이름 → 운영 전 점검 → 시험 기록 정리 SQL → 실제 태블릿 등록·화면 고정 → 노트북 키오스크 정리 → 학생·교사 안내문(선택))
   - pogok 사이트에서 카페 이름 '청람재' 입력
   - 실제 태블릿을 배포 주소로 키오스크 등록 (등록은 주소별이라, 개발용 노트북에서는 등록 해제)
