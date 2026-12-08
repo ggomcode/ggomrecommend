@@ -170,6 +170,10 @@
     - `_scan_state`의 mode 'banned'와 strike 정보, `check_in`·`staff_check_in` 차단, `student_overview`의 strike
   - 화면: ScanLanding(banned 화면, 좌석 선택 경고, 입실 완료 시 현재 횟수), StudentPortal 홈 배너, LivePresence 스트라이크 탭(제한 해제 버튼)
   - 학생용·교사용 안내문(Claude Docs)에도 규칙을 추가했습니다.
+- **키오스크 QR은 입·퇴실 가능 시간에만 (2026-12-08 만듦, 사용자 확인 전, SQL 재실행 필요)**
+  - SQL `kiosk_schedule(id, secret, status)`: 오늘 묶음 창(entry_open~exit_close)과 다음 입실 시작(14일 안), 키오스크 이름·공간을 돌려줍니다.
+  - 쉬는 시간에도 1분마다 불러서 작동 신호(last_seen·last_status)를 보내고, 퇴실 마감이 지난 기록 정리와 밀린 날 확정을 처리합니다.
+  - KioskApp: 서버 시각 기준으로 지금이 어느 창 안이면 QR을 발급하고(`activeRef`), 밖이면 QR을 내리고 '지금은 입실 가능 시간이 아닙니다'와 다음 입실 시각(오늘/내일/날짜), 남은 시간을 보여 줍니다.
 - **사용자 안내서:** `sca/docs/MANUAL_STUDENT.md`(학생·학부모), `sca/docs/MANUAL_TEACHER.md`(감독 교사)
   - `sca/` 안에 있어서 pogok 복사에도 같이 따라갑니다.
   - 같은 내용의 Claude Docs 문서가 '청람재 이용 안내 (학생용)', '청람재 감독 교사 안내'로 있습니다(사용자 계정).

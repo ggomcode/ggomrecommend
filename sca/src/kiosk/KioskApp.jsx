@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import QRCode from 'qrcode';
-import { Settings, Maximize, Lock, LogIn, LayoutDashboard, QrCode, Unplug, Wifi, WifiOff, Sun, SunDim, CheckCircle2, AlertTriangle, ClipboardCheck } from 'lucide-react';
+import { Settings, Maximize, Lock, LogIn, LayoutDashboard, QrCode, Unplug, Wifi, WifiOff, Sun, SunDim, CheckCircle2, AlertTriangle, ClipboardCheck, Moon, Clock } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { loadBranding, getCachedBranding } from '../lib/branding';
 import { loginStaff, logoutStaff, resolveStaffFromSession } from '../lib/staffAuth';
@@ -395,6 +395,9 @@ function QrScreen({ creds, onUnregistered }) {
     const [realtimeOk, setRealtimeOk] = useState(false);
     const [scanFlash, setScanFlash] = useState(false);
     const [showSwitch, setShowSwitch] = useState(false);
+    // 운영 시간표: QR은 입·퇴실 가능 시간(각 묶음의 입실 시작 ~ 퇴실 마감)에만 발급
+    const [schedule, setSchedule] = useState(null);   // { windows, nextOpen, nextName, zoneName, kioskName, offset }
+    const activeRef = useRef(false);
 
     const timerRef = useRef(null);
     const inflightRef = useRef(false);
@@ -445,6 +448,7 @@ function QrScreen({ creds, onUnregistered }) {
     }, []);
 
     const issue = useCallback(async () => {
+        if (!activeRef.current) return;   // 입·퇴실 가능 시간이 아니면 발급하지 않음
         if (inflightRef.current) { againRef.current = true; return; }
         inflightRef.current = true;
         clearTimeout(timerRef.current);
@@ -478,11 +482,58 @@ function QrScreen({ creds, onUnregistered }) {
         }
     }, [creds]);
 
-    // 최초 발급 + 화면 복귀/네트워크 복구 시 즉시 새 QR
+    const fetchSchedule = useCallback(async () => {
+        const { data, error } = await supabase.rpc('kiosk_schedule', { p_kiosk_id: creds.id, p_secret: creds.secret, p_status: buildStatus() });
+        if (error) {
+            const msg = error.message || '';
+            if (FATAL_PATTERNS.some((p) => msg.includes(p))) setFatal(msg);
+            else setNetError(true);
+            return;
+        }
+        setNetError(false);
+        setFatal('');
+        setClockSkewMs(Date.now() - Date.parse(data.server_time));
+        setSchedule({
+            windows: data.windows || [],
+            nextOpen: data.next_open,
+            nextName: data.next_name,
+            zoneName: data.zone_name,
+            kioskName: data.kiosk_name,
+            offset: Date.parse(data.server_time) - Date.now(),   // 서버 시각 기준으로 계산
+        });
+    }, [creds]); // eslint-disable-line react-hooks/exhaustive-deps
+
     useEffect(() => {
-        issue();
-        const onVisible = () => { if (document.visibilityState === 'visible') issue(); };
-        const onOnline = () => issue();
+        fetchSchedule();
+        const id = setInterval(fetchSchedule, 60 * 1000);
+        return () => clearInterval(id);
+    }, [fetchSchedule]);
+
+    // 지금 입·퇴실 가능 시간인지 (서버 시각 기준)
+    const serverNow = now + (schedule?.offset || 0);
+    const active = !!schedule && schedule.windows.some((w) => serverNow >= Date.parse(w.entry_open) && serverNow <= Date.parse(w.exit_close));
+    activeRef.current = active;
+
+    // 가능 시간이 시작되면 바로 발급, 끝나면 QR 내림
+    useEffect(() => {
+        if (active) {
+            issue();
+        } else {
+            clearTimeout(timerRef.current);
+            qrRef.current = null;
+            setQr(null);
+        }
+    }, [active, issue]);
+
+    // 쉬는 시간: 다음 입실 시작 시각이 지나면 시간표 다시 받기 (자정을 넘긴 경우 등)
+    useEffect(() => {
+        if (!active && schedule?.nextOpen && serverNow >= Date.parse(schedule.nextOpen) && serverNow - Date.parse(schedule.nextOpen) < 5000) fetchSchedule();
+    }, [now]); // eslint-disable-line react-hooks/exhaustive-deps
+
+    // 화면 복귀/네트워크 복구 시 즉시 새 QR (쉬는 시간이면 시간표만 새로)
+    useEffect(() => {
+        const onVisible = () => { if (document.visibilityState === 'visible') { fetchSchedule(); issue(); } };
+        const onOnline = () => { fetchSchedule(); issue(); };
         document.addEventListener('visibilitychange', onVisible);
         window.addEventListener('online', onOnline);
         window.addEventListener('focus', onOnline);
@@ -495,7 +546,7 @@ function QrScreen({ creds, onUnregistered }) {
             window.removeEventListener('focus', onOnline);
             window.removeEventListener('pageshow', onOnline);
         };
-    }, [issue]);
+    }, [issue, fetchSchedule]);
 
     // 감시: 절전·화면 꺼짐·브라우저 타이머 지연으로 QR 교체가 늦어지면 바로 새 QR
     //   (노트북/태블릿이 잠들었다 깨면 예약해 둔 1분 타이머가 늦게 울려 만료된 QR이 남아 있을 수 있음)
@@ -503,7 +554,8 @@ function QrScreen({ creds, onUnregistered }) {
         const gap = now - lastTickRef.current;
         lastTickRef.current = now;
         if (gap > 5000) setSleeps((prev) => [...prev.slice(-19), { at: now, gapSec: Math.round(gap / 1000) }]);
-        if (fatal || netError || inflightRef.current) return;
+        if (gap > 5000) fetchSchedule();                            // 잠들었다 깨어나면 시간표도 새로
+        if (!activeRef.current || fatal || netError || inflightRef.current) return;
         if (gap > 5000) { issue(); return; }                       // 잠들었다 깨어남
         const cur = qrRef.current;
         if (cur && now > Math.min(cur.expiresAt - 3000, cur.issuedAt + ROTATE_MS + 3000)) issue();   // 교체 시간 지남
@@ -512,7 +564,7 @@ function QrScreen({ creds, onUnregistered }) {
     // 보조 확인: 실시간 연결이 끊겨 스캔 신호를 놓쳐도 4초 안에 새 QR
     useEffect(() => {
         const id = setInterval(async () => {
-            if (document.visibilityState !== 'visible' || inflightRef.current) return;
+            if (!activeRef.current || document.visibilityState !== 'visible' || inflightRef.current) return;
             const cur = qrRef.current;
             if (!cur?.serverIssuedAt) return;
             const { data } = await supabase.from('kiosk_signals').select('last_scan_at').eq('kiosk_id', creds.id).maybeSingle();
@@ -553,6 +605,30 @@ function QrScreen({ creds, onUnregistered }) {
     const timeText = `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
     const expired = !qr || now > qr.expiresAt;
     const progress = qr ? Math.max(0, Math.min(1, 1 - (now - qr.issuedAt) / ROTATE_MS)) : 0;
+    const resting = !!schedule && !active && !fatal;   // 입·퇴실 가능 시간이 아님
+    const zoneName = qr?.zoneName || schedule?.zoneName;
+
+    // 다음 입실 시작 안내 (오늘 / 내일 / 날짜)
+    const nextOpenMs = schedule?.nextOpen ? Date.parse(schedule.nextOpen) : null;
+    const kst = (ms) => new Date(ms + 9 * 3600 * 1000);   // 한국 시각
+    const dayKey = (ms) => kst(ms).toISOString().slice(0, 10);
+    const nextOpenText = (() => {
+        if (!nextOpenMs) return '';
+        const t = kst(nextOpenMs);
+        const hhmm = `${pad2(t.getUTCHours())}:${pad2(t.getUTCMinutes())}`;
+        const diffDays = Math.round((Date.parse(dayKey(nextOpenMs)) - Date.parse(dayKey(serverNow))) / 86400000);
+        const day = diffDays === 0 ? '오늘' : diffDays === 1 ? '내일' : `${t.getUTCMonth() + 1}월 ${t.getUTCDate()}일 (${WEEKDAYS[t.getUTCDay()]})`;
+        return `${day} ${hhmm}부터`;
+    })();
+    const remainText = (() => {
+        if (!nextOpenMs) return '';
+        const mins = Math.ceil((nextOpenMs - serverNow) / 60000);
+        if (mins <= 1) return '곧 시작합니다';
+        const dd = Math.floor(mins / 1440), hh = Math.floor((mins % 1440) / 60), mm = mins % 60;
+        return `${dd ? `${dd}일 ` : ''}${hh ? `${hh}시간 ` : ''}${mm ? `${mm}분` : ''}`.trim() + ' 남았습니다';
+    })();
+    const todayWindows = (schedule?.windows || []).filter((w) => serverNow <= Date.parse(w.exit_close));
+    const hmKst = (iso) => { const t = kst(Date.parse(iso)); return `${pad2(t.getUTCHours())}:${pad2(t.getUTCMinutes())}`; };
 
     return (
         <div className="min-h-dvh h-dvh bg-[#F2F2F7] flex flex-col overflow-hidden select-none">
@@ -562,7 +638,7 @@ function QrScreen({ creds, onUnregistered }) {
                     <div className="inline-flex flex-col items-center">
                         <h1 className="text-5xl font-black text-[#1C1C1E] tracking-tight leading-none">{cafeName}</h1>
                         <p className="text-sm font-black text-ios-amber tracking-[0.3em] pl-[0.3em] mt-3 leading-none whitespace-nowrap">
-                            STUDY CAFE{qr?.zoneName && qr.zoneName !== cafeName ? ` · ${qr.zoneName}` : ''}
+                            STUDY CAFE{zoneName && zoneName !== cafeName ? ` · ${zoneName}` : ''}
                         </p>
                     </div>
                     <p className="text-lg font-bold text-ios-gray mt-6">{dateText}</p>
@@ -581,7 +657,33 @@ function QrScreen({ creds, onUnregistered }) {
                         {qr?.img && !expired && !fatal && (
                             <img src={qr.img} alt="입·퇴실 QR" className={`w-full h-full transition-all duration-300 ${expired || fatal ? 'blur-md opacity-30' : ''}`} draggable={false} />
                         )}
-                        {(expired || fatal) && (
+                        {resting && (
+                            <div className="absolute inset-0 flex flex-col items-center justify-center text-center p-6 gap-4">
+                                <Moon className="w-16 h-16 text-ios-amber" />
+                                <p className="text-2xl font-black text-[#1C1C1E]">지금은 입실 가능 시간이 아닙니다</p>
+                                {nextOpenMs ? (
+                                    <>
+                                        <div className="space-y-1">
+                                            <p className="text-sm font-black text-ios-gray">입실 가능{schedule.nextName ? ` · ${schedule.nextName}` : ''}</p>
+                                            <p className="text-3xl font-black text-ios-amber">{nextOpenText}</p>
+                                        </div>
+                                        <p className="flex items-center gap-1.5 text-lg font-black text-[#1C1C1E] bg-ios-amber/10 rounded-full px-5 py-2">
+                                            <Clock className="w-5 h-5 text-ios-amber" /> {remainText}
+                                        </p>
+                                    </>
+                                ) : (
+                                    <p className="text-base font-bold text-ios-gray">앞으로 2주 안에 예정된 운영 시간이 없습니다.</p>
+                                )}
+                                {todayWindows.length > 0 && (
+                                    <div className="text-xs font-bold text-ios-gray space-y-0.5">
+                                        {todayWindows.map((w) => (
+                                            <p key={w.entry_open}>오늘 {w.name}: 입실 {hmKst(w.entry_open)}부터 · 퇴실 {hmKst(w.exit_close)}까지</p>
+                                        ))}
+                                    </div>
+                                )}
+                            </div>
+                        )}
+                        {!resting && (expired || fatal) && (
                             <div className="absolute inset-0 flex items-center justify-center text-center p-6">
                                 <p className={`text-lg font-black ${fatal ? 'text-ios-rose' : 'text-ios-gray'}`}>
                                     {fatal || 'QR을 준비하는 중입니다...'}
@@ -596,10 +698,16 @@ function QrScreen({ creds, onUnregistered }) {
                             </div>
                         )}
                     </div>
-                    <div className="w-full h-1.5 bg-gray-100 rounded-full mt-5 overflow-hidden">
-                        <div className="h-full bg-ios-amber transition-[width] duration-1000 ease-linear" style={{ width: `${progress * 100}%` }} />
-                    </div>
-                    <p className="text-xs font-bold text-ios-gray mt-2">QR은 1분마다, 그리고 한 번 찍으면 바로 새로 바뀝니다.</p>
+                    {resting ? (
+                        <p className="text-xs font-bold text-ios-gray mt-5">입실 가능 시간이 되면 QR이 자동으로 나타납니다.</p>
+                    ) : (
+                        <>
+                            <div className="w-full h-1.5 bg-gray-100 rounded-full mt-5 overflow-hidden">
+                                <div className="h-full bg-ios-amber transition-[width] duration-1000 ease-linear" style={{ width: `${progress * 100}%` }} />
+                            </div>
+                            <p className="text-xs font-bold text-ios-gray mt-2">QR은 1분마다, 그리고 한 번 찍으면 바로 새로 바뀝니다.</p>
+                        </>
+                    )}
                     {import.meta.env.DEV && qr?.url && <DevScanTools url={qr.url} />}
                 </div>
             </div>
@@ -608,7 +716,7 @@ function QrScreen({ creds, onUnregistered }) {
             <div className="flex items-center justify-between px-6 py-3 text-[11px] font-bold text-ios-gray">
                 <div className="flex items-center gap-4">
                     <button onClick={enterFullscreen} className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg hover:bg-white/60"><Maximize className="w-3.5 h-3.5" /> 전체 화면</button>
-                    <span>{qr?.kioskName || creds.name}</span>
+                    <span>{qr?.kioskName || schedule?.kioskName || creds.name}</span>
                     <span className="flex items-center gap-1">
                         {wakeState === 'on' ? <Sun className="w-3.5 h-3.5 text-ios-amber" /> : <SunDim className="w-3.5 h-3.5" />}
                         {wakeState === 'on' ? '화면 꺼짐 방지 켜짐' : wakeState === 'unsupported' ? '화면 꺼짐 방지 미지원(태블릿 설정에서 화면 꺼짐 시간을 늘리세요)' : '화면 꺼짐 방지 꺼짐 — 전체 화면 버튼을 누르세요'}
@@ -632,7 +740,7 @@ function QrScreen({ creds, onUnregistered }) {
                 <AdminSwitch
                     creds={creds}
                     status={{ wakeState, realtimeOk, netError, battery, sleeps, clockSkewMs }}
-                    onClose={() => { setShowSwitch(false); issue(); }}
+                    onClose={() => { setShowSwitch(false); fetchSchedule(); issue(); }}
                     onUnregistered={onUnregistered}
                 />
             )}

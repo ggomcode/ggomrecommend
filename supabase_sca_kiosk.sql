@@ -668,6 +668,60 @@ END;
 $$;
 
 
+-- 8-4. 키오스크 운영 시간표 (태블릿이 1분마다 호출)
+--   QR은 '입·퇴실 가능 시간'(그날 각 묶음의 입실 시작 ~ 퇴실 마감)에만 발급하고,
+--   그 밖의 시간에는 다음 입실 시작 시각을 보여 줌. 쉬는 동안에도 작동 신호·밀린 정리는 여기서 처리
+CREATE OR REPLACE FUNCTION sca.kiosk_schedule(p_kiosk_id UUID, p_secret TEXT, p_status JSONB DEFAULT NULL)
+RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER SET search_path = sca, public, extensions AS $fn$
+DECLARE
+    k sca.kiosks%ROWTYPE;
+    v_today DATE := (NOW() AT TIME ZONE 'Asia/Seoul')::DATE;
+    v_windows JSONB;
+    v_next TIMESTAMPTZ;
+    v_next_name TEXT;
+    i INTEGER;
+BEGIN
+    SELECT * INTO k FROM sca.kiosks WHERE id = p_kiosk_id;
+    IF NOT FOUND OR k.secret_hash <> encode(extensions.digest(COALESCE(p_secret, ''), 'sha256'), 'hex') THEN
+        RAISE EXCEPTION '등록되지 않은 키오스크입니다. 관리자에게 다시 등록을 요청하세요.';
+    END IF;
+    IF NOT k.is_active THEN
+        RAISE EXCEPTION '사용이 중지된 키오스크입니다.';
+    END IF;
+
+    UPDATE sca.kiosks SET last_seen_at = NOW(), last_status = COALESCE(p_status, last_status) WHERE id = k.id;
+    PERFORM sca.close_stale_visits(k.zone_id, NULL);
+    PERFORM sca._finalize_pending(k.zone_id, 7);
+
+    SELECT COALESCE(jsonb_agg(jsonb_build_object(
+               'name', w.group_name, 'entry_open', w.entry_open, 'exit_close', w.exit_close,
+               'core_start', w.core_start, 'core_end', w.core_end, 'group_end', w.group_end
+           ) ORDER BY w.group_start), '[]'::jsonb)
+      INTO v_windows
+    FROM sca.session_group_windows(v_today, k.zone_id) w;
+
+    -- 다음 입실 시작 (오늘부터 14일 안)
+    FOR i IN 0..14 LOOP
+        SELECT w.entry_open, w.group_name INTO v_next, v_next_name
+        FROM sca.session_group_windows(v_today + i, k.zone_id) w
+        WHERE w.entry_open > NOW()
+        ORDER BY w.entry_open
+        LIMIT 1;
+        EXIT WHEN v_next IS NOT NULL;
+    END LOOP;
+
+    RETURN jsonb_build_object(
+        'server_time', NOW(),
+        'kiosk_name', k.name,
+        'zone_name', (SELECT name FROM sca.zones WHERE id = k.zone_id),
+        'windows', v_windows,
+        'next_open', v_next,
+        'next_name', v_next_name
+    );
+END;
+$fn$;
+
+
 -- ── 9. 학생 휴대폰 함수 ────────────────────────────────────────────
 -- 9-1. (내부) 진행권 확인
 CREATE OR REPLACE FUNCTION sca._get_pass(p_pass_id UUID, p_device_id TEXT)
@@ -1672,7 +1726,7 @@ EXCEPTION WHEN undefined_object THEN
 END $$;
 
 
--- ── 14. 확인용 (결과: 테이블 13개 + 최근 추가한 함수 8개 = 21줄이 보이면 성공) ──
+-- ── 14. 확인용 (결과: 테이블 13개 + 최근 추가한 함수 9개 = 22줄이 보이면 성공) ──
 SELECT '테이블' AS 종류, table_name AS 이름
 FROM information_schema.tables
 WHERE table_schema = 'sca'
@@ -1684,5 +1738,5 @@ SELECT DISTINCT '함수', routine_name
 FROM information_schema.routines
 WHERE routine_schema = 'sca'
   AND routine_name IN ('kiosk_rename', 'kiosk_delete', 'mask_name', 'study_ranking', 'student_overview',
-                       'strike_status', 'strike_overview', 'strike_release')
+                       'strike_status', 'strike_overview', 'strike_release', 'kiosk_schedule')
 ORDER BY 1, 2;
