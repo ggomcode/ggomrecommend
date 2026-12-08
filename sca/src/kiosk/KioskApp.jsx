@@ -7,7 +7,7 @@ import { loginStaff, logoutStaff, resolveStaffFromSession } from '../lib/staffAu
 import {
     getKioskCredentials, saveKioskCredentials, unregisterThisKiosk, getScaBasePath, getScanUrl,
 } from './kioskDevice';
-import KioskChecklist, { runKioskChecks } from './KioskChecklist';
+import KioskChecklist, { runKioskChecks, detectPlatform } from './KioskChecklist';
 
 // ────────────────────────────────────────────────────────────────
 // 태블릿 키오스크 화면 (주소: /<repo>/sca/?kiosk)
@@ -402,6 +402,25 @@ function QrScreen({ creds, onUnregistered }) {
     const flashTimerRef = useRef(null);
     const qrRef = useRef(null);
     const lastTickRef = useRef(Date.now());
+    const statusRef = useRef({});   // 서버에 1분마다 보내는 기기 상태 (관리 화면 '키오스크 관리'에 표시)
+    const buildStatus = () => {
+        const st = statusRef.current;
+        const recent = (st.sleeps || []).filter((x) => Date.now() - x.at < 24 * 60 * 60 * 1000);
+        const last = recent[recent.length - 1];
+        return {
+            wake: st.wakeState || null,
+            fullscreen: !!(document.fullscreenElement || document.webkitFullscreenElement),
+            realtime: !!st.realtimeOk,
+            charging: st.battery ? !!st.battery.charging : null,
+            battery_pct: st.battery ? Math.round((st.battery.level ?? 1) * 100) : null,
+            sleeps24h: recent.length,
+            last_sleep_at: last ? new Date(last.at).toISOString() : null,
+            last_sleep_sec: last ? last.gapSec : null,
+            skew_sec: typeof st.clockSkewMs === 'number' ? Math.round(st.clockSkewMs / 1000) : null,
+            platform: detectPlatform(),
+            visible: document.visibilityState === 'visible',
+        };
+    };
     const [sleeps, setSleeps] = useState([]);          // 화면이 멈췄던 기록 (절전·화면 꺼짐 감지)
     const [clockSkewMs, setClockSkewMs] = useState(null);
     const [battery, setBattery] = useState(null);      // { charging, level } (지원 브라우저만)
@@ -430,7 +449,7 @@ function QrScreen({ creds, onUnregistered }) {
         inflightRef.current = true;
         clearTimeout(timerRef.current);
         try {
-            const { data, error } = await supabase.rpc('kiosk_issue_token', { p_kiosk_id: creds.id, p_secret: creds.secret });
+            const { data, error } = await supabase.rpc('kiosk_issue_token', { p_kiosk_id: creds.id, p_secret: creds.secret, p_status: buildStatus() });
             if (error) throw error;
             const img = await QRCode.toDataURL(getScanUrl(data.token), { errorCorrectionLevel: 'M', margin: 1, width: 720 });
             const ttlMs = Date.parse(data.expires_at) - Date.parse(data.server_time);
@@ -520,6 +539,8 @@ function QrScreen({ creds, onUnregistered }) {
             .subscribe((status) => setRealtimeOk(status === 'SUBSCRIBED'));
         return () => { supabase.removeChannel(channel); };
     }, [creds, issue]);
+
+    statusRef.current = { wakeState, realtimeOk, battery, sleeps, clockSkewMs };
 
     const enterFullscreen = () => {
         requestWake();

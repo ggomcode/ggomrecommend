@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react'
 import { Layout, Calendar, User, Settings, LogOut, Search, MapPin, ShieldCheck, Map, Users, RefreshCw, Printer, Box, QrCode, Unplug, CalendarDays, Clock } from 'lucide-react'
 import FloorPlanEditor from './components/admin/FloorPlanEditor'
 import LivePresence from './components/admin/LivePresence'
+import KioskDeviceManager from './components/admin/KioskDeviceManager'
 import SafetySupervision from './components/admin/SafetySupervision'
 import TeacherMobileView from './components/teacher/TeacherMobileView'
 import StudentMobileView from './components/student/StudentMobileView'
@@ -277,6 +278,7 @@ function App() {
       group: '시스템 설정',
       items: [
         { id: 'students', label: '학생 명단 관리', icon: Users, roles: ['admin'] },
+        { id: 'kiosks', label: '키오스크·휴대폰 관리', icon: QrCode, roles: ['admin'] },
         { id: 'settings', label: '환경 설정', icon: Settings, roles: ['admin'] },
       ]
     }
@@ -527,6 +529,7 @@ function App() {
                  adminSubTab === 'attendance' ? <LivePresence /> : 
                  adminSubTab === 'attendance_print' ? <AttendancePrint /> :
                  adminSubTab === 'students' ? <StudentManagement /> :
+                 adminSubTab === 'kiosks' ? <KioskDeviceManager /> :
                  adminSubTab === 'settings' ? <SystemSettings /> :
                  <SafetySupervision />}
               </div>

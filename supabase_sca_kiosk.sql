@@ -83,6 +83,8 @@ CREATE TABLE IF NOT EXISTS sca.kiosks (
     created_at TIMESTAMPTZ DEFAULT NOW(),
     last_seen_at TIMESTAMPTZ
 );
+-- 키오스크가 1분마다 보내는 기기 상태 (화면 꺼짐 방지·충전·화면 멈춤 기록 등, 관리 화면 표시용)
+ALTER TABLE sca.kiosks ADD COLUMN IF NOT EXISTS last_status JSONB;
 
 -- 키오스크 "스캔 발생" 신호 (비밀 정보 없음, 실시간 구독용 → 스캔 즉시 QR 교체)
 CREATE TABLE IF NOT EXISTS sca.kiosk_signals (
@@ -581,8 +583,32 @@ BEGIN
 END;
 $$;
 
+-- 8-2b. 키오스크 이름 변경 / 삭제 (관리자). 삭제는 사용 중지된 키오스크만
+CREATE OR REPLACE FUNCTION sca.kiosk_rename(p_kiosk_id UUID, p_name TEXT)
+RETURNS VOID LANGUAGE plpgsql SECURITY DEFINER SET search_path = sca, public AS $fn$
+BEGIN
+    IF NOT sca.is_admin() THEN RAISE EXCEPTION '관리자만 변경할 수 있습니다.'; END IF;
+    IF COALESCE(TRIM(p_name), '') = '' THEN RAISE EXCEPTION '이름을 입력하세요.'; END IF;
+    UPDATE sca.kiosks SET name = TRIM(p_name) WHERE id = p_kiosk_id;
+    IF NOT FOUND THEN RAISE EXCEPTION '키오스크를 찾을 수 없습니다.'; END IF;
+END;
+$fn$;
+
+CREATE OR REPLACE FUNCTION sca.kiosk_delete(p_kiosk_id UUID)
+RETURNS VOID LANGUAGE plpgsql SECURITY DEFINER SET search_path = sca, public AS $fn$
+BEGIN
+    IF NOT sca.is_admin() THEN RAISE EXCEPTION '관리자만 삭제할 수 있습니다.'; END IF;
+    IF EXISTS (SELECT 1 FROM sca.kiosks WHERE id = p_kiosk_id AND is_active) THEN
+        RAISE EXCEPTION '사용 중인 키오스크는 삭제할 수 없습니다. 먼저 사용 중지하세요.';
+    END IF;
+    DELETE FROM sca.kiosks WHERE id = p_kiosk_id;   -- QR·진행권·신호는 함께 삭제, 입·퇴실 기록은 유지
+END;
+$fn$;
+
 -- 8-3. 새 QR 토큰 발급 (태블릿이 1분마다, 그리고 스캔 신호를 받을 때마다 호출)
-CREATE OR REPLACE FUNCTION sca.kiosk_issue_token(p_kiosk_id UUID, p_secret TEXT)
+--   p_status: 태블릿이 보내는 기기 상태 (선택)
+DROP FUNCTION IF EXISTS sca.kiosk_issue_token(UUID, TEXT);
+CREATE OR REPLACE FUNCTION sca.kiosk_issue_token(p_kiosk_id UUID, p_secret TEXT, p_status JSONB DEFAULT NULL)
 RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER SET search_path = sca, public, extensions AS $$
 DECLARE
     k sca.kiosks%ROWTYPE;
@@ -597,7 +623,7 @@ BEGIN
         RAISE EXCEPTION '사용이 중지된 키오스크입니다.';
     END IF;
 
-    UPDATE sca.kiosks SET last_seen_at = NOW() WHERE id = k.id;
+    UPDATE sca.kiosks SET last_seen_at = NOW(), last_status = COALESCE(p_status, last_status) WHERE id = k.id;
 
     -- 이전 QR 은 짧은 유예 후 만료 (화면 교체 순간 스캔한 학생 보호)
     UPDATE sca.qr_tokens
