@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { fabric } from 'fabric';
-import { Trash2, RotateCw, Plus, Save, Square, MousePointer2, Hash, Palette, Grid, LayoutTemplate, Printer, Ban } from 'lucide-react';
+import { Trash2, RotateCw, Plus, Save, Square, MousePointer2, Hash, Palette, Grid, LayoutTemplate, Printer, Ban, ZoomIn, ZoomOut, Maximize, ChevronLeft, ChevronRight, ChevronUp, ChevronDown } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { getCachedBranding } from '../../lib/branding';
 
@@ -31,13 +31,22 @@ const FloorPlanEditor = () => {
   const [printConfig, setPrintConfig] = useState({ paper: 'a4', orientation: 'portrait' });
   const [deletedIds, setDeletedIds] = useState([]);
 
-  // 화면 이동 범위 제한: 배치(좌석·구조물) 바깥으로는 여백(PAN_MARGIN)까지만 이동
-  //  · 배치가 화면보다 작으면 → 배치가 화면 밖으로 나가지 않게
-  //  · 배치가 화면보다 크면   → 배치 끝 + 여백까지만 스크롤
+  // 화면 이동 범위 제한: 배치(좌석·구조물) + '넓히기'로 늘린 편집 공간 바깥으로는 여백(PAN_MARGIN)까지만 이동
+  //  · 끝에 닿으면 그쪽 가장자리에 화살표 → 누르면 그 방향으로 책상 5개 정도(EXPAND_STEP) 편집 공간이 늘어남
+  //  · 늘린 공간에 좌석을 놓으면 배치 범위에 포함되어 계속 유지됨 (빈 채로 두면 다음에 열 때 원래대로)
   const PAN_MARGIN = 80;
-  const clampViewport = (canvas) => {
+  const SEAT_STEP = 80;                     // 책상 1개(72) + 간격
+  const EXPAND_STEP = SEAT_STEP * 5;        // 한 번 넓힐 때 책상 5개 정도
+  const MIN_ZOOM = 0.2;
+  const MAX_ZOOM = 2.5;
+  const extraRef = useRef({ left: 0, right: 0, top: 0, bottom: 0 });
+  const edgesRef = useRef('');
+  const [edges, setEdges] = useState({ left: false, right: false, top: false, bottom: false });
+  const [zoomPct, setZoomPct] = useState(100);
+
+  const getLayoutBounds = (canvas) => {
     const objects = canvas.getObjects();
-    if (objects.length === 0) return;
+    if (objects.length === 0) return null;
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
     objects.forEach(obj => {
       const b = obj.getBoundingRect(true);
@@ -46,17 +55,83 @@ const FloorPlanEditor = () => {
       maxX = Math.max(maxX, b.left + b.width);
       maxY = Math.max(maxY, b.top + b.height);
     });
+    return { minX, minY, maxX, maxY };
+  };
+
+  // 편집 가능 영역 = 배치 범위 + 넓힌 만큼
+  const getEditArea = (canvas) => {
+    const b = getLayoutBounds(canvas);
+    if (!b) return null;
+    const x = extraRef.current;
+    return { minX: b.minX - x.left, maxX: b.maxX + x.right, minY: b.minY - x.top, maxY: b.maxY + x.bottom };
+  };
+
+  const clampViewport = (canvas) => {
+    const area = getEditArea(canvas);
+    if (!area) {
+      if (edgesRef.current) { edgesRef.current = ''; setEdges({ left: false, right: false, top: false, bottom: false }); }
+      return;
+    }
     const vpt = canvas.viewportTransform;
     const zoom = vpt[0] || 1;
     const viewW = canvas.getWidth();
     const viewH = canvas.getHeight();
-    const clampAxis = (value, min, max, view) => {
-      const a = PAN_MARGIN - min * zoom;          // 배치 왼쪽(위쪽) 끝이 여백 위치에 올 때
-      const b = view - PAN_MARGIN - max * zoom;   // 배치 오른쪽(아래쪽) 끝이 여백 위치에 올 때
-      return Math.min(Math.max(value, Math.min(a, b)), Math.max(a, b));
+    const rangeOf = (min, max, view) => {
+      const a = PAN_MARGIN - min * zoom;          // 영역 왼쪽(위쪽) 끝이 여백 위치에 올 때
+      const b = view - PAN_MARGIN - max * zoom;   // 영역 오른쪽(아래쪽) 끝이 여백 위치에 올 때
+      return [Math.min(a, b), Math.max(a, b)];
     };
-    vpt[4] = clampAxis(vpt[4], minX, maxX, viewW);
-    vpt[5] = clampAxis(vpt[5], minY, maxY, viewH);
+    const [loX, hiX] = rangeOf(area.minX, area.maxX, viewW);
+    const [loY, hiY] = rangeOf(area.minY, area.maxY, viewH);
+    vpt[4] = Math.min(Math.max(vpt[4], loX), hiX);
+    vpt[5] = Math.min(Math.max(vpt[5], loY), hiY);
+    // 끝에 닿았는지 (값이 클수록 왼쪽/위쪽을 보고 있음)
+    const next = { left: vpt[4] >= hiX - 1, right: vpt[4] <= loX + 1, top: vpt[5] >= hiY - 1, bottom: vpt[5] <= loY + 1 };
+    const key = JSON.stringify(next);
+    if (key !== edgesRef.current) { edgesRef.current = key; setEdges(next); }
+  };
+
+  // 화살표: 그 방향으로 편집 공간 넓히고 화면도 그쪽으로 이동
+  const expandArea = (dir) => {
+    const canvas = fabricRef.current;
+    if (!canvas) return;
+    extraRef.current = { ...extraRef.current, [dir]: extraRef.current[dir] + EXPAND_STEP };
+    const vpt = canvas.viewportTransform;
+    const d = EXPAND_STEP * (vpt[0] || 1);
+    if (dir === 'left') vpt[4] += d;
+    if (dir === 'right') vpt[4] -= d;
+    if (dir === 'top') vpt[5] += d;
+    if (dir === 'bottom') vpt[5] -= d;
+    clampViewport(canvas);
+    canvas.setViewportTransform(vpt);
+    canvas.requestRenderAll();
+  };
+
+  // 확대·축소 (기준점: 화면 가운데 또는 마우스 위치)
+  const zoomAt = (factor, point) => {
+    const canvas = fabricRef.current;
+    if (!canvas) return;
+    const next = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, canvas.getZoom() * factor));
+    canvas.zoomToPoint(point || new fabric.Point(canvas.getWidth() / 2, canvas.getHeight() / 2), next);
+    clampViewport(canvas);
+    canvas.setViewportTransform(canvas.viewportTransform);
+    canvas.requestRenderAll();
+    setZoomPct(Math.round(next * 100));
+  };
+
+  // 전체 보기: 배치 전체가 화면에 들어오게
+  const fitLayout = () => {
+    const canvas = fabricRef.current;
+    const b = canvas && getLayoutBounds(canvas);
+    if (!b) return;
+    const pad = 40;
+    const w = Math.max(1, b.maxX - b.minX);
+    const h = Math.max(1, b.maxY - b.minY);
+    const z = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.min((canvas.getWidth() - pad * 2) / w, (canvas.getHeight() - pad * 2) / h, 1.5)));
+    canvas.setViewportTransform([z, 0, 0, z, canvas.getWidth() / 2 - (b.minX + w / 2) * z, canvas.getHeight() / 2 - (b.minY + h / 2) * z]);
+    clampViewport(canvas);
+    canvas.requestRenderAll();
+    setZoomPct(Math.round(z * 100));
   };
 
   const centerLayout = (targetCanvas) => {
@@ -86,10 +161,12 @@ const FloorPlanEditor = () => {
     // Calculate viewport offset to center the layout
     // Center point of layout: (minX + layoutWidth/2)
     // Center point of screen: (vptWidth / 2)
-    const offsetX = (vptWidth / 2) - (minX + layoutWidth / 2);
-    const offsetY = (vptHeight / 2) - (minY + layoutHeight / 2);
+    const z = canvas.getZoom() || 1;   // 확대·축소 배율 유지
+    const offsetX = (vptWidth / 2) - (minX + layoutWidth / 2) * z;
+    const offsetY = (vptHeight / 2) - (minY + layoutHeight / 2) * z;
 
-    canvas.setViewportTransform([1, 0, 0, 1, offsetX, offsetY]);
+    canvas.setViewportTransform([z, 0, 0, z, offsetX, offsetY]);
+    clampViewport(canvas);
     canvas.requestRenderAll();
   };
 
@@ -170,10 +247,26 @@ const FloorPlanEditor = () => {
     });
 
     fabricRef.current = canvas;
+    extraRef.current = { left: 0, right: 0, top: 0, bottom: 0 };   // 공간을 바꾸면 넓힌 편집 공간 초기화
+    setZoomPct(100);
 
     // 사용 금지 좌석: 빨간 X 표시 (좌석 위에 덧그림 → 이동·회전·확대해도 따라감)
     canvas.on('after:render', () => {
       const ctx = canvas.getContext();
+      // 넓힌 편집 공간을 점선으로 표시
+      const x = extraRef.current;
+      if (x.left || x.right || x.top || x.bottom) {
+        const area = getEditArea(canvas);
+        if (area) {
+          const v = canvas.viewportTransform;
+          ctx.save();
+          ctx.setLineDash([8, 6]);
+          ctx.strokeStyle = '#AEAEB2';
+          ctx.lineWidth = 1.5;
+          ctx.strokeRect(area.minX * v[0] + v[4], area.minY * v[3] + v[5], (area.maxX - area.minX) * v[0], (area.maxY - area.minY) * v[3]);
+          ctx.restore();
+        }
+      }
       canvas.getObjects().forEach(o => {
         if (!o.data?.isDisabled) return;
         const coords = typeof o.calcOCoords === 'function' ? o.calcOCoords() : o.oCoords;   // 화면 이동 중에도 정확한 위치
@@ -483,6 +576,13 @@ const FloorPlanEditor = () => {
     });
 
     canvas.on('mouse:wheel', (opt) => {
+      // Ctrl(⌘)+휠, 노트북 터치패드 두 손가락 벌리기 → 확대·축소
+      if (opt.e.ctrlKey || opt.e.metaKey) {
+        zoomAt(Math.pow(0.999, opt.e.deltaY), new fabric.Point(opt.e.offsetX, opt.e.offsetY));
+        opt.e.preventDefault();
+        opt.e.stopPropagation();
+        return;
+      }
       const vpt = canvas.viewportTransform;
       // 휠: 위아래 / Shift+휠·트랙패드 좌우: 옆으로
       if (opt.e.shiftKey && !opt.e.deltaX) vpt[4] -= opt.e.deltaY;
@@ -697,6 +797,7 @@ const FloorPlanEditor = () => {
      canvas.on('object:modified', async (e) => {
        const target = e.target;
        if (!target) return;
+       clampViewport(canvas);   // 배치 범위가 바뀌었을 수 있음 → 화살표 표시 갱신
  
        const objectsToUpdate = target.type === 'activeSelection' 
          ? target.getObjects() 
@@ -975,8 +1076,20 @@ const FloorPlanEditor = () => {
       selectable: false,
     });
 
+    // 지금 보고 있는 화면 가운데에 추가 (다른 좌석과 겹치면 조금씩 옆으로)
+    const cv = fabricRef.current;
+    const vpt = cv.viewportTransform;
+    const z = vpt[0] || 1;
+    let px = Math.round((cv.getWidth() / 2 - vpt[4]) / z - 36);
+    let py = Math.round((cv.getHeight() / 2 - vpt[5]) / z - 36);
+    const occupiedAt = (x, y) => cv.getObjects().some(o => {
+      const r = o.getBoundingRect(true);
+      return x < r.left + r.width && x + 72 > r.left && y < r.top + r.height && y + 72 > r.top;
+    });
+    for (let i = 0; i < 30 && occupiedAt(px, py); i++) px += SEAT_STEP;
+
     const group = new fabric.Group([seat, text], {
-      left: 150, top: 150,
+      left: px, top: py,
       originX: 'left',
       originY: 'top',
       perPixelTargetFind: true,
@@ -1607,6 +1720,40 @@ const FloorPlanEditor = () => {
             <span className="text-white text-[11px] font-black tracking-tight">드래그하여 공간요소 영역을 지정하세요</span>
           </div>
         )}
+
+        {/* 끝에 닿으면 그 방향으로 편집 공간 넓히기 */}
+        {edges.left && (
+          <button onClick={() => expandArea('left')} title="왼쪽으로 공간 넓히기 (책상 5개 정도)"
+            className="absolute left-3 top-1/2 -translate-y-1/2 z-30 flex flex-col items-center gap-1 px-2 py-3 rounded-2xl bg-ios-indigo text-white shadow-xl hover:bg-ios-indigo/90 ios-tap">
+            <ChevronLeft className="w-5 h-5" /><span className="text-[10px] font-black [writing-mode:vertical-rl]">넓히기</span>
+          </button>
+        )}
+        {edges.right && (
+          <button onClick={() => expandArea('right')} title="오른쪽으로 공간 넓히기 (책상 5개 정도)"
+            className={`absolute top-1/2 -translate-y-1/2 z-30 flex flex-col items-center gap-1 px-2 py-3 rounded-2xl bg-ios-indigo text-white shadow-xl hover:bg-ios-indigo/90 ios-tap ${selectedSeat ? 'right-[19rem]' : 'right-3'}`}>
+            <ChevronRight className="w-5 h-5" /><span className="text-[10px] font-black [writing-mode:vertical-rl]">넓히기</span>
+          </button>
+        )}
+        {edges.top && (
+          <button onClick={() => expandArea('top')} title="위쪽으로 공간 넓히기 (책상 5개 정도)"
+            className="absolute top-3 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1 px-4 py-2 rounded-2xl bg-ios-indigo text-white shadow-xl hover:bg-ios-indigo/90 ios-tap">
+            <ChevronUp className="w-5 h-5" /><span className="text-[11px] font-black">위로 넓히기</span>
+          </button>
+        )}
+        {edges.bottom && (
+          <button onClick={() => expandArea('bottom')} title="아래쪽으로 공간 넓히기 (책상 5개 정도)"
+            className="absolute bottom-3 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1 px-4 py-2 rounded-2xl bg-ios-indigo text-white shadow-xl hover:bg-ios-indigo/90 ios-tap">
+            <ChevronDown className="w-5 h-5" /><span className="text-[11px] font-black">아래로 넓히기</span>
+          </button>
+        )}
+
+        {/* 확대·축소 */}
+        <div className="absolute left-4 bottom-4 z-30 flex items-center gap-1 bg-white/90 backdrop-blur border border-gray-100 rounded-2xl shadow-lg p-1">
+          <button onClick={() => zoomAt(1 / 1.2)} className="p-2 rounded-xl hover:bg-gray-100" title="축소 (Ctrl+휠)"><ZoomOut className="w-4 h-4 text-[#1C1C1E]" /></button>
+          <span className="w-12 text-center text-[11px] font-black text-ios-gray tabular-nums">{zoomPct}%</span>
+          <button onClick={() => zoomAt(1.2)} className="p-2 rounded-xl hover:bg-gray-100" title="확대 (Ctrl+휠)"><ZoomIn className="w-4 h-4 text-[#1C1C1E]" /></button>
+          <button onClick={fitLayout} className="flex items-center gap-1 px-2.5 py-2 rounded-xl hover:bg-gray-100 text-[11px] font-black text-[#1C1C1E]" title="배치 전체가 보이게"><Maximize className="w-3.5 h-3.5" /> 전체 보기</button>
+        </div>
 
         {/* Canvas Host */}
         <div className="w-full h-full flex flex-col">

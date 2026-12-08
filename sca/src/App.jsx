@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react'
 import { Layout, Calendar, User, Settings, LogOut, Search, MapPin, ShieldCheck, Map, Users, RefreshCw, Printer, Box, QrCode, Unplug, CalendarDays, Clock } from 'lucide-react'
 import FloorPlanEditor from './components/admin/FloorPlanEditor'
-import AttendanceManager from './components/admin/AttendanceManager'
+import LivePresence from './components/admin/LivePresence'
 import SafetySupervision from './components/admin/SafetySupervision'
 import TeacherMobileView from './components/teacher/TeacherMobileView'
 import StudentMobileView from './components/student/StudentMobileView'
@@ -524,7 +524,7 @@ function App() {
                  adminSubTab === 'sessions' ? <ZoneManagement key="sessions" mode="sessions" /> :
                  adminSubTab === 'zone_grades' ? <ZoneGradeManager /> :
                  adminSubTab === 'layout' ? <FloorPlanEditor /> : 
-                 adminSubTab === 'attendance' ? <AttendanceManager /> : 
+                 adminSubTab === 'attendance' ? <LivePresence /> : 
                  adminSubTab === 'attendance_print' ? <AttendancePrint /> :
                  adminSubTab === 'students' ? <StudentManagement /> :
                  adminSubTab === 'settings' ? <SystemSettings /> :

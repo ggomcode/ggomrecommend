@@ -5,6 +5,7 @@ import { Check, User, PenTool, Search, LogOut, ChevronRight, ChevronLeft, Menu, 
 import { format, addDays, isWithinInterval, parseISO, startOfDay } from 'date-fns';
 import { ko } from 'date-fns/locale';
 import AttendanceManager from '../admin/AttendanceManager';
+import LivePresence from '../admin/LivePresence';
 import BookingWizard from '../booking/BookingWizard';
 import SeatManualSelectionModal from '../booking/SeatManualSelectionModal';
 import DateSessionSelector from '../common/DateSessionSelector';
@@ -532,7 +533,7 @@ const TeacherMobileView = ({ onLogout, currentUser }) => {
     const renderHeader = () => {
         if (currentView === 'attendance' || currentView === 'reservation' || currentView === 'supervision' || currentView === 'ranking') {
             const title = 
-                currentView === 'attendance' ? '출결 체크' : 
+                currentView === 'attendance' ? '실시간 출석 현황' : 
                 currentView === 'reservation' ? '학생 좌석 예약' : 
                 currentView === 'ranking' ? '학습 랭킹' :
                 '감독 서명';
@@ -593,7 +594,7 @@ const TeacherMobileView = ({ onLogout, currentUser }) => {
                     <div className="mobile-menu-btn-icon bg-rose-50">
                         <Check className="w-8 h-8 text-[#FF3B30]" />
                     </div>
-                    <span className="mobile-menu-btn-text">출결 체크</span>
+                    <span className="mobile-menu-btn-text">실시간 출석 현황</span>
                 </button>
                 <button onClick={() => { setCurrentView('reservation'); setReservationViewStep('search'); }} className="mobile-menu-btn">
                     <div className="mobile-menu-btn-icon bg-indigo-50">
@@ -896,7 +897,7 @@ const TeacherMobileView = ({ onLogout, currentUser }) => {
                 <>
                     {currentView === 'menu' && renderMenuView()}
                     {currentView === 'supervision' && renderSupervisionView()}
-                    {currentView === 'attendance' && renderAttendanceView()}
+                    {currentView === 'attendance' && <LivePresence mobile />}
                     {currentView === 'reservation' && renderReservationView()}
                     {currentView === 'ranking' && renderRankingView()}
                 </>

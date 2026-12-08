@@ -969,48 +969,94 @@ END;
 $$;
 
 
--- ── 10. 교사/관리자 수동 처리 (태블릿 고장·인터넷 장애 대비, 기록에 '수동' 표시) ──
-CREATE OR REPLACE FUNCTION sca.staff_check_in(p_student_id UUID, p_seat_id UUID, p_note TEXT DEFAULT NULL)
-RETURNS UUID LANGUAGE plpgsql SECURITY DEFINER SET search_path = sca, public AS $$
-DECLARE v_zone INTEGER; v_id UUID; v_disabled BOOLEAN;
+-- ── 10. 교사/관리자 수동 처리 (태블릿 고장·휴대폰 문제·퇴실 누락 구제, 기록에 '수동' 표시) ──
+--   · 사유는 반드시 입력 (note 에 '[처리 교사] 사유' 로 남음)
+--   · 시각: 기본은 지금. 수동 입실은 오늘 안, 퇴실은 입실한 날 안에서 바꿀 수 있음
+--   · 퇴실 누락(무효)이 된 기록도 실제 나간 시각을 넣어 '퇴실 완료'로 구제할 수 있음
+DROP FUNCTION IF EXISTS sca.staff_check_in(UUID, UUID, TEXT);
+DROP FUNCTION IF EXISTS sca.staff_check_out(UUID, TEXT);
+
+CREATE OR REPLACE FUNCTION sca._staff_note(p_old TEXT, p_action TEXT, p_note TEXT)
+RETURNS TEXT LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = sca, public AS $fn$
+DECLARE v_who TEXT;
+BEGIN
+    SELECT COALESCE(NULLIF(p.full_name, ''), p.username) INTO v_who FROM sca.profiles p WHERE p.id = auth.uid();
+    RETURN CONCAT_WS(' / ', NULLIF(p_old, ''),
+        format('%s %s(%s): %s', to_char(NOW() AT TIME ZONE 'Asia/Seoul', 'MM-DD HH24:MI'), p_action, COALESCE(v_who, '교사'), TRIM(p_note)));
+END;
+$fn$;
+
+CREATE OR REPLACE FUNCTION sca.staff_check_in(p_student_id UUID, p_seat_id UUID, p_note TEXT, p_at TIMESTAMPTZ DEFAULT NULL)
+RETURNS UUID LANGUAGE plpgsql SECURITY DEFINER SET search_path = sca, public AS $fn$
+DECLARE
+    v_zone INTEGER; v_id UUID; v_disabled BOOLEAN;
+    v_at TIMESTAMPTZ := COALESCE(p_at, NOW());
 BEGIN
     IF NOT sca.is_staff() THEN RAISE EXCEPTION '교사/관리자만 처리할 수 있습니다.'; END IF;
+    IF COALESCE(TRIM(p_note), '') = '' THEN RAISE EXCEPTION '사유를 입력하세요.'; END IF;
+    IF v_at > NOW() + INTERVAL '1 minute' THEN RAISE EXCEPTION '앞으로의 시각으로는 입실할 수 없습니다.'; END IF;
+    IF (v_at AT TIME ZONE 'Asia/Seoul')::DATE <> (NOW() AT TIME ZONE 'Asia/Seoul')::DATE THEN
+        RAISE EXCEPTION '수동 입실 시각은 오늘 안에서만 정할 수 있습니다.';
+    END IF;
     SELECT zone_id, is_disabled INTO v_zone, v_disabled FROM sca.seats WHERE id = p_seat_id;
     IF v_zone IS NULL THEN RAISE EXCEPTION '좌석을 찾을 수 없습니다.'; END IF;
     IF v_disabled THEN RAISE EXCEPTION '사용 금지된 좌석입니다.'; END IF;
     PERFORM sca.close_stale_visits(NULL, p_student_id);
     BEGIN
         INSERT INTO sca.visits (student_id, zone_id, seat_id, check_in_at, check_in_source, manual_by, note)
-        VALUES (p_student_id, v_zone, p_seat_id, NOW(), 'manual', auth.uid(), p_note)
+        VALUES (p_student_id, v_zone, p_seat_id, v_at, 'manual', auth.uid(), sca._staff_note(NULL, '수동 입실', p_note))
         RETURNING id INTO v_id;
     EXCEPTION WHEN unique_violation THEN
-        RAISE EXCEPTION '이미 입실 중인 학생이거나 사용 중인 좌석입니다.';
+        IF EXISTS (SELECT 1 FROM sca.visits WHERE student_id = p_student_id AND status = 'open') THEN
+            RAISE EXCEPTION '이미 입실 중인 학생입니다. 먼저 퇴실 처리하세요.';
+        END IF;
+        RAISE EXCEPTION '다른 학생이 사용 중인 좌석입니다.';
     END;
     RETURN v_id;
 END;
-$$;
+$fn$;
 
-CREATE OR REPLACE FUNCTION sca.staff_check_out(p_visit_id UUID, p_note TEXT DEFAULT NULL)
-RETURNS VOID LANGUAGE plpgsql SECURITY DEFINER SET search_path = sca, public AS $$
+-- 퇴실 처리 (재실 중) 또는 퇴실 누락 구제 (no_checkout → closed)
+CREATE OR REPLACE FUNCTION sca.staff_check_out(p_visit_id UUID, p_note TEXT, p_at TIMESTAMPTZ DEFAULT NULL)
+RETURNS VOID LANGUAGE plpgsql SECURITY DEFINER SET search_path = sca, public AS $fn$
+DECLARE
+    v sca.visits%ROWTYPE;
+    v_at TIMESTAMPTZ := COALESCE(p_at, NOW());
 BEGIN
     IF NOT sca.is_staff() THEN RAISE EXCEPTION '교사/관리자만 처리할 수 있습니다.'; END IF;
+    IF COALESCE(TRIM(p_note), '') = '' THEN RAISE EXCEPTION '사유를 입력하세요.'; END IF;
+    SELECT * INTO v FROM sca.visits WHERE id = p_visit_id FOR UPDATE;
+    IF NOT FOUND THEN RAISE EXCEPTION '기록을 찾을 수 없습니다.'; END IF;
+    IF v.status NOT IN ('open', 'no_checkout') THEN
+        RAISE EXCEPTION '재실 중이거나 퇴실 누락인 기록만 퇴실 처리할 수 있습니다.';
+    END IF;
+    IF v.status = 'no_checkout' AND p_at IS NULL THEN
+        RAISE EXCEPTION '퇴실 누락을 구제하려면 실제로 나간 시각을 입력하세요.';
+    END IF;
+    IF v_at <= v.check_in_at THEN RAISE EXCEPTION '퇴실 시각은 입실 시각(%)보다 늦어야 합니다.', to_char(v.check_in_at AT TIME ZONE 'Asia/Seoul', 'HH24:MI'); END IF;
+    IF v_at > NOW() + INTERVAL '1 minute' THEN RAISE EXCEPTION '앞으로의 시각으로는 퇴실할 수 없습니다.'; END IF;
+    IF (v_at AT TIME ZONE 'Asia/Seoul')::DATE <> (v.check_in_at AT TIME ZONE 'Asia/Seoul')::DATE THEN
+        RAISE EXCEPTION '퇴실 시각은 입실한 날 안에서만 정할 수 있습니다.';
+    END IF;
     UPDATE sca.visits
-    SET check_out_at = NOW(), status = 'closed', check_out_source = 'manual', manual_by = auth.uid(),
-        note = CONCAT_WS(' / ', note, p_note), updated_at = NOW()
-    WHERE id = p_visit_id AND status = 'open';
-    IF NOT FOUND THEN RAISE EXCEPTION '재실 중인 기록이 아닙니다.'; END IF;
-END;
-$$;
-
-CREATE OR REPLACE FUNCTION sca.staff_void_visit(p_visit_id UUID, p_note TEXT)
-RETURNS VOID LANGUAGE plpgsql SECURITY DEFINER SET search_path = sca, public AS $$
-BEGIN
-    IF NOT sca.is_staff() THEN RAISE EXCEPTION '교사/관리자만 처리할 수 있습니다.'; END IF;
-    UPDATE sca.visits
-    SET status = 'void', manual_by = auth.uid(), note = CONCAT_WS(' / ', note, p_note), updated_at = NOW()
+    SET check_out_at = v_at, status = 'closed', check_out_source = 'manual', manual_by = auth.uid(),
+        note = sca._staff_note(note, CASE WHEN v.status = 'no_checkout' THEN '퇴실 누락 구제' ELSE '수동 퇴실' END, p_note),
+        updated_at = NOW()
     WHERE id = p_visit_id;
 END;
-$$;
+$fn$;
+
+CREATE OR REPLACE FUNCTION sca.staff_void_visit(p_visit_id UUID, p_note TEXT)
+RETURNS VOID LANGUAGE plpgsql SECURITY DEFINER SET search_path = sca, public AS $fn$
+BEGIN
+    IF NOT sca.is_staff() THEN RAISE EXCEPTION '교사/관리자만 처리할 수 있습니다.'; END IF;
+    IF COALESCE(TRIM(p_note), '') = '' THEN RAISE EXCEPTION '사유를 입력하세요.'; END IF;
+    UPDATE sca.visits
+    SET status = 'void', manual_by = auth.uid(), note = sca._staff_note(note, '무효 처리', p_note), updated_at = NOW()
+    WHERE id = p_visit_id AND status <> 'void';
+    IF NOT FOUND THEN RAISE EXCEPTION '이미 무효이거나 없는 기록입니다.'; END IF;
+END;
+$fn$;
 
 
 -- ── 11. 출결 판정·이용 시간 통계 ────────────────────────────────────
@@ -1320,6 +1366,7 @@ REVOKE EXECUTE ON FUNCTION sca._attendance_report(DATE, DATE, INTEGER) FROM anon
 REVOKE EXECUTE ON FUNCTION sca.finalize_day(DATE, INTEGER) FROM anon, authenticated, public;
 REVOKE EXECUTE ON FUNCTION sca._finalize_pending(INTEGER, INTEGER) FROM anon, authenticated, public;
 REVOKE EXECUTE ON FUNCTION sca._refinalize_if_done(DATE, INTEGER) FROM anon, authenticated, public;
+REVOKE EXECUTE ON FUNCTION sca._staff_note(TEXT, TEXT, TEXT) FROM anon, authenticated, public;
 
 
 -- ── 13. 실시간 반영 등록 (좌석 사용 현황, 키오스크 스캔 신호) ────────
