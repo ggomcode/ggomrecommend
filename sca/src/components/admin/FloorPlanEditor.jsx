@@ -675,7 +675,7 @@ const FloorPlanEditor = () => {
                  newGroup.set({
                     borderColor: groupData.zoneColor || '#5E5CE6',
                     cornerColor: 'white',
-                    cornerStrokeColor: '#5E5CE6',
+                    cornerStrokeColor: '#F57C00',
                     transparentCorners: false,
                  });
              } else {
@@ -1376,7 +1376,7 @@ const FloorPlanEditor = () => {
                 .header .info .zone {
                   font-size: 10pt;
                   font-weight: 800;
-                  color: #5856D6;
+                  color: #F57C00;
                   margin: 0;
                 }
                 .header .info .date {

@@ -86,8 +86,10 @@ function Header({ cafeName, zoneName, student, passLeft }) {
     return (
         <div className="bg-white px-4 py-3 flex items-center justify-between shrink-0 border-b border-gray-100">
             <div>
-                <p className="text-[11px] font-black text-ios-amber">{zoneName}</p>
                 <p className="text-lg font-black text-[#1C1C1E] leading-tight">{cafeName}</p>
+                <p className="text-[10px] font-black text-ios-amber tracking-[0.25em]">
+                    STUDY CAFE{zoneName && zoneName !== cafeName ? ` · ${zoneName}` : ''}
+                </p>
             </div>
             <div className="text-right">
                 {student && <p className="text-sm font-black text-[#1C1C1E]">{student.name} <span className="text-ios-gray font-bold">{student.student_code}</span></p>}

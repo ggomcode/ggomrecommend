@@ -88,7 +88,7 @@ const DateSessionSelector = ({
                                 className={`
                                     flex-1 px-2 py-2.5 rounded-xl border transition-all flex flex-col items-center justify-center min-w-[60px]
                                     ${isActive 
-                                        ? 'bg-ios-indigo text-white border-ios-indigo shadow-md shadow-indigo-200' 
+                                        ? 'bg-ios-indigo text-white border-ios-indigo shadow-md shadow-orange-200' 
                                         : 'bg-white text-gray-500 border-gray-100 hover:border-gray-200'
                                     }
                                 `}

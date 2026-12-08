@@ -87,6 +87,15 @@ function Sheet({ title, onClose, children }) {
     );
 }
 
+// 좌석 구역 색을 흰색(또는 검정)과 섞기 → 빈자리는 옅은 파스텔, 글씨는 같은 색 계열로 진하게
+function mixColor(hex, target, amount) {
+    const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || '').trim());
+    const base = m ? m[1] : 'F57C00';
+    const c = [0, 2, 4].map((i) => parseInt(base.slice(i, i + 2), 16));
+    const t = target === 'white' ? 255 : 0;
+    return `rgb(${c.map((v) => Math.round(v + (t - v) * amount)).join(',')})`;
+}
+
 // ── 좌석 지도 (화면 너비에 맞춰 축소) ─────────────────────────────
 function StaffSeatMap({ items, visitBySeat, onSeat }) {
     const boxRef = useRef(null);
@@ -128,23 +137,19 @@ function StaffSeatMap({ items, visitBySeat, onSeat }) {
                         );
                     }
                     const v = visitBySeat.get(s.id);
-                    const color = s.zone_color || '#5E5CE6';
+                    const color = s.zone_color || '#F57C00';
+                    // 사용 중: 구역 색 진하게 / 빈자리: 구역 색 옅은 파스텔 / 사용 금지: 흰색 + '(사용불가)'
                     const style = s.is_disabled
-                        ? { background: '#FFF1F0', color: '#C7C7CC', borderColor: '#FFC9C5' }
+                        ? { background: '#fff', color: '#AEAEB2', borderColor: '#E5E5EA' }
                         : v ? { background: color, color: '#fff', borderColor: color }
-                            : { background: '#fff', color: '#8E8E93', borderColor: '#E5E5EA' };
+                            : { background: mixColor(color, 'white', 0.82), color: mixColor(color, 'black', 0.35), borderColor: mixColor(color, 'white', 0.5) };
                     return (
                         <button key={s.id} type="button" onClick={() => onSeat(s, v)}
                             style={{ ...base, ...style, borderWidth: Math.max(1, 2 * scale), borderRadius: 8 * scale, fontSize: Math.max(8, 12 * scale) }}
                             className="relative overflow-hidden border-solid font-black flex flex-col items-center justify-center leading-tight hover:ring-2 hover:ring-ios-indigo/40">
                             <span className="opacity-80">{seatLabel(s)}</span>
                             {v && <span className="truncate max-w-full px-0.5" style={{ fontSize: Math.max(8, 13 * scale) }}>{v.student?.full_name || '?'}</span>}
-                            {s.is_disabled && (
-                                <svg className="absolute inset-0 w-full h-full pointer-events-none" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-                                    <line x1="14" y1="14" x2="86" y2="86" stroke="#FF3B30" strokeWidth="3" vectorEffect="non-scaling-stroke" />
-                                    <line x1="86" y1="14" x2="14" y2="86" stroke="#FF3B30" strokeWidth="3" vectorEffect="non-scaling-stroke" />
-                                </svg>
-                            )}
+                            {s.is_disabled && <span className="font-bold" style={{ fontSize: Math.max(7, 10 * scale) }}>(사용불가)</span>}
                         </button>
                     );
                 })}
@@ -356,7 +361,12 @@ export default function LivePresence({ mobile = false }) {
                         <div className="border border-gray-100 rounded-2xl p-2">
                             <StaffSeatMap items={items} visitBySeat={visitBySeat} onSeat={onSeat} />
                         </div>
-                        <p className="text-[11px] font-bold text-ios-gray">앉아 있는 좌석을 누르면 퇴실·무효 처리, 빈 좌석을 누르면 수동 입실할 수 있습니다.</p>
+                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] font-bold text-ios-gray">
+                            <span className="flex items-center gap-1"><i className="w-3.5 h-3.5 rounded inline-block bg-ios-indigo" />사용 중 (구역 색 진하게 + 학생 이름)</span>
+                            <span className="flex items-center gap-1"><i className="w-3.5 h-3.5 rounded inline-block border" style={{ background: mixColor('#F57C00', 'white', 0.82), borderColor: mixColor('#F57C00', 'white', 0.5) }} />빈자리 (구역 색 옅게)</span>
+                            <span className="flex items-center gap-1"><i className="w-3.5 h-3.5 rounded inline-block bg-white border border-gray-200" />사용불가</span>
+                            <span>· 앉은 좌석을 누르면 퇴실·무효 처리, 빈 좌석을 누르면 수동 입실</span>
+                        </div>
                     </div>
                 )}
 

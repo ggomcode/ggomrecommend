@@ -15,7 +15,7 @@ import { supabase } from '../../lib/supabase';
 const INK = '#1C1C1E';
 const MUTED = '#8E8E93';
 const GRID = '#F2F2F7';
-const BAR = '#5E5CE6';          // 단일 계열: 앱 기본 색 (범례 없이 제목으로 설명)
+const BAR = '#F57C00';          // 단일 계열: 앱 기본 강조색 (범례 없이 제목으로 설명)
 const WEEK = ['월', '화', '수', '목', '금', '토', '일'];
 const HOURS = Array.from({ length: 18 }, (_, i) => i + 6);   // 06시 ~ 23시
 
@@ -369,7 +369,7 @@ export default function AttendanceStats() {
                                         <CartesianGrid vertical={false} stroke={GRID} />
                                         <XAxis dataKey="label" tick={{ fontSize: 10, fill: MUTED }} tickLine={false} axisLine={{ stroke: GRID }} interval="preserveStartEnd" minTickGap={12} />
                                         <YAxis tick={{ fontSize: 10, fill: MUTED }} tickLine={false} axisLine={false} allowDecimals={false} />
-                                        <Tooltip content={<ChartTip unit="min" />} cursor={{ fill: '#5E5CE610' }} />
+                                        <Tooltip content={<ChartTip unit="min" />} cursor={{ fill: '#F57C0014' }} />
                                         <Bar dataKey="hours" fill={BAR} radius={[4, 4, 0, 0]} maxBarSize={28} />
                                     </BarChart>
                                 </ResponsiveContainer>
@@ -381,7 +381,7 @@ export default function AttendanceStats() {
                                         <CartesianGrid vertical={false} stroke={GRID} />
                                         <XAxis dataKey="label" tick={{ fontSize: 10, fill: MUTED }} tickLine={false} axisLine={{ stroke: GRID }} interval="preserveStartEnd" minTickGap={12} />
                                         <YAxis tick={{ fontSize: 10, fill: MUTED }} tickLine={false} axisLine={false} allowDecimals={false} />
-                                        <Tooltip content={<ChartTip unit="people" />} cursor={{ fill: '#5E5CE610' }} />
+                                        <Tooltip content={<ChartTip unit="people" />} cursor={{ fill: '#F57C0014' }} />
                                         <Bar dataKey="students" fill={BAR} radius={[4, 4, 0, 0]} maxBarSize={28} />
                                     </BarChart>
                                 </ResponsiveContainer>
@@ -397,7 +397,7 @@ export default function AttendanceStats() {
                                 </div>
                                 <div className="flex items-center gap-1 text-[10px] font-bold text-ios-gray">
                                     0명
-                                    {[0.1, 0.3, 0.5, 0.75, 1].map((a) => <span key={a} className="w-5 h-3 rounded-sm inline-block" style={{ background: `rgba(94,92,230,${a})` }} />)}
+                                    {[0.1, 0.3, 0.5, 0.75, 1].map((a) => <span key={a} className="w-5 h-3 rounded-sm inline-block" style={{ background: `rgba(245,124,0,${a})` }} />)}
                                     {Math.ceil(heat.max)}명
                                 </div>
                             </div>
@@ -420,7 +420,7 @@ export default function AttendanceStats() {
                                                         <td key={h} className="p-[1px]">
                                                             <div title={`${WEEK[d]}요일 ${h}시대 평균 ${v}명`}
                                                                 className="w-7 h-6 rounded-[4px] flex items-center justify-center hover:ring-2 hover:ring-[#1C1C1E]/30"
-                                                                style={{ background: v ? `rgba(94,92,230,${0.08 + a * 0.92})` : '#F7F7F9', color: a > 0.55 ? '#fff' : INK }}>
+                                                                style={{ background: v ? `rgba(245,124,0,${0.08 + a * 0.92})` : '#F7F7F9', color: a > 0.55 ? '#fff' : INK }}>
                                                                 {v >= 1 ? Math.round(v) : ''}
                                                             </div>
                                                         </td>
@@ -441,7 +441,7 @@ export default function AttendanceStats() {
                                     <CartesianGrid horizontal={false} stroke={GRID} />
                                     <XAxis type="number" tick={{ fontSize: 10, fill: MUTED }} tickLine={false} axisLine={false} />
                                     <YAxis type="category" dataKey="name" tick={{ fontSize: 11, fill: INK, fontWeight: 700 }} tickLine={false} axisLine={false} width={72} />
-                                    <Tooltip cursor={{ fill: '#5E5CE610' }} content={({ active, payload }) => active && payload?.length ? (
+                                    <Tooltip cursor={{ fill: '#F57C0014' }} content={({ active, payload }) => active && payload?.length ? (
                                         <div className="bg-white border border-gray-100 shadow-lg rounded-xl px-3 py-2 text-xs font-bold">
                                             <p className="font-black text-[#1C1C1E]">{payload[0].payload.name}</p>
                                             <p className="text-ios-gray">1인 평균 {hoursText(payload[0].payload.avgHours * 60)} · 이용 {payload[0].payload.students}명 · 합계 {hoursText(payload[0].payload.hours * 60)}</p>

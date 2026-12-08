@@ -559,8 +559,10 @@ function QrScreen({ creds, onUnregistered }) {
             <div className="flex-1 flex flex-col landscape:flex-row items-center justify-center gap-8 landscape:gap-16 p-8">
                 {/* 안내 */}
                 <div className="text-center landscape:text-left max-w-md">
-                    <p className="text-sm font-black text-ios-amber tracking-widest">{qr?.zoneName || ''}</p>
-                    <h1 className="text-5xl font-black text-[#1C1C1E] tracking-tight mt-1">{cafeName}</h1>
+                    <h1 className="text-5xl font-black text-[#1C1C1E] tracking-tight">{cafeName}</h1>
+                    <p className="text-sm font-black text-ios-amber tracking-[0.3em] mt-2">
+                        STUDY CAFE{qr?.zoneName && qr.zoneName !== cafeName ? ` · ${qr.zoneName}` : ''}
+                    </p>
                     <p className="text-lg font-bold text-ios-gray mt-6">{dateText}</p>
                     <p className="text-7xl font-black text-[#1C1C1E] tabular-nums leading-none mt-1">{timeText}</p>
                     <ol className="mt-8 space-y-3 text-lg font-bold text-[#1C1C1E]">

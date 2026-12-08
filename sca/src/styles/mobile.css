@@ -368,7 +368,7 @@
   background-color: #ff9500;
 }
 .text-ios-indigo {
-  color: #5856d6;
+  color: #f57c00; /* 꼼스카 기본 강조색 (주황) */
 }
 
 /* Solid backgrounds for "Checked" active status on the left */
