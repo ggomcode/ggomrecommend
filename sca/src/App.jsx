@@ -4,6 +4,7 @@ import FloorPlanEditor from './components/admin/FloorPlanEditor'
 import LivePresence from './components/admin/LivePresence'
 import KioskDeviceManager from './components/admin/KioskDeviceManager'
 import AttendanceStats from './components/admin/AttendanceStats'
+import DutyTeachers from './components/admin/DutyTeachers'
 import SafetySupervision from './components/admin/SafetySupervision'
 import TeacherMobileView from './components/teacher/TeacherMobileView'
 import StudentPortal from './components/student/StudentPortal'
@@ -253,6 +254,12 @@ function App() {
       ]
     },
     {
+      group: '감독 관리',
+      items: [
+        { id: 'duty_teachers', label: '감독 교사 명단', icon: Users, roles: ['admin'] },
+      ]
+    },
+    {
       group: '통계',
       items: [
         { id: 'stats', label: '출결 통계', icon: BarChart3, roles: ['admin'] },
@@ -451,6 +458,7 @@ function App() {
                  adminSubTab === 'students' ? <StudentManagement /> :
                  adminSubTab === 'kiosks' ? <KioskDeviceManager /> :
                  adminSubTab === 'stats' ? <AttendanceStats /> :
+                 adminSubTab === 'duty_teachers' ? <DutyTeachers /> :
                  adminSubTab === 'settings' ? <SystemSettings /> :
                  <SafetySupervision />}
               </div>

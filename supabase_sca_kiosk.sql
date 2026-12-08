@@ -240,6 +240,46 @@ CREATE TABLE IF NOT EXISTS sca.strike_releases (
 );
 CREATE INDEX IF NOT EXISTS idx_sca_strike_releases_student ON sca.strike_releases (student_id, period_start);
 
+-- 감독 교사 명단 (학년도별). 엑셀로 처음 올리고 이후 화면에서 수정 (수정할 때마다 사유 기록)
+--   재직 기간: 빈칸 = 계속 근무. 2학기 두 칸이 모두 비면 2학기 재직. 근무하지 않는 학기는 sN_leave = TRUE ('휴직')
+CREATE TABLE IF NOT EXISTS sca.duty_teachers (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    academic_year INTEGER NOT NULL,
+    seq INTEGER,
+    name TEXT NOT NULL,
+    department TEXT,
+    birth_year INTEGER,                         -- 나이순 정렬용 (생년월일 중 태어난 해만 저장)
+    s1_start DATE,
+    s1_end DATE,
+    s1_leave BOOLEAN NOT NULL DEFAULT FALSE,
+    s2_start DATE,
+    s2_end DATE,
+    s2_leave BOOLEAN NOT NULL DEFAULT FALSE,
+    preferred_days TEXT[] NOT NULL DEFAULT '{}',    -- 희망 요일 (여러 개 가능)
+    unavailable_days TEXT[] NOT NULL DEFAULT '{}',  -- 불가 요일 (절대 배정 안 함)
+    opt_out BOOLEAN NOT NULL DEFAULT FALSE,          -- 감독 비희망 (배정 대상 제외)
+    memo TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_sca_duty_teachers_year ON sca.duty_teachers (academic_year, seq);
+
+-- 감독 명단·감독표 변경 기록 (관리자, 사유 필수)
+CREATE TABLE IF NOT EXISTS sca.duty_change_log (
+    id BIGSERIAL PRIMARY KEY,
+    academic_year INTEGER,
+    target TEXT NOT NULL,                       -- teacher / assignment / import
+    target_id UUID,
+    action TEXT NOT NULL,                       -- add / edit / delete / import / ...
+    summary TEXT,                               -- 사람이 읽는 한 줄 요약
+    detail JSONB,
+    reason TEXT NOT NULL,
+    changed_by UUID,
+    changed_by_name TEXT,
+    changed_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_sca_duty_change_log_year ON sca.duty_change_log (academic_year, changed_at DESC);
+
 -- 확정을 마친 날짜 (기록이 없는 날도 표시 → 다시 계산하지 않음)
 CREATE TABLE IF NOT EXISTS sca.attendance_days (
     report_date DATE NOT NULL,
@@ -275,7 +315,7 @@ BEGIN
     FOREACH t IN ARRAY ARRAY[
         'session_groups', 'kiosks', 'kiosk_signals', 'qr_tokens', 'scan_passes',
         'student_devices', 'device_changes', 'visits', 'seat_occupancy', 'session_date_overrides',
-        'attendance_daily', 'attendance_days', 'strike_releases'
+        'attendance_daily', 'attendance_days', 'strike_releases', 'duty_teachers', 'duty_change_log'
     ] LOOP
         EXECUTE format('ALTER TABLE sca.%I ENABLE ROW LEVEL SECURITY', t);
         EXECUTE format('DROP POLICY IF EXISTS "sca public access" ON sca.%I', t);
@@ -302,6 +342,9 @@ CREATE POLICY "sca staff read" ON sca.student_devices FOR SELECT TO authenticate
 CREATE POLICY "sca staff read" ON sca.attendance_daily FOR SELECT TO authenticated USING (sca.is_staff());
 CREATE POLICY "sca staff read" ON sca.attendance_days  FOR SELECT TO authenticated USING (sca.is_staff());
 CREATE POLICY "sca staff read" ON sca.strike_releases  FOR SELECT TO authenticated USING (sca.is_staff());
+-- 감독 명단·변경 기록: 교사·관리자만 읽기, 쓰기는 서버 함수(관리자)로만
+CREATE POLICY "sca staff read" ON sca.duty_teachers    FOR SELECT TO authenticated USING (sca.is_staff());
+CREATE POLICY "sca staff read" ON sca.duty_change_log  FOR SELECT TO authenticated USING (sca.is_staff());
 -- qr_tokens, scan_passes: 정책 없음 = 외부 접근 완전 차단 (서버 함수만 사용)
 
 
@@ -1701,6 +1744,107 @@ END;
 $fn$;
 
 
+-- ── 11-6. 감독 교사 명단 ────────────────────────────────────────────
+CREATE OR REPLACE FUNCTION sca._duty_actor_name()
+RETURNS TEXT LANGUAGE sql STABLE SECURITY DEFINER SET search_path = sca, public AS $fn$
+    SELECT COALESCE((SELECT NULLIF(p.full_name, '') FROM sca.profiles p WHERE p.id = auth.uid()), '관리자');
+$fn$;
+
+-- 한 명 추가·수정 (p_row: duty_teachers 열 이름의 JSON, id 가 있으면 수정)
+CREATE OR REPLACE FUNCTION sca.duty_teacher_save(p_row JSONB, p_reason TEXT)
+RETURNS UUID LANGUAGE plpgsql SECURITY DEFINER SET search_path = sca, public AS $fn$
+DECLARE
+    r sca.duty_teachers;
+    v_before JSONB;
+    v_id UUID;
+BEGIN
+    IF NOT sca.is_admin() THEN RAISE EXCEPTION '관리자만 수정할 수 있습니다.'; END IF;
+    IF COALESCE(TRIM(p_reason), '') = '' THEN RAISE EXCEPTION '변경 사유를 입력하세요.'; END IF;
+    r := jsonb_populate_record(NULL::sca.duty_teachers, p_row);
+    IF COALESCE(TRIM(r.name), '') = '' THEN RAISE EXCEPTION '성명을 입력하세요.'; END IF;
+
+    IF r.id IS NOT NULL THEN
+        SELECT to_jsonb(t) INTO v_before FROM sca.duty_teachers t WHERE t.id = r.id;
+        IF v_before IS NULL THEN RAISE EXCEPTION '교사를 찾을 수 없습니다.'; END IF;
+        UPDATE sca.duty_teachers SET
+            seq = r.seq, name = TRIM(r.name), department = NULLIF(TRIM(COALESCE(r.department, '')), ''),
+            birth_year = r.birth_year,
+            s1_start = r.s1_start, s1_end = r.s1_end, s1_leave = COALESCE(r.s1_leave, FALSE),
+            s2_start = r.s2_start, s2_end = r.s2_end, s2_leave = COALESCE(r.s2_leave, FALSE),
+            preferred_days = COALESCE(r.preferred_days, '{}'), unavailable_days = COALESCE(r.unavailable_days, '{}'),
+            opt_out = COALESCE(r.opt_out, FALSE), memo = NULLIF(TRIM(COALESCE(r.memo, '')), ''), updated_at = NOW()
+        WHERE id = r.id;
+        v_id := r.id;
+    ELSE
+        IF r.academic_year IS NULL THEN RAISE EXCEPTION '학년도가 필요합니다.'; END IF;
+        INSERT INTO sca.duty_teachers (academic_year, seq, name, department, birth_year,
+            s1_start, s1_end, s1_leave, s2_start, s2_end, s2_leave, preferred_days, unavailable_days, opt_out, memo)
+        VALUES (r.academic_year,
+            COALESCE(r.seq, (SELECT COALESCE(MAX(seq), 0) + 1 FROM sca.duty_teachers WHERE academic_year = r.academic_year)),
+            TRIM(r.name), NULLIF(TRIM(COALESCE(r.department, '')), ''), r.birth_year,
+            r.s1_start, r.s1_end, COALESCE(r.s1_leave, FALSE), r.s2_start, r.s2_end, COALESCE(r.s2_leave, FALSE),
+            COALESCE(r.preferred_days, '{}'), COALESCE(r.unavailable_days, '{}'), COALESCE(r.opt_out, FALSE),
+            NULLIF(TRIM(COALESCE(r.memo, '')), ''))
+        RETURNING id INTO v_id;
+    END IF;
+
+    INSERT INTO sca.duty_change_log (academic_year, target, target_id, action, summary, detail, reason, changed_by, changed_by_name)
+    SELECT t.academic_year, 'teacher', t.id,
+           CASE WHEN v_before IS NULL THEN 'add' ELSE 'edit' END,
+           CASE WHEN v_before IS NULL THEN t.name || ' 교사 추가' ELSE t.name || ' 교사 정보 수정' END,
+           jsonb_build_object('before', v_before, 'after', to_jsonb(t)),
+           TRIM(p_reason), auth.uid(), sca._duty_actor_name()
+    FROM sca.duty_teachers t WHERE t.id = v_id;
+    RETURN v_id;
+END;
+$fn$;
+
+CREATE OR REPLACE FUNCTION sca.duty_teacher_delete(p_id UUID, p_reason TEXT)
+RETURNS VOID LANGUAGE plpgsql SECURITY DEFINER SET search_path = sca, public AS $fn$
+DECLARE v_before sca.duty_teachers;
+BEGIN
+    IF NOT sca.is_admin() THEN RAISE EXCEPTION '관리자만 삭제할 수 있습니다.'; END IF;
+    IF COALESCE(TRIM(p_reason), '') = '' THEN RAISE EXCEPTION '삭제 사유를 입력하세요.'; END IF;
+    SELECT * INTO v_before FROM sca.duty_teachers WHERE id = p_id;
+    IF NOT FOUND THEN RAISE EXCEPTION '교사를 찾을 수 없습니다.'; END IF;
+    DELETE FROM sca.duty_teachers WHERE id = p_id;
+    INSERT INTO sca.duty_change_log (academic_year, target, target_id, action, summary, detail, reason, changed_by, changed_by_name)
+    VALUES (v_before.academic_year, 'teacher', p_id, 'delete', v_before.name || ' 교사 삭제',
+            jsonb_build_object('before', to_jsonb(v_before)), TRIM(p_reason), auth.uid(), sca._duty_actor_name());
+END;
+$fn$;
+
+-- 엑셀 명단 한꺼번에 등록. p_replace = TRUE 이면 그 학년도 명단을 지우고 새로 등록
+CREATE OR REPLACE FUNCTION sca.duty_teachers_import(p_year INTEGER, p_rows JSONB, p_replace BOOLEAN)
+RETURNS INTEGER LANGUAGE plpgsql SECURITY DEFINER SET search_path = sca, public AS $fn$
+DECLARE v_count INTEGER; v_removed INTEGER := 0;
+BEGIN
+    IF NOT sca.is_admin() THEN RAISE EXCEPTION '관리자만 등록할 수 있습니다.'; END IF;
+    IF p_year IS NULL THEN RAISE EXCEPTION '학년도가 필요합니다.'; END IF;
+    IF p_replace THEN
+        DELETE FROM sca.duty_teachers WHERE academic_year = p_year;
+        GET DIAGNOSTICS v_removed = ROW_COUNT;
+    END IF;
+    INSERT INTO sca.duty_teachers (academic_year, seq, name, department, birth_year,
+        s1_start, s1_end, s1_leave, s2_start, s2_end, s2_leave, preferred_days, unavailable_days, opt_out, memo)
+    SELECT p_year, x.seq, TRIM(x.name), NULLIF(TRIM(COALESCE(x.department, '')), ''), x.birth_year,
+           x.s1_start, x.s1_end, COALESCE(x.s1_leave, FALSE), x.s2_start, x.s2_end, COALESCE(x.s2_leave, FALSE),
+           COALESCE(x.preferred_days, '{}'), COALESCE(x.unavailable_days, '{}'), COALESCE(x.opt_out, FALSE),
+           NULLIF(TRIM(COALESCE(x.memo, '')), '')
+    FROM jsonb_populate_recordset(NULL::sca.duty_teachers, p_rows) x
+    WHERE COALESCE(TRIM(x.name), '') <> '';
+    GET DIAGNOSTICS v_count = ROW_COUNT;
+    INSERT INTO sca.duty_change_log (academic_year, target, action, summary, detail, reason, changed_by, changed_by_name)
+    VALUES (p_year, 'import', 'import',
+            CASE WHEN p_replace THEN format('엑셀로 명단 새로 등록 (%s명, 기존 %s명 교체)', v_count, v_removed)
+                 ELSE format('엑셀로 명단 추가 (%s명)', v_count) END,
+            jsonb_build_object('count', v_count, 'removed', v_removed, 'replace', p_replace),
+            '엑셀 업로드', auth.uid(), sca._duty_actor_name());
+    RETURN v_count;
+END;
+$fn$;
+
+
 -- ── 12. 함수 실행 권한 ─────────────────────────────────────────────
 GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA sca TO anon, authenticated, service_role;
 -- 내부용 함수는 외부 직접 호출 차단
@@ -1714,6 +1858,7 @@ REVOKE EXECUTE ON FUNCTION sca._refinalize_if_done(DATE, INTEGER) FROM anon, aut
 REVOKE EXECUTE ON FUNCTION sca._staff_note(TEXT, TEXT, TEXT) FROM anon, authenticated, public;
 REVOKE EXECUTE ON FUNCTION sca._strike_list(UUID) FROM anon, authenticated, public;
 REVOKE EXECUTE ON FUNCTION sca.strike_status(UUID) FROM anon, authenticated, public;
+REVOKE EXECUTE ON FUNCTION sca._duty_actor_name() FROM anon, authenticated, public;
 
 
 -- ── 13. 실시간 반영 등록 (좌석 사용 현황, 키오스크 스캔 신호) ────────
@@ -1726,17 +1871,19 @@ EXCEPTION WHEN undefined_object THEN
 END $$;
 
 
--- ── 14. 확인용 (결과: 테이블 13개 + 최근 추가한 함수 9개 = 22줄이 보이면 성공) ──
+-- ── 14. 확인용 (결과: 테이블 15개 + 최근 추가한 함수 12개 = 27줄이 보이면 성공) ──
 SELECT '테이블' AS 종류, table_name AS 이름
 FROM information_schema.tables
 WHERE table_schema = 'sca'
   AND table_name IN ('session_groups', 'kiosks', 'kiosk_signals', 'qr_tokens', 'scan_passes',
                      'student_devices', 'device_changes', 'visits', 'seat_occupancy', 'session_date_overrides',
-                     'attendance_daily', 'attendance_days', 'strike_releases')
+                     'attendance_daily', 'attendance_days', 'strike_releases',
+                     'duty_teachers', 'duty_change_log')
 UNION ALL
 SELECT DISTINCT '함수', routine_name
 FROM information_schema.routines
 WHERE routine_schema = 'sca'
   AND routine_name IN ('kiosk_rename', 'kiosk_delete', 'mask_name', 'study_ranking', 'student_overview',
-                       'strike_status', 'strike_overview', 'strike_release', 'kiosk_schedule')
+                       'strike_status', 'strike_overview', 'strike_release', 'kiosk_schedule',
+                       'duty_teacher_save', 'duty_teacher_delete', 'duty_teachers_import')
 ORDER BY 1, 2;
