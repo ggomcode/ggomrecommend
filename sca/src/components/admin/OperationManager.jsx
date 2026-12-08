@@ -1,6 +1,10 @@
 import React, { useState, useEffect } from 'react';
 import { supabase } from '../../lib/supabase';
 import TimePickerPopover from '../common/TimePickerPopover';
+import AttendanceFinalizeCard from './AttendanceFinalizeCard';
+
+// 운영 기간의 학기 (지정 안 됐으면 1·2번째 기간 = 1학기, 그 뒤 = 2학기)
+const semesterOf = (q) => q.semester ?? (q.quarter <= 2 ? 1 : 2);
 import { 
     Calendar as CalendarIcon, 
     ChevronLeft, 
@@ -164,11 +168,12 @@ const OperationManager = ({ embedded = false, zoneId: zoneIdProp = null, session
         // Map empty strings to null to avoid Postgres DATE format error
         const quartersToSave = quarters
             .filter(q => q.start_date || q.end_date) // Only save if at least one date is set
-            .map(({ id, quarter, start_date, end_date, quarter_name }) => ({
-                quarter,
-                start_date: start_date || null,
-                end_date: end_date || null,
-                quarter_name: quarter_name || `${quarter}분기`, // Auto-generate name if empty
+            .map((q) => ({
+                quarter: q.quarter,
+                start_date: q.start_date || null,
+                end_date: q.end_date || null,
+                quarter_name: (q.quarter_name || '').trim() || `${q.quarter}번 기간`,
+                semester: semesterOf(q),
                 academic_year: academicYear
             }));
 
@@ -179,9 +184,9 @@ const OperationManager = ({ embedded = false, zoneId: zoneIdProp = null, session
             .upsert(quartersToSave, { onConflict: 'academic_year, quarter' });
         
         if (error) {
-            alert('분기 기간 저장 중 오류가 발생했습니다: ' + error.message);
+            alert('운영 기간 저장 중 오류가 발생했습니다: ' + error.message);
         } else {
-            alert('분기 운영 기간이 저장되었습니다.');
+            alert('운영 기간이 저장되었습니다.');
             fetchData(academicYear, selectedZoneId);
         }
         setSavingQuarters(false);
@@ -202,14 +207,14 @@ const OperationManager = ({ embedded = false, zoneId: zoneIdProp = null, session
             if (countError) {
                 console.error('Error checking bookings:', countError);
             } else if (count > 0) {
-                if (!window.confirm(`해당 기간(${quarter.start_date} ~ ${quarter.end_date})에 이미 ${count}건의 예약이 존재합니다. 그래도 분기 설정을 삭제하시겠습니까?\n(예약 데이터 자체는 삭제되지 않으나, 학생들의 신규 예약이 불가능해집니다.)`)) {
+                if (!window.confirm(`해당 기간(${quarter.start_date} ~ ${quarter.end_date})에 이미 ${count}건의 예약이 존재합니다. 그래도 이 운영 기간을 삭제하시겠습니까?\n(예약 데이터 자체는 삭제되지 않으나, 학생들의 신규 예약이 불가능해집니다.)`)) {
                     return;
                 }
             } else {
-                if (!window.confirm(`${qNum}분기 운영 기간을 삭제하시겠습니까?`)) return;
+                if (!window.confirm(`${qNum}번 운영 기간을 삭제하시겠습니까?`)) return;
             }
         } else {
-            if (!window.confirm(`${qNum}분기 항목을 삭제하시겠습니까?`)) return;
+            if (!window.confirm(`${qNum}번 운영 기간 항목을 삭제하시겠습니까?`)) return;
         }
 
         try {
@@ -233,7 +238,7 @@ const OperationManager = ({ embedded = false, zoneId: zoneIdProp = null, session
                 setQuarters(prev => prev.filter(q => q.quarter !== qNum));
             }
             
-            alert(`${qNum}분기 운영 기간이 삭제되었습니다.`);
+            alert(`${qNum}번 운영 기간이 삭제되었습니다.`);
         } catch (err) {
             console.error('Error deleting quarter:', err);
             alert('삭제 중 오류가 발생했습니다.');
@@ -242,7 +247,9 @@ const OperationManager = ({ embedded = false, zoneId: zoneIdProp = null, session
 
     const handleAddQuarter = () => {
         const maxQuarter = quarters.length > 0 ? Math.max(...quarters.map(q => q.quarter)) : 0;
-        setQuarters([...quarters, { quarter: maxQuarter + 1, start_date: null, end_date: null, academic_year: academicYear }]);
+        // 새 기간의 학기는 바로 앞 기간과 같게 (없으면 1학기)
+        const prev = quarters.filter(q => q.start_date || q.end_date).slice(-1)[0];
+        setQuarters([...quarters, { quarter: maxQuarter + 1, start_date: null, end_date: null, academic_year: academicYear, semester: prev ? semesterOf(prev) : 1 }]);
     };
 
     const handleDefaultToggleLocal = (dayNum, sessionId) => {
@@ -640,8 +647,8 @@ const OperationManager = ({ embedded = false, zoneId: zoneIdProp = null, session
                                         <span className="text-[8px] font-black bg-amber-100 text-amber-700 px-1.5 py-0.5 rounded-full tracking-tighter">조정</span>
                                     )}
                                     {quarter && (
-                                        <span className="text-[8px] font-black bg-white/50 text-ios-indigo px-1.5 py-0.5 rounded-full uppercase tracking-tighter border border-ios-indigo/10">
-                                            Q{quarter.quarter}
+                                        <span className="text-[8px] font-black bg-white/50 text-ios-indigo px-1.5 py-0.5 rounded-full tracking-tighter border border-ios-indigo/10" title={quarter.quarter_name || `${quarter.quarter}번 기간`}>
+                                            {semesterOf(quarter)}학기
                                         </span>
                                     )}
                                 </div>
@@ -732,7 +739,7 @@ const OperationManager = ({ embedded = false, zoneId: zoneIdProp = null, session
                     <div className="flex items-center justify-between mb-6">
                         <div className="flex items-center gap-2">
                             <Clock className="w-4 h-4 text-ios-indigo" />
-                            <h4 className="text-sm font-black text-[#1C1C1E] uppercase tracking-wider">분기별 운영 기간</h4>
+                            <h4 className="text-sm font-black text-[#1C1C1E] uppercase tracking-wider">운영 기간 · 학기</h4>
                         </div>
                         <div className="flex gap-2">
                             <button 
@@ -772,7 +779,7 @@ const OperationManager = ({ embedded = false, zoneId: zoneIdProp = null, session
                             <div key={q.quarter} className="space-y-2">
                                 <div className="flex justify-between items-center">
                                     <div className="flex items-center gap-2">
-                                        <p className="text-[11px] font-black text-ios-indigo">{q.quarter}분기</p>
+                                        <p className="text-[11px] font-black text-ios-indigo">{q.quarter}번 기간</p>
                                         {(q.start_date || q.end_date || q.quarter > 4) && (
                                             <button 
                                                 onClick={() => handleDeleteQuarter(q.quarter)}
@@ -783,8 +790,23 @@ const OperationManager = ({ embedded = false, zoneId: zoneIdProp = null, session
                                             </button>
                                         )}
                                     </div>
-                                    <span className="text-[8px] font-bold text-ios-gray bg-gray-50 px-2 py-0.5 rounded-full uppercase tracking-widest">Year {academicYear} - Q{q.quarter}</span>
+                                    <select
+                                        value={semesterOf(q)}
+                                        onChange={(e) => handleQuarterUpdateLocal(q.quarter, 'semester', Number(e.target.value))}
+                                        className="bg-ios-indigo/5 border border-ios-indigo/20 rounded-full px-2.5 py-0.5 text-[10px] font-black text-ios-indigo focus:ring-1 focus:ring-ios-indigo"
+                                        title="이 운영 기간이 속한 학기 (통계에서 학기별로 묶을 때 사용)"
+                                    >
+                                        <option value={1}>1학기</option>
+                                        <option value={2}>2학기</option>
+                                    </select>
                                 </div>
+                                <input
+                                    type="text"
+                                    value={q.quarter_name || ''}
+                                    onChange={(e) => handleQuarterUpdateLocal(q.quarter, 'quarter_name', e.target.value)}
+                                    placeholder={`기간 이름 (예: ${semesterOf(q)}학기 1차) · 비우면 "${q.quarter}번 기간"`}
+                                    className="w-full bg-gray-50 border-none rounded-[6px] px-3 py-2 text-[11px] font-bold focus:ring-1 focus:ring-ios-indigo transition-all"
+                                />
                                 <div className="grid grid-cols-2 gap-2">
                                     <input 
                                         type="date" 
@@ -805,8 +827,11 @@ const OperationManager = ({ embedded = false, zoneId: zoneIdProp = null, session
                             onClick={handleAddQuarter}
                             className="w-full py-3 bg-gray-50 text-ios-gray border border-dashed border-gray-200 rounded-[6px] text-[10px] font-black uppercase tracking-wider flex items-center justify-center gap-1.5 hover:bg-gray-100 hover:text-[#1C1C1E] hover:border-gray-300 transition-all active:scale-95"
                         >
-                            <Plus className="w-3.5 h-3.5" /> 분기 추가
+                            <Plus className="w-3.5 h-3.5" /> 운영 기간 추가
                         </button>
+                        <p className="text-[10px] font-bold text-ios-gray leading-relaxed">
+                            운영 기간은 원하는 만큼 나눌 수 있습니다. (예: 1학기 2번 + 2학기 1번) 각 기간의 학기를 고르면 통계를 학기별로 묶습니다. 운영 기간 밖의 날(방학)은 통계에서 '방학'으로 따로 묶입니다.
+                        </p>
                     </div>
                 </div>
 
@@ -1080,6 +1105,9 @@ const OperationManager = ({ embedded = false, zoneId: zoneIdProp = null, session
                         </div>
                     </div>
                 </div>
+
+                {/* 4. 출결 확정 기록 */}
+                {embedded && <AttendanceFinalizeCard zoneId={selectedZoneId} />}
             </div>
         </div>
     );

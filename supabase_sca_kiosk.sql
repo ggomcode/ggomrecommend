@@ -25,6 +25,10 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_sca_quarters_year_quarter
 CREATE UNIQUE INDEX IF NOT EXISTS uq_sca_operating_days_session_dow
     ON sca.session_operating_days (session_id, day_of_week);
 
+-- 운영 기간(예전 '분기')마다 학기 지정: 1 / 2. 처음에는 1·2번째 기간 = 1학기, 3번째부터 = 2학기
+ALTER TABLE sca.operation_quarters ADD COLUMN IF NOT EXISTS semester SMALLINT;
+UPDATE sca.operation_quarters SET semester = CASE WHEN quarter <= 2 THEN 1 ELSE 2 END WHERE semester IS NULL;
+
 
 -- ── 1. 세션 묶음 ────────────────────────────────────────────────────
 CREATE TABLE IF NOT EXISTS sca.session_groups (
@@ -186,6 +190,52 @@ CREATE TRIGGER trg_sca_sync_seat_occupancy
     AFTER INSERT OR UPDATE OF status, seat_id ON sca.visits
     FOR EACH ROW EXECUTE FUNCTION sca.sync_seat_occupancy();
 
+-- 출결 확정 기록: 하루가 끝나면 그날 판정 결과를 저장 (이후 세션 설정·학년반이 바뀌어도 과거 통계 유지)
+--   학생 × 날짜 × 세션 묶음 1줄. 만들기·고치기는 서버 함수(11-2)만 함
+CREATE TABLE IF NOT EXISTS sca.attendance_daily (
+    id BIGSERIAL PRIMARY KEY,
+    report_date DATE NOT NULL,
+    zone_id INTEGER NOT NULL,
+    group_key TEXT NOT NULL,
+    group_name TEXT,
+    group_start TIMESTAMPTZ,
+    group_end TIMESTAMPTZ,
+    core_start TIMESTAMPTZ,
+    core_end TIMESTAMPTZ,
+    student_id UUID NOT NULL,
+    student_name TEXT,
+    student_code TEXT,
+    grade INTEGER,
+    class_number INTEGER,
+    student_number INTEGER,
+    is_valid BOOLEAN NOT NULL,
+    invalid_reason TEXT,
+    is_late BOOLEAN,
+    is_early_leave BOOLEAN,
+    first_check_in TIMESTAMPTZ,
+    last_check_out TIMESTAMPTZ,
+    study_minutes NUMERIC NOT NULL DEFAULT 0,
+    visit_count INTEGER,
+    has_manual BOOLEAN,
+    academic_year INTEGER,          -- 학년도 (운영 기간 기준, 기간 밖이면 3월 시작 학년도)
+    period_no INTEGER,              -- 운영 기간 번호 (방학이면 NULL)
+    period_name TEXT,
+    semester SMALLINT,              -- 1 / 2 (방학이면 NULL)
+    finalized_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT uq_sca_attendance_daily UNIQUE (report_date, zone_id, group_key, student_id)
+);
+CREATE INDEX IF NOT EXISTS idx_sca_attendance_daily_student ON sca.attendance_daily (student_id, report_date);
+CREATE INDEX IF NOT EXISTS idx_sca_attendance_daily_year ON sca.attendance_daily (academic_year, semester, report_date);
+
+-- 확정을 마친 날짜 (기록이 없는 날도 표시 → 다시 계산하지 않음)
+CREATE TABLE IF NOT EXISTS sca.attendance_days (
+    report_date DATE NOT NULL,
+    zone_id INTEGER NOT NULL,
+    row_count INTEGER NOT NULL DEFAULT 0,
+    finalized_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (report_date, zone_id)
+);
+
 
 -- ── 5. 권한 (RLS) ──────────────────────────────────────────────────
 GRANT ALL ON ALL TABLES    IN SCHEMA sca TO anon, authenticated, service_role;
@@ -211,7 +261,8 @@ BEGIN
     -- 모두 RLS 켜고 기존 정책 정리
     FOREACH t IN ARRAY ARRAY[
         'session_groups', 'kiosks', 'kiosk_signals', 'qr_tokens', 'scan_passes',
-        'student_devices', 'device_changes', 'visits', 'seat_occupancy', 'session_date_overrides'
+        'student_devices', 'device_changes', 'visits', 'seat_occupancy', 'session_date_overrides',
+        'attendance_daily', 'attendance_days'
     ] LOOP
         EXECUTE format('ALTER TABLE sca.%I ENABLE ROW LEVEL SECURITY', t);
         EXECUTE format('DROP POLICY IF EXISTS "sca public access" ON sca.%I', t);
@@ -235,6 +286,8 @@ CREATE POLICY "sca staff read" ON sca.visits          FOR SELECT TO authenticate
 CREATE POLICY "sca staff read" ON sca.device_changes  FOR SELECT TO authenticated USING (sca.is_staff());
 CREATE POLICY "sca staff read" ON sca.kiosks          FOR SELECT TO authenticated USING (sca.is_staff());
 CREATE POLICY "sca staff read" ON sca.student_devices FOR SELECT TO authenticated USING (sca.is_staff());
+CREATE POLICY "sca staff read" ON sca.attendance_daily FOR SELECT TO authenticated USING (sca.is_staff());
+CREATE POLICY "sca staff read" ON sca.attendance_days  FOR SELECT TO authenticated USING (sca.is_staff());
 -- qr_tokens, scan_passes: 정책 없음 = 외부 접근 완전 차단 (서버 함수만 사용)
 
 
@@ -557,6 +610,9 @@ BEGIN
 
     -- 퇴실 마감이 지난 재실 기록 정리 (좌석 반환) - 키오스크가 켜져 있으면 1분마다 실행됨
     PERFORM sca.close_stale_visits(k.zone_id, NULL);
+
+    -- 지난 날짜 출결 확정 (밀린 날이 있을 때만 실제 작업, 한 번에 최대 7일)
+    PERFORM sca._finalize_pending(k.zone_id, 7);
 
     INSERT INTO sca.qr_tokens (token, kiosk_id, zone_id, expires_at)
     VALUES (v_token, k.id, k.zone_id, v_expires);
@@ -962,7 +1018,10 @@ $$;
 --   is_valid      : 묶음 안의 모든 방문이 퇴실까지 시간 안에 기록됨
 --   invalid_reason: no_checkout(퇴실 누락) / out_of_window(허용 시간 밖 입·퇴실)
 --   study_minutes : 세션 시간 안에서만, 쉬는 시간 제외 (무효면 0)
-CREATE OR REPLACE FUNCTION sca.attendance_report(p_from DATE, p_to DATE, p_zone_id INTEGER DEFAULT NULL)
+--   (내부용) 학생 정보가 들어 있으므로 외부에서는 교사/관리자만 쓸 수 있는 attendance_report() 로 호출
+DROP FUNCTION IF EXISTS sca.attendance_report(DATE, DATE, INTEGER);
+DROP FUNCTION IF EXISTS sca._attendance_report(DATE, DATE, INTEGER);
+CREATE FUNCTION sca._attendance_report(p_from DATE, p_to DATE, p_zone_id INTEGER DEFAULT NULL)
 RETURNS TABLE (
     report_date DATE,
     zone_id INTEGER,
@@ -981,7 +1040,12 @@ RETURNS TABLE (
     last_check_out TIMESTAMPTZ,
     study_minutes NUMERIC,
     visit_count INTEGER,
-    has_manual BOOLEAN
+    has_manual BOOLEAN,
+    group_start TIMESTAMPTZ,
+    group_end TIMESTAMPTZ,
+    core_start TIMESTAMPTZ,
+    core_end TIMESTAMPTZ,
+    student_code TEXT
 )
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = sca, public AS $$
     WITH days AS (
@@ -1043,9 +1107,10 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = sca, public AS $$
            MIN(j.w_name),
            j.v_student,
            ps.full_name,
-           ps.grade,
-           ps.class_number,
-           ps.student_number,
+           -- 학년·반·번호가 비어 있으면 학번(5자리: 학년 1 + 반 2 + 번호 2)에서 계산
+           COALESCE(ps.grade,          CASE WHEN ps.username ~ '^[1-3][0-9]{4}$' THEN substring(ps.username, 1, 1)::INT END),
+           COALESCE(ps.class_number,   CASE WHEN ps.username ~ '^[1-3][0-9]{4}$' THEN substring(ps.username, 2, 2)::INT END),
+           COALESCE(ps.student_number, CASE WHEN ps.username ~ '^[1-3][0-9]{4}$' THEN substring(ps.username, 4, 2)::INT END),
            BOOL_AND(j.bad IS NULL),
            CASE WHEN BOOL_OR(j.bad = 'no_checkout') THEN 'no_checkout'
                 WHEN BOOL_OR(j.bad = 'out_of_window') THEN 'out_of_window' END,
@@ -1055,13 +1120,194 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = sca, public AS $$
            MAX(j.v_out),
            CASE WHEN BOOL_AND(j.bad IS NULL) THEN ROUND(COALESCE(SUM(m.m_minutes), 0), 1) ELSE 0 END,
            COUNT(DISTINCT j.v_id)::INT,
-           BOOL_OR(j.v_manual)
+           BOOL_OR(j.v_manual),
+           MIN(j.w_start),
+           MIN(j.w_end),
+           MIN(j.w_cstart),
+           MIN(j.w_cend),
+           ps.username
     FROM judged j
     LEFT JOIN mins m ON m.m_visit = j.v_id AND m.m_key = j.w_key AND m.m_day = j.w_day
     LEFT JOIN sca.profiles_student ps ON ps.id = j.v_student
-    GROUP BY j.w_day, j.w_zone, j.w_key, j.v_student, ps.full_name, ps.grade, ps.class_number, ps.student_number
-    ORDER BY j.w_day, j.w_zone, MIN(j.w_start), ps.grade, ps.class_number, ps.student_number;
+    GROUP BY j.w_day, j.w_zone, j.w_key, j.v_student, ps.full_name, ps.grade, ps.class_number, ps.student_number, ps.username
+    ORDER BY j.w_day, j.w_zone, MIN(j.w_start), ps.username;
 $$;
+
+-- 교사/관리자용 (오늘처럼 아직 확정 전인 날짜를 실시간으로 볼 때)
+CREATE FUNCTION sca.attendance_report(p_from DATE, p_to DATE, p_zone_id INTEGER DEFAULT NULL)
+RETURNS TABLE (
+    report_date DATE, zone_id INTEGER, group_key TEXT, group_name TEXT,
+    student_id UUID, student_name TEXT, grade INTEGER, class_number INTEGER, student_number INTEGER,
+    is_valid BOOLEAN, invalid_reason TEXT, is_late BOOLEAN, is_early_leave BOOLEAN,
+    first_check_in TIMESTAMPTZ, last_check_out TIMESTAMPTZ, study_minutes NUMERIC, visit_count INTEGER, has_manual BOOLEAN,
+    group_start TIMESTAMPTZ, group_end TIMESTAMPTZ, core_start TIMESTAMPTZ, core_end TIMESTAMPTZ, student_code TEXT
+)
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = sca, public AS $$
+BEGIN
+    IF NOT sca.is_staff() THEN RAISE EXCEPTION '교사/관리자만 볼 수 있습니다.'; END IF;
+    IF p_to - p_from > 400 THEN RAISE EXCEPTION '한 번에 400일까지만 계산할 수 있습니다.'; END IF;
+    RETURN QUERY SELECT * FROM sca._attendance_report(p_from, p_to, p_zone_id);
+END;
+$$;
+
+
+-- ── 11-2. 출결 확정 ────────────────────────────────────────────────
+-- 날짜가 속한 운영 기간·학기 (운영 기간 밖 = 방학 → period/semester 없음, 학년도는 3월 시작 기준)
+CREATE OR REPLACE FUNCTION sca.period_of_date(p_date DATE)
+RETURNS TABLE (academic_year INTEGER, period_no INTEGER, period_name TEXT, semester SMALLINT)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = sca, public AS $$
+    SELECT * FROM (
+        SELECT q.academic_year, q.quarter, COALESCE(NULLIF(TRIM(q.quarter_name), ''), q.quarter || '번 기간'),
+               COALESCE(q.semester, CASE WHEN q.quarter <= 2 THEN 1 ELSE 2 END)::SMALLINT
+        FROM sca.operation_quarters q
+        WHERE q.start_date IS NOT NULL AND q.end_date IS NOT NULL AND p_date BETWEEN q.start_date AND q.end_date
+        ORDER BY q.start_date DESC
+        LIMIT 1
+    ) found
+    UNION ALL
+    SELECT (CASE WHEN EXTRACT(MONTH FROM p_date) >= 3 THEN EXTRACT(YEAR FROM p_date) ELSE EXTRACT(YEAR FROM p_date) - 1 END)::INT,
+           NULL::INT, NULL::TEXT, NULL::SMALLINT
+    WHERE NOT EXISTS (
+        SELECT 1 FROM sca.operation_quarters q
+        WHERE q.start_date IS NOT NULL AND q.end_date IS NOT NULL AND p_date BETWEEN q.start_date AND q.end_date
+    );
+$$;
+
+-- 하루 확정 (이미 확정된 날이면 다시 계산해서 덮어씀)
+CREATE OR REPLACE FUNCTION sca.finalize_day(p_date DATE, p_zone_id INTEGER DEFAULT NULL)
+RETURNS INTEGER LANGUAGE plpgsql SECURITY DEFINER SET search_path = sca, public AS $$
+DECLARE
+    v_count INTEGER;
+    v_year INTEGER; v_pno INTEGER; v_pname TEXT; v_sem SMALLINT;
+BEGIN
+    SELECT p.academic_year, p.period_no, p.period_name, p.semester
+      INTO v_year, v_pno, v_pname, v_sem
+    FROM sca.period_of_date(p_date) p;
+
+    DELETE FROM sca.attendance_daily a
+    WHERE a.report_date = p_date AND (p_zone_id IS NULL OR a.zone_id = p_zone_id);
+
+    INSERT INTO sca.attendance_daily (
+        report_date, zone_id, group_key, group_name, group_start, group_end, core_start, core_end,
+        student_id, student_name, student_code, grade, class_number, student_number,
+        is_valid, invalid_reason, is_late, is_early_leave, first_check_in, last_check_out,
+        study_minutes, visit_count, has_manual, academic_year, period_no, period_name, semester, finalized_at
+    )
+    SELECT r.report_date, r.zone_id, r.group_key, r.group_name, r.group_start, r.group_end, r.core_start, r.core_end,
+           r.student_id, r.student_name, r.student_code, r.grade, r.class_number, r.student_number,
+           r.is_valid, r.invalid_reason, r.is_late, r.is_early_leave, r.first_check_in, r.last_check_out,
+           COALESCE(r.study_minutes, 0), r.visit_count, r.has_manual, v_year, v_pno, v_pname, v_sem, NOW()
+    FROM sca._attendance_report(p_date, p_date, p_zone_id) r
+    WHERE r.student_id IS NOT NULL;
+    GET DIAGNOSTICS v_count = ROW_COUNT;
+
+    INSERT INTO sca.attendance_days (report_date, zone_id, row_count, finalized_at)
+    SELECT p_date, z.id,
+           (SELECT count(*) FROM sca.attendance_daily a WHERE a.report_date = p_date AND a.zone_id = z.id),
+           NOW()
+    FROM sca.zones z
+    WHERE p_zone_id IS NULL OR z.id = p_zone_id
+    ON CONFLICT (report_date, zone_id) DO UPDATE
+        SET row_count = EXCLUDED.row_count, finalized_at = EXCLUDED.finalized_at;
+
+    RETURN v_count;
+END;
+$$;
+
+-- 밀린 날짜 확정 (어제까지, 자정 직후 1시간은 그저께까지). 키오스크가 1분마다 호출
+CREATE OR REPLACE FUNCTION sca._finalize_pending(p_zone_id INTEGER DEFAULT NULL, p_max_days INTEGER DEFAULT 62)
+RETURNS INTEGER LANGUAGE plpgsql SECURITY DEFINER SET search_path = sca, public AS $$
+DECLARE
+    v_last DATE := ((NOW() - INTERVAL '1 hour') AT TIME ZONE 'Asia/Seoul')::DATE - 1;
+    z RECORD;
+    d DATE;
+    n INTEGER := 0;
+BEGIN
+    -- 여러 키오스크가 동시에 부르면 하나만 작업
+    IF NOT pg_try_advisory_xact_lock(hashtext('sca_finalize_pending')) THEN RETURN 0; END IF;
+    FOR z IN SELECT id FROM sca.zones WHERE p_zone_id IS NULL OR id = p_zone_id ORDER BY id LOOP
+        d := COALESCE(
+            (SELECT MAX(ad.report_date) + 1 FROM sca.attendance_days ad WHERE ad.zone_id = z.id),
+            (SELECT MIN((v.check_in_at AT TIME ZONE 'Asia/Seoul')::DATE) FROM sca.visits v WHERE v.zone_id = z.id)
+        );
+        WHILE d IS NOT NULL AND d <= v_last AND n < p_max_days LOOP
+            PERFORM sca.finalize_day(d, z.id);
+            n := n + 1;
+            d := d + 1;
+        END LOOP;
+    END LOOP;
+    RETURN n;
+END;
+$$;
+
+-- 교사/관리자: 통계 화면을 열 때 밀린 날짜 확정 (키오스크가 꺼져 있던 날 대비)
+CREATE OR REPLACE FUNCTION sca.refresh_attendance()
+RETURNS INTEGER LANGUAGE plpgsql SECURITY DEFINER SET search_path = sca, public AS $$
+BEGIN
+    IF NOT sca.is_staff() THEN RAISE EXCEPTION '교사/관리자만 할 수 있습니다.'; END IF;
+    RETURN sca._finalize_pending(NULL, 400);
+END;
+$$;
+
+-- 관리자: 기간 다시 확정 (세션 설정을 바꾼 뒤 일부러 과거에도 반영하고 싶을 때)
+CREATE OR REPLACE FUNCTION sca.refinalize_range(p_from DATE, p_to DATE, p_zone_id INTEGER DEFAULT NULL)
+RETURNS INTEGER LANGUAGE plpgsql SECURITY DEFINER SET search_path = sca, public AS $$
+DECLARE
+    v_last DATE := ((NOW() - INTERVAL '1 hour') AT TIME ZONE 'Asia/Seoul')::DATE - 1;
+    d DATE;
+    n INTEGER := 0;
+BEGIN
+    IF NOT sca.is_admin() THEN RAISE EXCEPTION '관리자만 할 수 있습니다.'; END IF;
+    IF p_from IS NULL OR p_to IS NULL OR p_to < p_from THEN RAISE EXCEPTION '기간을 확인하세요.'; END IF;
+    IF p_to - p_from > 400 THEN RAISE EXCEPTION '한 번에 400일까지만 다시 확정할 수 있습니다.'; END IF;
+    d := p_from;
+    WHILE d <= LEAST(p_to, v_last) LOOP
+        PERFORM sca.finalize_day(d, p_zone_id);
+        n := n + 1;
+        d := d + 1;
+    END LOOP;
+    RETURN n;
+END;
+$$;
+
+-- 이미 확정된 지난 날짜의 입·퇴실 기록이 바뀌면 (교사 수동 처리 등) 그날만 자동으로 다시 확정
+CREATE OR REPLACE FUNCTION sca._refinalize_if_done(p_date DATE, p_zone_id INTEGER)
+RETURNS VOID LANGUAGE plpgsql SECURITY DEFINER SET search_path = sca, public AS $$
+BEGIN
+    IF p_date IS NULL OR p_zone_id IS NULL THEN RETURN; END IF;
+    IF p_date >= (NOW() AT TIME ZONE 'Asia/Seoul')::DATE THEN RETURN; END IF;
+    IF EXISTS (SELECT 1 FROM sca.attendance_days WHERE report_date = p_date AND zone_id = p_zone_id) THEN
+        PERFORM sca.finalize_day(p_date, p_zone_id);
+    END IF;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION sca._visits_changed()
+RETURNS TRIGGER LANGUAGE plpgsql SECURITY DEFINER SET search_path = sca, public AS $$
+DECLARE r RECORD;
+BEGIN
+    IF TG_OP IN ('UPDATE', 'DELETE') THEN
+        FOR r IN SELECT DISTINCT (o.check_in_at AT TIME ZONE 'Asia/Seoul')::DATE AS dd, o.zone_id FROM old_rows o LOOP
+            PERFORM sca._refinalize_if_done(r.dd, r.zone_id);
+        END LOOP;
+    END IF;
+    IF TG_OP IN ('UPDATE', 'INSERT') THEN
+        FOR r IN SELECT DISTINCT (nw.check_in_at AT TIME ZONE 'Asia/Seoul')::DATE AS dd, nw.zone_id FROM new_rows nw LOOP
+            PERFORM sca._refinalize_if_done(r.dd, r.zone_id);
+        END LOOP;
+    END IF;
+    RETURN NULL;
+END;
+$$;
+DROP TRIGGER IF EXISTS trg_sca_visits_refinalize_ins ON sca.visits;
+DROP TRIGGER IF EXISTS trg_sca_visits_refinalize_upd ON sca.visits;
+DROP TRIGGER IF EXISTS trg_sca_visits_refinalize_del ON sca.visits;
+CREATE TRIGGER trg_sca_visits_refinalize_ins AFTER INSERT ON sca.visits
+    REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION sca._visits_changed();
+CREATE TRIGGER trg_sca_visits_refinalize_upd AFTER UPDATE ON sca.visits
+    REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION sca._visits_changed();
+CREATE TRIGGER trg_sca_visits_refinalize_del AFTER DELETE ON sca.visits
+    REFERENCING OLD TABLE AS old_rows FOR EACH STATEMENT EXECUTE FUNCTION sca._visits_changed();
 
 
 -- ── 12. 함수 실행 권한 ─────────────────────────────────────────────
@@ -1070,6 +1316,10 @@ GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA sca TO anon, authenticated, service_rol
 REVOKE EXECUTE ON FUNCTION sca._get_pass(UUID, TEXT) FROM anon, authenticated, public;
 REVOKE EXECUTE ON FUNCTION sca._scan_state(sca.scan_passes) FROM anon, authenticated, public;
 REVOKE EXECUTE ON FUNCTION sca.close_stale_visits(INTEGER, UUID) FROM anon, authenticated, public;
+REVOKE EXECUTE ON FUNCTION sca._attendance_report(DATE, DATE, INTEGER) FROM anon, authenticated, public;
+REVOKE EXECUTE ON FUNCTION sca.finalize_day(DATE, INTEGER) FROM anon, authenticated, public;
+REVOKE EXECUTE ON FUNCTION sca._finalize_pending(INTEGER, INTEGER) FROM anon, authenticated, public;
+REVOKE EXECUTE ON FUNCTION sca._refinalize_if_done(DATE, INTEGER) FROM anon, authenticated, public;
 
 
 -- ── 13. 실시간 반영 등록 (좌석 사용 현황, 키오스크 스캔 신호) ────────
@@ -1082,9 +1332,10 @@ EXCEPTION WHEN undefined_object THEN
 END $$;
 
 
--- ── 14. 확인용 (결과에 새 테이블 10개가 보이면 성공) ────────────────
+-- ── 14. 확인용 (결과에 새 테이블 12개가 보이면 성공) ────────────────
 SELECT table_name FROM information_schema.tables
 WHERE table_schema = 'sca'
   AND table_name IN ('session_groups', 'kiosks', 'kiosk_signals', 'qr_tokens', 'scan_passes',
-                     'student_devices', 'device_changes', 'visits', 'seat_occupancy', 'session_date_overrides')
+                     'student_devices', 'device_changes', 'visits', 'seat_occupancy', 'session_date_overrides',
+                     'attendance_daily', 'attendance_days')
 ORDER BY table_name;
