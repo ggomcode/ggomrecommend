@@ -5,6 +5,7 @@ import LivePresence from './components/admin/LivePresence'
 import KioskDeviceManager from './components/admin/KioskDeviceManager'
 import AttendanceStats from './components/admin/AttendanceStats'
 import DutyTeachers from './components/admin/DutyTeachers'
+import DutyAssign from './components/admin/DutyAssign'
 import SafetySupervision from './components/admin/SafetySupervision'
 import TeacherMobileView from './components/teacher/TeacherMobileView'
 import StudentPortal from './components/student/StudentPortal'
@@ -257,6 +258,7 @@ function App() {
       group: '감독 관리',
       items: [
         { id: 'duty_teachers', label: '감독 교사 명단', icon: Users, roles: ['admin'] },
+        { id: 'duty_assign', label: '감독 배정', icon: CalendarDays, roles: ['admin'] },
       ]
     },
     {
@@ -459,6 +461,7 @@ function App() {
                  adminSubTab === 'kiosks' ? <KioskDeviceManager /> :
                  adminSubTab === 'stats' ? <AttendanceStats /> :
                  adminSubTab === 'duty_teachers' ? <DutyTeachers /> :
+                 adminSubTab === 'duty_assign' ? <DutyAssign /> :
                  adminSubTab === 'settings' ? <SystemSettings /> :
                  <SafetySupervision />}
               </div>

@@ -194,7 +194,29 @@
     - RPC: `duty_teacher_save(row, reason)`, `duty_teacher_delete(id, reason)`, `duty_teachers_import(year, rows, replace)`
     - `lib/dutyExcel.js`: 엑셀 A~Q 열(순번·성명·부서·생년월일·1학기 시작·종료·2학기 시작·종료·희망·월~토 불가·비희망·메모), 양식 내려받기와 읽기(경고 목록 포함)
     - `components/admin/DutyTeachers.jsx`: 관리자 메뉴 '감독 관리 → 감독 교사 명단'(id `duty_teachers`)
-  - H2: 배정 설정과 자동 배정 엔진 / H3: 감독표(수동 변경, 이어받기, 서명, 인쇄)
+  - **H2 감독 배정 (만듦, 사용자 확인 전, SQL 재실행 필요)**
+    - `supervision_assignments`에 열을 추가했습니다: academic_year, group_key, group_name, slot_start, slot_end, duty_teacher_id, signer_name, signer_teacher_id, signed_at, source. (date, zone_id, group_key)는 유일합니다.
+    - RPC:
+      - `duty_slots(from, to)`: 교사·관리자용. 운영하는 날 × 공간 × 묶음과 학기를 돌려줍니다.
+      - `duty_assign_apply(year, from, to, rows, reason)`: 관리자용. 서명 전이면서 오늘 이후인 칸만 바꾸고, 서명한 칸은 그대로 둡니다.
+    - `lib/dutyEngine.js`(runDutyAssignment):
+      - 공평(차이 ≤1, 남는 1회는 1·2순위 기준), 불가 요일·재직 기간·하루 1칸
+      - 고르는 순서: 최소 간격 → 같은 날 같은 부서 → (희망 요일 + 차례 부서; 바로 다음 부서까지는 같게 봄) → 요일 다변화 → 목표 대비 부족 → 적게 한 사람 → 우선순위
+      - 목표를 다 채워 사람이 모자라면 목표를 넘겨서 채웁니다.
+      - 시험 결과: 부서 묶음을 켜면 희망 요일 반영률 약 51%, 끄면 100%입니다.
+    - 설정은 configs `duty_settings_<학년도>`에 저장합니다: excludeGroups, includeSpecial, priority1·2, deptGrouping, minInterval, diversify, carryOver.
+    - `components/admin/DutyAssign.jsx`: 관리자 메뉴 '감독 관리 → 감독 배정'(id `duty_assign`)
+    - 기존 횟수: 기간 밖 칸 전부 + 기간 안에서 서명한 칸. 서명했으면 signer_teacher_id, 아니면 duty_teacher_id로 셉니다. 이름만 있는 서명자는 세지 않습니다.
+  - H3: 감독표(수동 변경, 이어받기, 서명(이름 직접 입력 + 명단 대조), 인쇄). 안전 관리·감독 화면을 새 칸 구조로 바꿉니다.
+    - **키오스크 감독자 서명 (사용자 요청, 2026-12-08, 아직 안 만듦)**
+      - 키오스크 QR 화면 오른쪽 아래 '관리' 버튼 **오른쪽에 '감독자 서명' 버튼**을 둡니다. 휴대폰 교사 로그인 서명은 그대로 둡니다.
+      - 누르면 **로그인 없이**(키오스크 기기 열쇠로 인증) 태블릿 전체 화면으로 서명 화면이 열립니다.
+        - 오늘 감독 장소를 고르고(장소가 1곳이면 생략), 그 장소의 감독 교사를 고르거나 이름을 직접 입력합니다.
+        - 입력한 이름은 명단과 대조하고, 명단에 없으면 '입력한 이름이 맞습니까?'로 확인한 뒤 허용합니다.
+        - 서명하고 확인하면 바로 QR 화면으로 돌아갑니다.
+      - 감독이 2명이면 도착하는 대로 **한 명씩 따로** 서명합니다.
+      - 이미 서명한 교사도 다시 골라 **재서명**할 수 있고, 그러면 기존 서명을 지우고 새 서명으로 바꿉니다.
+      - 서버: 키오스크용 RPC(kiosk id·secret 검증)로 오늘 그 키오스크 공간의 감독 칸을 조회하고 서명(signer_name, signer_teacher_id, signed_at, signature_url)을 저장합니다. 서명 이미지는 저장소(sca-signatures)에 올립니다.
 - **사용자 안내서:** `sca/docs/MANUAL_STUDENT.md`(학생·학부모), `sca/docs/MANUAL_TEACHER.md`(감독 교사)
   - `sca/` 안에 있어서 pogok 복사에도 같이 따라갑니다.
   - 같은 내용의 Claude Docs 문서가 '청람재 이용 안내 (학생용)', '청람재 감독 교사 안내'로 있습니다(사용자 계정).

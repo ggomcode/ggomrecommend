@@ -280,6 +280,22 @@ CREATE TABLE IF NOT EXISTS sca.duty_change_log (
 );
 CREATE INDEX IF NOT EXISTS idx_sca_duty_change_log_year ON sca.duty_change_log (academic_year, changed_at DESC);
 
+-- 감독표 (기존 supervision_assignments 를 넓혀 씀): 날짜 × 학습 공간 × 세션 묶음마다 1명
+--   duty_teacher_id/supervisor_name: 배정된 교사 / signer_*: 실제 서명한 교사 (교사끼리 바꾼 경우 다름)
+--   감독 횟수는 서명했으면 실제 서명자, 아니면 배정된 교사로 셈
+ALTER TABLE sca.supervision_assignments ADD COLUMN IF NOT EXISTS academic_year INTEGER;
+ALTER TABLE sca.supervision_assignments ADD COLUMN IF NOT EXISTS group_key TEXT;
+ALTER TABLE sca.supervision_assignments ADD COLUMN IF NOT EXISTS group_name TEXT;
+ALTER TABLE sca.supervision_assignments ADD COLUMN IF NOT EXISTS slot_start TIMESTAMPTZ;
+ALTER TABLE sca.supervision_assignments ADD COLUMN IF NOT EXISTS slot_end TIMESTAMPTZ;
+ALTER TABLE sca.supervision_assignments ADD COLUMN IF NOT EXISTS duty_teacher_id UUID REFERENCES sca.duty_teachers(id) ON DELETE SET NULL;
+ALTER TABLE sca.supervision_assignments ADD COLUMN IF NOT EXISTS signer_name TEXT;
+ALTER TABLE sca.supervision_assignments ADD COLUMN IF NOT EXISTS signer_teacher_id UUID REFERENCES sca.duty_teachers(id) ON DELETE SET NULL;
+ALTER TABLE sca.supervision_assignments ADD COLUMN IF NOT EXISTS signed_at TIMESTAMPTZ;
+ALTER TABLE sca.supervision_assignments ADD COLUMN IF NOT EXISTS source TEXT;   -- auto / manual / handover
+CREATE UNIQUE INDEX IF NOT EXISTS uq_sca_supervision_slot
+    ON sca.supervision_assignments (date, zone_id, group_key) WHERE group_key IS NOT NULL;
+
 -- 확정을 마친 날짜 (기록이 없는 날도 표시 → 다시 계산하지 않음)
 CREATE TABLE IF NOT EXISTS sca.attendance_days (
     report_date DATE NOT NULL,
@@ -1845,6 +1861,64 @@ END;
 $fn$;
 
 
+-- ── 11-7. 감독 배정 ────────────────────────────────────────────────
+-- 기간 안의 감독 칸 (운영하는 날 × 학습 공간 × 세션 묶음). 학기는 운영 기간 기준(방학이면 NULL)
+CREATE OR REPLACE FUNCTION sca.duty_slots(p_from DATE, p_to DATE)
+RETURNS TABLE (
+    slot_date DATE, zone_id INTEGER, zone_name TEXT, group_key TEXT, group_name TEXT,
+    core_start TIMESTAMPTZ, core_end TIMESTAMPTZ, session_ids INTEGER[], semester SMALLINT
+)
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = sca, public AS $fn$
+BEGIN
+    IF NOT sca.is_staff() THEN RAISE EXCEPTION '교사/관리자만 볼 수 있습니다.'; END IF;
+    IF p_to - p_from > 400 THEN RAISE EXCEPTION '한 번에 400일까지만 계산할 수 있습니다.'; END IF;
+    RETURN QUERY
+    SELECT d::DATE, z.id, z.name, w.group_key, w.group_name, w.core_start, w.core_end, w.session_ids,
+           (SELECT p.semester FROM sca.period_of_date(d::DATE) p)
+    FROM generate_series(p_from, p_to, INTERVAL '1 day') d
+    CROSS JOIN sca.zones z
+    CROSS JOIN LATERAL sca.session_group_windows(d::DATE, z.id) w
+    WHERE z.is_active
+    ORDER BY 1, w.core_start, z.id;
+END;
+$fn$;
+
+-- 자동 배정 확정: 기간 안의 '서명 전' 칸을 지우고 새 배정으로 채움 (서명한 칸·지난 날짜는 그대로 둠)
+--   p_rows: [{date, zone_id, group_key, group_name, slot_start, slot_end, duty_teacher_id, supervisor_name}]
+CREATE OR REPLACE FUNCTION sca.duty_assign_apply(p_year INTEGER, p_from DATE, p_to DATE, p_rows JSONB, p_reason TEXT)
+RETURNS INTEGER LANGUAGE plpgsql SECURITY DEFINER SET search_path = sca, public AS $fn$
+DECLARE v_removed INTEGER; v_count INTEGER;
+BEGIN
+    IF NOT sca.is_admin() THEN RAISE EXCEPTION '관리자만 확정할 수 있습니다.'; END IF;
+    IF COALESCE(TRIM(p_reason), '') = '' THEN RAISE EXCEPTION '사유를 입력하세요.'; END IF;
+    IF p_from IS NULL OR p_to IS NULL OR p_to < p_from THEN RAISE EXCEPTION '기간을 확인하세요.'; END IF;
+
+    DELETE FROM sca.supervision_assignments a
+    WHERE a.group_key IS NOT NULL AND a.date BETWEEN p_from AND p_to
+      AND a.signature_url IS NULL AND a.signed_at IS NULL
+      AND a.date >= (NOW() AT TIME ZONE 'Asia/Seoul')::DATE;
+    GET DIAGNOSTICS v_removed = ROW_COUNT;
+
+    INSERT INTO sca.supervision_assignments (date, zone_id, group_key, group_name, slot_start, slot_end,
+        duty_teacher_id, supervisor_name, academic_year, source)
+    SELECT x.date, x.zone_id, x.group_key, x.group_name, x.slot_start, x.slot_end,
+           x.duty_teacher_id, x.supervisor_name, p_year, 'auto'
+    FROM jsonb_to_recordset(p_rows) AS x(date DATE, zone_id INTEGER, group_key TEXT, group_name TEXT,
+                                         slot_start TIMESTAMPTZ, slot_end TIMESTAMPTZ, duty_teacher_id UUID, supervisor_name TEXT)
+    WHERE x.date BETWEEN p_from AND p_to AND x.date >= (NOW() AT TIME ZONE 'Asia/Seoul')::DATE
+    ON CONFLICT (date, zone_id, group_key) WHERE group_key IS NOT NULL DO NOTHING;   -- 서명한 칸은 건드리지 않음
+    GET DIAGNOSTICS v_count = ROW_COUNT;
+
+    INSERT INTO sca.duty_change_log (academic_year, target, action, summary, detail, reason, changed_by, changed_by_name)
+    VALUES (p_year, 'assignment', 'auto',
+            format('자동 배정 확정 %s ~ %s (%s칸 배정, 서명 전 %s칸 교체)', p_from, p_to, v_count, v_removed),
+            jsonb_build_object('from', p_from, 'to', p_to, 'count', v_count, 'removed', v_removed),
+            TRIM(p_reason), auth.uid(), sca._duty_actor_name());
+    RETURN v_count;
+END;
+$fn$;
+
+
 -- ── 12. 함수 실행 권한 ─────────────────────────────────────────────
 GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA sca TO anon, authenticated, service_role;
 -- 내부용 함수는 외부 직접 호출 차단
@@ -1871,7 +1945,7 @@ EXCEPTION WHEN undefined_object THEN
 END $$;
 
 
--- ── 14. 확인용 (결과: 테이블 15개 + 최근 추가한 함수 12개 = 27줄이 보이면 성공) ──
+-- ── 14. 확인용 (결과: 테이블 15개 + 최근 추가한 함수 14개 = 29줄이 보이면 성공) ──
 SELECT '테이블' AS 종류, table_name AS 이름
 FROM information_schema.tables
 WHERE table_schema = 'sca'
@@ -1885,5 +1959,6 @@ FROM information_schema.routines
 WHERE routine_schema = 'sca'
   AND routine_name IN ('kiosk_rename', 'kiosk_delete', 'mask_name', 'study_ranking', 'student_overview',
                        'strike_status', 'strike_overview', 'strike_release', 'kiosk_schedule',
-                       'duty_teacher_save', 'duty_teacher_delete', 'duty_teachers_import')
+                       'duty_teacher_save', 'duty_teacher_delete', 'duty_teachers_import',
+                       'duty_slots', 'duty_assign_apply')
 ORDER BY 1, 2;
