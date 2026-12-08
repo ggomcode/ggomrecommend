@@ -6,6 +6,33 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>꼼스카</title>
     <script>
+      // 새 버전 배포 직후, 브라우저가 기억해 둔 옛 화면(HTML)이 지워진 옛 파일을 찾으면 404 로 백지가 됨
+      // → 화면 파일을 못 불러오면 최신 화면을 새로 받아 한 번 다시 엽니다. (30초 안에 반복하지 않음)
+      (function () {
+        var KEY = 'sca_asset_reload_at';
+        function recover() {
+          try {
+            var last = Number(sessionStorage.getItem(KEY) || 0);
+            if (Date.now() - last < 30000) return;
+            sessionStorage.setItem(KEY, String(Date.now()));
+          } catch (e) {}
+          var u = new URL(location.href);
+          u.searchParams.set('_r', Date.now().toString(36));
+          location.replace(u.toString());
+        }
+        window.addEventListener('error', function (e) {
+          var t = e && e.target;
+          if (!t || t === window || !t.tagName) return;
+          var src = (t.tagName === 'SCRIPT' && t.src) || (t.tagName === 'LINK' && /stylesheet|modulepreload/.test(t.rel) && t.href) || '';
+          if (src.indexOf('/assets/') !== -1) recover();
+        }, true);
+        window.addEventListener('vite:preloadError', function (e) {
+          if (e && e.preventDefault) e.preventDefault();
+          recover();
+        });
+      })();
+    </script>
+    <script>
       try {
         var cachedCafe = localStorage.getItem('pcm_sca_cafe_name');
         if (cachedCafe && cachedCafe.trim()) document.title = cachedCafe.trim();
