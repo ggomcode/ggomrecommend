@@ -570,7 +570,7 @@ const StudentManagement = () => {
                                             <div className="flex items-center justify-center gap-2 group/download">
                                                 <div className="flex flex-col gap-0.5">
                                                     <span className="flex items-center gap-1 text-[10px] font-black text-ios-indigo">
-                                                        <ClipboardCheck className="w-3 h-3" /> 완료
+                                                        <ClipboardCheck className="w-3 h-3" /> 완료{!applicant.student_signature && <span className="text-ios-gray" title="QR 첫 이용 때 휴대폰에서 동의 (서명 없음)"> (QR 동의)</span>}
                                                     </span>
                                                     <span className="text-[9px] text-ios-gray opacity-50 font-mono">
                                                         {new Date(applicant.pledged_at).toLocaleDateString()}

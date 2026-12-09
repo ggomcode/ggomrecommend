@@ -167,8 +167,14 @@ export default function SeatPickerMobile({ zoneId, grade, selectedId, onSelect, 
                             const base = { position: 'absolute', left, top, width: w, height: h, transform: `rotate(${s.rotation || 0}deg)`, transformOrigin: 'top left' };
 
                             if (!isSeat(s)) {
+                                // 구조물(벽·감독 책상 등): 연한 색이라도 보이도록 진한 안쪽 테두리, 얇은 벽은 최소 3px
                                 return (
-                                    <div key={s.id} style={{ ...base, background: s.bg_color || '#E5E5EA', border: `1px solid ${s.stroke_color || '#D1D1D6'}`, color: s.text_color || '#8E8E93', fontSize: Math.max(7, (s.font_size || 10) * scale) }}
+                                    <div key={s.id} style={{
+                                        ...base, width: Math.max(3, w), height: Math.max(3, h),
+                                        background: s.bg_color || '#E5E5EA', border: `1px solid ${s.stroke_color || '#D1D1D6'}`,
+                                        boxShadow: 'inset 0 0 0 1px rgba(0,0,0,0.28)',
+                                        color: s.text_color || '#636366', fontSize: Math.max(7, (s.font_size || 10) * scale),
+                                    }}
                                         className="flex items-center justify-center font-bold overflow-hidden pointer-events-none">
                                         {s.label}
                                     </div>

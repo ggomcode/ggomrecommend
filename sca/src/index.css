@@ -23,6 +23,8 @@
 }
 
 :root {
+  /* 밝은 화면 전용 (휴대폰 자동 어두운 모드로 색이 바뀌지 않게) */
+  color-scheme: only light;
   /* iOS-inspired Modern Light Theme - System Colors */
   --ios-blue: #007aff;
   --ios-indigo: #f57c00; /* 꼼스카 기본 강조색 (주황) */

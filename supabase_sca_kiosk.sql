@@ -929,8 +929,13 @@ END;
 $$;
 
 -- 9-4. 본인 확인 + 휴대폰 등록/변경 (처음 쓰는 휴대폰일 때)
+--  p_consent: 이용 서약·개인정보 동의 여부
+--   · 서약한 적 없고 휴대폰을 한 번도 등록한 적 없는 학생(= QR 첫 이용)이면 동의가 필요
+--     → p_consent 없이 부르면 아무것도 저장하지 않고 {need_consent: true} 를 돌려줌, 동의 후 다시 부름
+--   · 휴대폰을 바꾼 학생(등록 기록이 있음)이나 이미 서약한 학생은 묻지 않음
+DROP FUNCTION IF EXISTS sca.identify_student(UUID, TEXT, TEXT, TEXT, TEXT);
 CREATE OR REPLACE FUNCTION sca.identify_student(
-    p_pass_id UUID, p_device_id TEXT, p_name TEXT, p_student_code TEXT, p_phone TEXT
+    p_pass_id UUID, p_device_id TEXT, p_name TEXT, p_student_code TEXT, p_phone TEXT, p_consent BOOLEAN DEFAULT FALSE
 )
 RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER SET search_path = sca, public AS $$
 DECLARE
@@ -943,6 +948,7 @@ DECLARE
     v_old sca.student_devices%ROWTYPE;          -- 이 학생의 기존 휴대폰
     v_cooldown INTERVAL := make_interval(days => (sca.checkin_rules()->>'device_cooldown_days')::INT);
     v_last_change TIMESTAMPTZ;
+    v_new_phone BOOLEAN;
 BEGIN
     p := sca._get_pass(p_pass_id, p_device_id);
 
@@ -958,19 +964,31 @@ BEGIN
     IF v_app.status <> 'approved' THEN
         RAISE EXCEPTION '아직 이용 승인이 되지 않았습니다. 담당 선생님께 문의하세요.';
     END IF;
-    -- 교사가 등록한 학생(엑셀·화면)은 휴대폰 번호가 없음 → 처음 QR 을 찍을 때 입력한 번호로 등록
-    IF regexp_replace(COALESCE(v_app.phone_number, ''), '\D', '', 'g') = '' THEN
+    -- 교사가 등록한 학생(엑셀·화면)은 휴대폰 번호가 없음 → 처음 QR 을 찍을 때 입력한 번호로 등록 (동의 뒤 저장)
+    v_new_phone := regexp_replace(COALESCE(v_app.phone_number, ''), '\D', '', 'g') = '';
+    IF v_new_phone THEN
         IF length(v_phone) < 10 OR length(v_phone) > 11 OR v_phone !~ '^01' THEN
             RAISE EXCEPTION '휴대폰 번호를 확인하세요. (예: 01012345678)';
         END IF;
-        UPDATE sca.applicant_pool SET phone_number = v_phone, updated_at = NOW() WHERE id = v_app.id;
-        v_app.phone_number := v_phone;
-    END IF;
-    IF regexp_replace(v_app.phone_number, '\D', '', 'g') <> v_phone THEN
+    ELSIF regexp_replace(v_app.phone_number, '\D', '', 'g') <> v_phone THEN
         RAISE EXCEPTION '등록된 휴대폰 번호와 다릅니다.';
     END IF;
     IF NOT EXISTS (SELECT 1 FROM sca.profiles_student WHERE id = v_app.id) THEN
         RAISE EXCEPTION '학생 정보가 준비되지 않았습니다. 담당 선생님께 문의하세요.';
+    END IF;
+
+    -- QR 첫 이용이면 이용 서약·개인정보 동의 (휴대폰을 바꾼 경우는 묻지 않음)
+    IF NOT COALESCE(v_app.pledge_accepted, FALSE)
+       AND NOT EXISTS (SELECT 1 FROM sca.device_changes dc WHERE dc.student_id = v_app.id) THEN
+        IF NOT COALESCE(p_consent, FALSE) THEN
+            RETURN jsonb_build_object('need_consent', TRUE, 'name', v_app.name, 'student_code', v_app.student_id);
+        END IF;
+        UPDATE sca.applicant_pool
+        SET pledge_accepted = TRUE, privacy_accepted = TRUE, pledged_at = NOW(), updated_at = NOW()
+        WHERE id = v_app.id;
+    END IF;
+    IF v_new_phone THEN
+        UPDATE sca.applicant_pool SET phone_number = v_phone, updated_at = NOW() WHERE id = v_app.id;
     END IF;
 
     SELECT * INTO v_dev FROM sca.student_devices WHERE device_id = p_device_id;

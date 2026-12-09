@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { CheckCircle2, AlertTriangle, Clock, LogOut, Armchair, UserCheck, Timer, ExternalLink, Copy } from 'lucide-react';
+import { CheckCircle2, AlertTriangle, Clock, LogOut, Armchair, UserCheck, Timer, ExternalLink, Copy, FileCheck2 } from 'lucide-react';
+import PledgeTerms, { PLEDGE_INTRO, PLEDGE_CHECK_LABEL, PRIVACY_CHECK_LABEL } from '../components/common/PledgeTerms';
 import { supabase } from '../lib/supabase';
 import { getCachedBranding, loadBranding } from '../lib/branding';
 import { getDeviceId } from './deviceId';
@@ -117,10 +118,11 @@ function FieldHint({ children }) {
     return <p className="-mt-1 text-xs font-black text-red-600 flex items-center gap-1"><AlertTriangle className="w-3.5 h-3.5 shrink-0" />{children}</p>;
 }
 
-function IdentifyForm({ onSubmit, busy, error, onEdit }) {
-    const [name, setName] = useState('');
-    const [code, setCode] = useState('');
-    const [phone, setPhone] = useState('');
+function IdentifyForm({ initial, onSubmit, busy, error, onEdit }) {
+    // 동의 화면에서 '이전으로' 돌아오면 입력했던 값을 그대로 보여 줌
+    const [name, setName] = useState(initial?.name || '');
+    const [code, setCode] = useState(initial?.code || '');
+    const [phone, setPhone] = useState(initial?.phone || '');
     const [errorKey, setErrorKey] = useState(0);   // 같은 오류가 다시 나도 흔들리도록
     useEffect(() => { if (error) setErrorKey((k) => k + 1); }, [error]);
     const phoneDigits = phone.replace(/\D/g, '');
@@ -141,7 +143,7 @@ function IdentifyForm({ onSubmit, busy, error, onEdit }) {
                 <input value={code} onChange={edit((e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 5)))} placeholder="학번 5자리 (예: 30215)" inputMode="numeric"
                     aria-invalid={bad.person || codeShort} className={fieldClass(bad.person || codeShort)} />
                 {codeShort && <FieldHint>학번은 5자리입니다. (예: 3학년 2반 15번 → 30215)</FieldHint>}
-                <input value={phone} onChange={edit((e) => setPhone(e.target.value))} placeholder="학생 휴대폰 번호 (이용 신청 때 쓴 번호)" inputMode="tel" autoComplete="tel"
+                <input value={phone} onChange={edit((e) => setPhone(e.target.value))} placeholder="학생 본인 휴대폰 번호" inputMode="tel" autoComplete="tel"
                     aria-invalid={bad.phone || phoneShort} className={fieldClass(bad.phone || phoneShort)} />
                 {phoneShort && <FieldHint>휴대폰 번호를 끝까지 입력하세요.</FieldHint>}
 
@@ -171,6 +173,38 @@ function IdentifyForm({ onSubmit, busy, error, onEdit }) {
     );
 }
 
+// ── 이용 서약·개인정보 동의 (QR 첫 이용 때 한 번) ──────────────────
+function ConsentForm({ cafeName, who, onAgree, onBack, busy, error }) {
+    const [pledge, setPledge] = useState(false);
+    const [privacy, setPrivacy] = useState(false);
+    return (
+        <Card>
+            <div className="flex items-center gap-2"><FileCheck2 className="w-6 h-6 text-ios-indigo" /><h1 className="text-xl font-black">이용 서약·개인정보 동의</h1></div>
+            <p className="text-sm font-bold text-ios-gray leading-relaxed">
+                {who?.name ? <><b className="text-[#1C1C1E]">{who.name}</b> 학생, </> : ''}처음 이용하므로 아래 내용을 읽고 동의해 주세요. 한 번만 동의하면 됩니다.
+            </p>
+            <p className="text-[11px] font-bold text-ios-gray leading-relaxed">{PLEDGE_INTRO}</p>
+            <PledgeTerms placeName={cafeName} className="max-h-64" />
+            <label className="flex items-start gap-3 p-3 bg-gray-50 rounded-xl cursor-pointer">
+                <input type="checkbox" checked={pledge} onChange={(e) => setPledge(e.target.checked)} className="mt-0.5 w-5 h-5" />
+                <span className="text-sm font-black text-[#1C1C1E]">{PLEDGE_CHECK_LABEL}</span>
+            </label>
+            <label className="flex items-start gap-3 p-3 bg-gray-50 rounded-xl cursor-pointer">
+                <input type="checkbox" checked={privacy} onChange={(e) => setPrivacy(e.target.checked)} className="mt-0.5 w-5 h-5" />
+                <span className="text-sm font-black text-[#1C1C1E]">{PRIVACY_CHECK_LABEL}</span>
+            </label>
+            {error && (
+                <div role="alert" className="flex items-start gap-2 bg-red-50 border-2 border-red-500 rounded-xl p-3">
+                    <AlertTriangle className="w-5 h-5 text-red-600 shrink-0" />
+                    <p className="text-sm font-black text-red-700">{error}</p>
+                </div>
+            )}
+            <BigButton onClick={onAgree} disabled={!pledge || !privacy || busy} variant="brand" icon={CheckCircle2}>{busy ? '처리 중...' : '동의하고 계속'}</BigButton>
+            <BigButton onClick={onBack} disabled={busy} variant="light">이전으로</BigButton>
+        </Card>
+    );
+}
+
 // ── 메인 ─────────────────────────────────────────────────────────
 export default function ScanLanding({ token }) {
     const inApp = detectInAppBrowser();
@@ -180,6 +214,7 @@ export default function ScanLanding({ token }) {
     const [error, setError] = useState('');
     const [notice, setNotice] = useState('');
     const [identifyError, setIdentifyError] = useState('');   // 본인 확인 실패 (입력 칸 아래 빨간 경고)
+    const [consentFor, setConsentFor] = useState(null);       // 동의 화면: 방금 입력한 본인 확인 정보
     const [busy, setBusy] = useState(false);
     const [result, setResult] = useState(null);
     const [seat, setSeat] = useState(null);
@@ -214,7 +249,7 @@ export default function ScanLanding({ token }) {
         const id = setInterval(() => setNow(Date.now()), 1000);
         return () => clearInterval(id);
     }, []);
-    const active = ['identify', 'check_in', 'check_out'].includes(phase);
+    const active = ['identify', 'consent', 'check_in', 'check_out'].includes(phase);
     const passLeft = active && passDeadline ? Math.max(0, Math.round((passDeadline - now) / 1000)) : null;
     useEffect(() => {
         if (active && passLeft === 0) setPhase('expired');
@@ -233,15 +268,22 @@ export default function ScanLanding({ token }) {
         return { data, e };
     };
 
-    const identify = async ({ name, code, phone }) => {
+    const identify = async ({ name, code, phone }, consent = false) => {
         setIdentifyError('');
-        const { data, e } = await call('identify_student', { p_name: name, p_student_code: code, p_phone: phone });
+        const { data, e } = await call('identify_student', { p_name: name, p_student_code: code, p_phone: phone, p_consent: consent });
         if (e) {
             if (/시간이 초과|이미 처리|유효하지 않은/.test(e.message)) { setError(e.message); setPhase('error'); return; }
             setIdentifyError(e.message);
             try { navigator.vibrate?.(200); } catch { /* 진동 미지원 */ }
             return;
         }
+        // QR 첫 이용 → 이용 서약·개인정보 동의 화면 (동의하면 같은 정보로 다시 확인)
+        if (data?.need_consent) {
+            setConsentFor({ name, code, phone, studentName: data.name });
+            setPhase('consent');
+            return;
+        }
+        setConsentFor(null);
         applyState(data);
     };
 
@@ -301,7 +343,22 @@ export default function ScanLanding({ token }) {
     }
 
     if (phase === 'identify') {
-        return <Shell header={header}>{toast}<IdentifyForm onSubmit={identify} busy={busy} error={identifyError} onEdit={() => setIdentifyError('')} /></Shell>;
+        return <Shell header={header}>{toast}<IdentifyForm initial={consentFor} onSubmit={identify} busy={busy} error={identifyError} onEdit={() => setIdentifyError('')} /></Shell>;
+    }
+
+    if (phase === 'consent' && consentFor) {
+        return (
+            <Shell header={header}>
+                <ConsentForm
+                    cafeName={cafeName}
+                    who={{ name: consentFor.studentName || consentFor.name }}
+                    busy={busy}
+                    error={identifyError}
+                    onAgree={() => identify(consentFor, true)}
+                    onBack={() => { setIdentifyError(''); setPhase('identify'); }}
+                />
+            </Shell>
+        );
     }
 
     // 퇴실 누락 스트라이크 (3회 아웃)
