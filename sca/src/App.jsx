@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { Layout, Calendar, User, Settings, LogOut, Search, MapPin, ShieldCheck, Map, Users, RefreshCw, Printer, Box, QrCode, Unplug, CalendarDays, Clock, BarChart3 } from 'lucide-react'
+import { Layout, Calendar, User, Settings, LogOut, Search, MapPin, ShieldCheck, Map, Users, RefreshCw, Printer, Box, QrCode, Unplug, CalendarDays, Clock, BarChart3, ChevronDown } from 'lucide-react'
 import FloorPlanEditor from './components/admin/FloorPlanEditor'
 import LivePresence from './components/admin/LivePresence'
 import KioskDeviceManager from './components/admin/KioskDeviceManager'
@@ -46,6 +46,17 @@ function App() {
     const saved = sessionStorage.getItem('adminSubTab');
     return saved || 'attendance';
   })
+  // 왼쪽 메뉴 묶음 펼침 상태 (모두 접고 펼 수 있음, 메뉴로 이동하면 그 묶음은 자동으로 펼침)
+  //  null = 아직 아무것도 안 누름 → 지금 보고 있는 메뉴의 묶음만 펼침
+  const [openMenuGroups, setOpenMenuGroups] = useState(() => {
+    try { const v = JSON.parse(sessionStorage.getItem('scaOpenMenuGroups') || 'null'); return Array.isArray(v) ? v : null } catch (e) { return null }
+  })
+  useEffect(() => { if (openMenuGroups) sessionStorage.setItem('scaOpenMenuGroups', JSON.stringify(openMenuGroups)) }, [openMenuGroups])
+  const toggleMenuGroup = (name, activeGroup) => setOpenMenuGroups((prev) => {
+    const base = prev ?? (activeGroup ? [activeGroup] : [])
+    return base.includes(name) ? base.filter((g) => g !== name) : [...base, name]
+  })
+  const openMenuGroup = (name) => setOpenMenuGroups((prev) => (prev && !prev.includes(name) ? [...prev, name] : prev))
   const [selectedSeat, setSelectedSeat] = useState(null)
   const [currentUser, setCurrentUser] = useState(() => {
     const savedUser = sessionStorage.getItem('currentUser');
@@ -418,16 +429,28 @@ function App() {
         {activeTab === 'admin' ? (
           <div className="flex-1 flex overflow-hidden w-full">
              {/* Staff Sidebar - Slim Glass Sidebar */}
-            <aside className="w-64 glass-material flex flex-col p-6 shrink-0 z-30 shadow-[4px_0_40px_rgba(0,0,0,0.02)] translate-x-0">
-              <div className="flex-1 space-y-9">
-                {staffMenuGroups.map((group, gIdx) => (
-                  <div key={gIdx} className="space-y-4">
-                    <h5 className="text-[10px] font-black text-ios-gray/60 uppercase tracking-[0.25em] px-3">{group.group}</h5>
+            <aside className="w-64 glass-material flex flex-col p-6 shrink-0 z-30 shadow-[4px_0_40px_rgba(0,0,0,0.02)] translate-x-0 min-h-0 overflow-y-auto">
+              <div className="flex-1 space-y-3">
+                {staffMenuGroups.map((group, gIdx) => {
+                  const hasActive = group.items.some((item) => item.id === adminSubTab)
+                  const activeGroup = staffMenuGroups.find((g) => g.items.some((item) => item.id === adminSubTab))?.group
+                  const open = openMenuGroups === null ? hasActive : openMenuGroups.includes(group.group)
+                  return (
+                  <div key={gIdx} className="space-y-1.5">
+                    <button
+                      onClick={() => toggleMenuGroup(group.group, activeGroup)}
+                      className={`w-full flex items-center justify-between px-3 py-2 rounded-apple-md hover:bg-white/40 transition-colors ${hasActive ? 'text-ios-indigo' : 'text-ios-gray/70'}`}
+                      title={open ? '접기' : '펼치기'}
+                    >
+                      <span className="text-[11px] font-black uppercase tracking-[0.25em]">{group.group}</span>
+                      <ChevronDown className={`w-3.5 h-3.5 transition-transform ${open ? '' : '-rotate-90'}`} />
+                    </button>
+                    {open && (
                     <div className="space-y-1.5">
                       {group.items.map((item) => (
                         <button
                           key={item.id}
-                          onClick={() => setAdminSubTab(item.id)}
+                          onClick={() => { setAdminSubTab(item.id); openMenuGroup(group.group) }}
                           className={`w-full flex items-center gap-3.5 px-3 py-3 rounded-apple-md text-[13.5px] font-bold transition-all ios-tap group ${
                             adminSubTab === item.id 
                               ? 'bg-white shadow-xs text-[#1C1C1E]' 
@@ -439,8 +462,10 @@ function App() {
                         </button>
                       ))}
                     </div>
+                    )}
                   </div>
-                ))}
+                  )
+                })}
               </div>
               
               {/* Bottom Version Info */}
