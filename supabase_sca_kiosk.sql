@@ -137,6 +137,12 @@ CREATE TABLE IF NOT EXISTS sca.device_changes (
 );
 CREATE INDEX IF NOT EXISTS idx_sca_device_changes_student ON sca.device_changes (student_id, changed_at DESC);
 
+-- 학생 명단은 교사·관리자만 등록(엑셀·화면·ggomsuite 가져오기)하므로 등록하는 순간 이용 승인
+--  · 예전 방식으로 '등록(신청 전)'·'승인 대기'에 남아 있던 학생도 승인으로 바꿈 (거절은 그대로)
+--  · 휴대폰 번호는 학생이 처음 QR 을 찍을 때(또는 서약서를 쓸 때) 입력한 번호로 등록
+ALTER TABLE sca.applicant_pool ALTER COLUMN status SET DEFAULT 'approved';
+UPDATE sca.applicant_pool SET status = 'approved', updated_at = NOW() WHERE status IN ('applied', 'pending');
+
 
 -- ── 4. 입·퇴실 기록 (방문) ──────────────────────────────────────────
 CREATE TABLE IF NOT EXISTS sca.visits (
@@ -952,7 +958,15 @@ BEGIN
     IF v_app.status <> 'approved' THEN
         RAISE EXCEPTION '아직 이용 승인이 되지 않았습니다. 담당 선생님께 문의하세요.';
     END IF;
-    IF v_app.phone_number IS NULL OR regexp_replace(v_app.phone_number, '\D', '', 'g') <> v_phone THEN
+    -- 교사가 등록한 학생(엑셀·화면)은 휴대폰 번호가 없음 → 처음 QR 을 찍을 때 입력한 번호로 등록
+    IF regexp_replace(COALESCE(v_app.phone_number, ''), '\D', '', 'g') = '' THEN
+        IF length(v_phone) < 10 OR length(v_phone) > 11 OR v_phone !~ '^01' THEN
+            RAISE EXCEPTION '휴대폰 번호를 확인하세요. (예: 01012345678)';
+        END IF;
+        UPDATE sca.applicant_pool SET phone_number = v_phone, updated_at = NOW() WHERE id = v_app.id;
+        v_app.phone_number := v_phone;
+    END IF;
+    IF regexp_replace(v_app.phone_number, '\D', '', 'g') <> v_phone THEN
         RAISE EXCEPTION '등록된 휴대폰 번호와 다릅니다.';
     END IF;
     IF NOT EXISTS (SELECT 1 FROM sca.profiles_student WHERE id = v_app.id) THEN

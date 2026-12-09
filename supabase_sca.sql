@@ -83,7 +83,7 @@ CREATE TABLE IF NOT EXISTS sca.applicant_pool (
     student_id TEXT NOT NULL,                       -- 5자리 학번 (예: 30115)
     phone_number TEXT,
     role TEXT DEFAULT 'student' CHECK (role IN ('student', 'parent', 'teacher', 'admin', 'applicant')),
-    status TEXT DEFAULT 'applied' CHECK (status IN ('applied', 'pending', 'approved', 'rejected')),
+    status TEXT DEFAULT 'approved' CHECK (status IN ('applied', 'pending', 'approved', 'rejected')),   -- 교사가 등록 = 바로 승인
     pledge_accepted BOOLEAN DEFAULT FALSE,
     privacy_accepted BOOLEAN DEFAULT FALSE,
     pledged_at TIMESTAMPTZ,

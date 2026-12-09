@@ -58,7 +58,7 @@ export async function importEnrolledStudents() {
     if (existingKeys.has(key)) { skipped++; continue }
     existingKeys.add(key)
 
-    toInsert.push({ name, student_id: code, role: 'student', status: 'applied' })
+    toInsert.push({ name, student_id: code, role: 'student', status: 'approved' })   // 관리자가 가져옴 = 바로 승인
     const g = String(row.grade ?? code[0])
     byGrade[g] = (byGrade[g] || 0) + 1
   }

@@ -255,7 +255,7 @@ const StudentManagement = () => {
                         role: item['역할'] === '학부모' ? 'parent' :
                               item['역할'] === '선생님' ? 'teacher' :
                               item['역할'] === '관리자' ? 'admin' : 'student',
-                        status: 'applied'
+                        status: 'approved'   // 교사·관리자가 등록 = 바로 이용 승인
                     });
                 }
 
@@ -321,11 +321,11 @@ const StudentManagement = () => {
                     await Promise.all(results);
                 }
 
-                // 3. Reset database fields
+                // 3. Reset database fields (서약서·서명·휴대폰 번호만 지움. 교사가 등록한 학생이므로 이용 승인은 유지)
                 const { error } = await supabase
                     .from('applicant_pool')
-                    .update({ 
-                        status: 'applied',
+                    .update({
+                        status: 'approved',
                         rejection_reason: null,
                         phone_number: null,
                         pledge_accepted: false,
@@ -621,12 +621,12 @@ const StudentManagement = () => {
                                         </button>
                                         <button 
                                             onClick={() => {
-                                                if (confirm(`${applicant.name} 학생의 상태를 초기화하시겠습니까? (서약서 및 서명 데이터가 삭제됩니다)`)) {
+                                                if (confirm(`${applicant.name} 학생의 서약서·서명·휴대폰 번호를 지울까요?\n(이용 승인은 그대로이며, 다음에 QR을 찍을 때 휴대폰 번호를 새로 등록합니다)`)) {
                                                     handleApproval(applicant, 'applied');
                                                 }
                                             }}
                                             className="p-2 rounded-[6px] bg-gray-100 text-ios-gray hover:bg-[#1C1C1E] hover:text-white transition-all ios-tap shadow-xs"
-                                            title="상태 초기화"
+                                            title="서약서·휴대폰 번호 초기화"
                                         >
                                             <RotateCcw className="w-4 h-4" />
                                         </button>

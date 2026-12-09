@@ -228,7 +228,10 @@ const CustomLogin = ({ onLoginSuccess }) => {
         }
 
         // Check Status
-        if (applicant.status === 'applied') {
+        //  교사가 등록한 학생은 이미 승인 상태. 아직 서약서·휴대폰 번호가 없으면 서약서부터 (작성해도 승인 유지)
+        const needsPledge = applicant.status === 'applied'
+            || (applicant.status === 'approved' && applicant.role === 'student' && !applicant.phone_number);
+        if (needsPledge) {
             // Un-pledged student
             setFormData(prev => ({ 
                 ...prev, 
@@ -315,12 +318,18 @@ const CustomLogin = ({ onLoginSuccess }) => {
                     student_signature: studentSignatureUrl,
                     parent_signature: parentSignatureUrl,
                     pledged_at: new Date().toISOString(),
-                    status: 'pending'
+                    // 이미 승인된 학생(교사가 등록)은 승인 유지, 예전 방식의 미승인 학생만 승인 대기
+                    status: applicantData.status === 'approved' ? 'approved' : 'pending'
                 })
                 .eq('id', applicantData.id);
 
             if (updateError) throw updateError;
-            setStep('pending');
+            if (applicantData.status === 'approved') {
+                setApplicantData((prev) => ({ ...prev, phone_number: formData.phone, pledge_accepted: true }));
+                setStep('challenge');
+            } else {
+                setStep('pending');
+            }
         } catch (err) {
             setError('신청 처리 중 오류가 발생했습니다: ' + (err.message || '알 수 없는 오류'));
         } finally {
