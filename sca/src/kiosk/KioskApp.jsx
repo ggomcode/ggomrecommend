@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import QRCode from 'qrcode';
-import { Settings, Maximize, Lock, LogIn, LayoutDashboard, QrCode, Unplug, Wifi, WifiOff, Sun, SunDim, CheckCircle2, AlertTriangle, ClipboardCheck, Moon, Clock } from 'lucide-react';
+import { Settings, Maximize, Lock, LogIn, LayoutDashboard, QrCode, Unplug, Wifi, WifiOff, Sun, SunDim, CheckCircle2, AlertTriangle, ClipboardCheck, Moon, Clock, PenLine } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { loadBranding, getCachedBranding } from '../lib/branding';
 import { loginStaff, logoutStaff, resolveStaffFromSession } from '../lib/staffAuth';
@@ -8,6 +8,7 @@ import {
     getKioskCredentials, saveKioskCredentials, unregisterThisKiosk, getScaBasePath, getScanUrl,
 } from './kioskDevice';
 import KioskChecklist, { runKioskChecks, detectPlatform } from './KioskChecklist';
+import KioskDutySign from './KioskDutySign';
 
 // ────────────────────────────────────────────────────────────────
 // 태블릿 키오스크 화면 (주소: /<repo>/sca/?kiosk)
@@ -395,6 +396,7 @@ function QrScreen({ creds, onUnregistered }) {
     const [realtimeOk, setRealtimeOk] = useState(false);
     const [scanFlash, setScanFlash] = useState(false);
     const [showSwitch, setShowSwitch] = useState(false);
+    const [showDutySign, setShowDutySign] = useState(false);   // 감독자 서명 (로그인 없이)
     // 운영 시간표: QR은 입·퇴실 가능 시간(각 묶음의 입실 시작 ~ 퇴실 마감)에만 발급
     const [schedule, setSchedule] = useState(null);   // { windows, nextOpen, nextName, zoneName, kioskName, offset }
     const activeRef = useRef(false);
@@ -731,10 +733,17 @@ function QrScreen({ creds, onUnregistered }) {
                         </span>
                     )}
                 </div>
-                <button onClick={() => setShowSwitch(true)} className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg opacity-60 hover:opacity-100 hover:bg-white/60" title="관리 화면으로 전환">
-                    <Settings className="w-4 h-4" /> 관리
-                </button>
+                <div className="flex items-center gap-2">
+                    <button onClick={() => setShowSwitch(true)} className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg opacity-60 hover:opacity-100 hover:bg-white/60" title="관리 화면으로 전환">
+                        <Settings className="w-4 h-4" /> 관리
+                    </button>
+                    <button onClick={() => setShowDutySign(true)} className="flex items-center gap-1.5 px-4 py-2 rounded-lg text-[13px] font-black text-white bg-ios-amber shadow-sm" title="감독 교사 서명 (로그인 없이)">
+                        <PenLine className="w-4 h-4" /> 감독자 서명
+                    </button>
+                </div>
             </div>
+
+            {showDutySign && <KioskDutySign creds={creds} onClose={() => setShowDutySign(false)} />}
 
             {showSwitch && (
                 <AdminSwitch
