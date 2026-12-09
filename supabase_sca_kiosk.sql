@@ -2237,6 +2237,120 @@ END;
 $fn$;
 
 
+-- ── 11-9. 학년도 초기화 (환경 설정 → 학년도 초기화, 관리자) ─────────────
+-- 학년도 = p_year-03-01 ~ (p_year+1)-02-말일. 고른 항목만 지웁니다.
+--   p_parts: 'attendance' 입·퇴실·출결 확정·3회 누락 해제·(예전) 예약/학습 계획
+--            'duty'       감독표·서명·감독 변경 기록·감독 배정 설정
+--            'duty_teachers' 감독 배정 후보 명단
+--            'schedule'   운영 기간·학기, 휴무일, 날짜별 세션 조정, 특별 세션
+--            'students'   학생 명단 전체 (휴대폰 등록·서약 포함, 학년도와 관계없이 모든 학생과 그 입·퇴실 기록)
+--   남기는 것: 학습 공간·좌석 배치·세션 시간표·세션 묶음·요일 설정, 키오스크, 환경 설정
+--   p_dry_run = TRUE 면 지울 건수만 계산하고 아무것도 지우지 않음 (미리 보기)
+--   실제로 지울 때는 p_confirm 에 'YYYY학년도 초기화' 를 정확히 입력해야 함
+CREATE OR REPLACE FUNCTION sca.reset_academic_year(p_year INTEGER, p_parts TEXT[], p_confirm TEXT DEFAULT NULL, p_dry_run BOOLEAN DEFAULT TRUE)
+RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER SET search_path = sca, public AS $fn$
+DECLARE
+    v_from DATE := make_date(p_year, 3, 1);
+    v_to   DATE := make_date(p_year + 1, 3, 1) - 1;
+    v_counts JSONB := '{}'::jsonb;
+    n INTEGER;
+    has_att BOOLEAN := 'attendance' = ANY(p_parts);
+    has_duty BOOLEAN := 'duty' = ANY(p_parts);
+    has_dt BOOLEAN := 'duty_teachers' = ANY(p_parts);
+    has_sch BOOLEAN := 'schedule' = ANY(p_parts);
+    has_stu BOOLEAN := 'students' = ANY(p_parts);
+BEGIN
+    IF NOT sca.is_admin() THEN RAISE EXCEPTION '관리자만 초기화할 수 있습니다.'; END IF;
+    IF p_year IS NULL OR p_year < 2000 OR p_year > 2100 THEN RAISE EXCEPTION '학년도를 확인하세요.'; END IF;
+    IF COALESCE(array_length(p_parts, 1), 0) = 0 THEN RAISE EXCEPTION '지울 항목을 하나 이상 고르세요.'; END IF;
+    IF NOT p_dry_run AND COALESCE(TRIM(p_confirm), '') <> p_year || '학년도 초기화' THEN
+        RAISE EXCEPTION '확인 문구가 다릅니다. ''%학년도 초기화'' 라고 정확히 입력하세요.', p_year;
+    END IF;
+
+    BEGIN
+        -- 입·퇴실 기록을 지울 때 '지난 날 다시 확정' 트리거가 다른 학년도 확정 기록을 다시 계산하지 않도록 잠시 끔
+        ALTER TABLE sca.visits DISABLE TRIGGER trg_sca_visits_refinalize_del;
+
+        IF has_att THEN
+            DELETE FROM sca.attendance_days WHERE report_date BETWEEN v_from AND v_to;
+            DELETE FROM sca.attendance_daily WHERE report_date BETWEEN v_from AND v_to OR academic_year = p_year;
+            GET DIAGNOSTICS n = ROW_COUNT; v_counts := v_counts || jsonb_build_object('출결 확정 기록', n);
+            DELETE FROM sca.strike_releases WHERE period_start BETWEEN v_from AND v_to;
+            GET DIAGNOSTICS n = ROW_COUNT; v_counts := v_counts || jsonb_build_object('3회 누락 해제 기록', n);
+            DELETE FROM sca.seat_occupancy o USING sca.visits v
+             WHERE o.visit_id = v.id AND (v.check_in_at AT TIME ZONE 'Asia/Seoul')::DATE BETWEEN v_from AND v_to;
+            DELETE FROM sca.visits WHERE (check_in_at AT TIME ZONE 'Asia/Seoul')::DATE BETWEEN v_from AND v_to;
+            GET DIAGNOSTICS n = ROW_COUNT; v_counts := v_counts || jsonb_build_object('입·퇴실 기록', n);
+            DELETE FROM sca.study_plans WHERE date BETWEEN v_from AND v_to;
+            DELETE FROM sca.bookings WHERE date BETWEEN v_from AND v_to;
+            GET DIAGNOSTICS n = ROW_COUNT; v_counts := v_counts || jsonb_build_object('(예전) 예약 기록', n);
+            DELETE FROM sca.scan_passes WHERE expires_at < NOW();
+            DELETE FROM sca.qr_tokens WHERE expires_at < NOW();
+        END IF;
+
+        IF has_duty THEN
+            DELETE FROM sca.supervision_assignments WHERE date BETWEEN v_from AND v_to OR academic_year = p_year;
+            GET DIAGNOSTICS n = ROW_COUNT; v_counts := v_counts || jsonb_build_object('감독표·서명', n);
+            DELETE FROM sca.duty_change_log WHERE academic_year = p_year;
+            GET DIAGNOSTICS n = ROW_COUNT; v_counts := v_counts || jsonb_build_object('감독 변경 기록', n);
+            DELETE FROM sca.configs WHERE key = 'duty_settings_' || p_year;
+        END IF;
+
+        IF has_dt THEN
+            DELETE FROM sca.duty_teachers WHERE academic_year = p_year;
+            GET DIAGNOSTICS n = ROW_COUNT; v_counts := v_counts || jsonb_build_object('감독 배정 후보', n);
+        END IF;
+
+        IF has_sch THEN
+            DELETE FROM sca.operation_quarters WHERE academic_year = p_year;
+            GET DIAGNOSTICS n = ROW_COUNT; v_counts := v_counts || jsonb_build_object('운영 기간', n);
+            DELETE FROM sca.operation_exceptions WHERE exception_date BETWEEN v_from AND v_to;
+            GET DIAGNOSTICS n = ROW_COUNT; v_counts := v_counts || jsonb_build_object('휴무일', n);
+            DELETE FROM sca.session_date_overrides WHERE override_date BETWEEN v_from AND v_to;
+            GET DIAGNOSTICS n = ROW_COUNT; v_counts := v_counts || jsonb_build_object('날짜별 세션 조정', n);
+            -- 특별 세션 (예전 예약·학습 계획·감독 칸이 가리키는 것은 남김)
+            DELETE FROM sca.session_operating_days d USING sca.sessions s
+             WHERE d.session_id = s.id AND s.one_off_date BETWEEN v_from AND v_to;
+            DELETE FROM sca.sessions s
+             WHERE s.one_off_date BETWEEN v_from AND v_to
+               AND NOT EXISTS (SELECT 1 FROM sca.bookings b WHERE b.session_id = s.id)
+               AND NOT EXISTS (SELECT 1 FROM sca.study_plans p WHERE p.session_id = s.id)
+               AND NOT EXISTS (SELECT 1 FROM sca.supervision_assignments a WHERE a.session_id = s.id);
+            GET DIAGNOSTICS n = ROW_COUNT; v_counts := v_counts || jsonb_build_object('특별 세션', n);
+        END IF;
+
+        IF has_stu THEN
+            DELETE FROM sca.seat_occupancy;
+            DELETE FROM sca.visits;
+            GET DIAGNOSTICS n = ROW_COUNT;
+            IF n > 0 THEN v_counts := v_counts || jsonb_build_object('입·퇴실 기록 (학생 명단과 함께)', n); END IF;
+            DELETE FROM sca.study_plans WHERE student_id IS NOT NULL;
+            DELETE FROM sca.bookings WHERE student_id IS NOT NULL;
+            DELETE FROM sca.profiles_student;   -- 휴대폰 등록·변경 기록·3회 누락 해제 기록도 함께 지워짐
+            DELETE FROM sca.applicant_pool WHERE role IN ('student', 'parent', 'applicant');
+            GET DIAGNOSTICS n = ROW_COUNT; v_counts := v_counts || jsonb_build_object('학생 명단', n);
+        END IF;
+
+        ALTER TABLE sca.visits ENABLE TRIGGER trg_sca_visits_refinalize_del;
+
+        IF p_dry_run THEN
+            RAISE EXCEPTION USING ERRCODE = 'P0001', MESSAGE = 'sca_dry_run';   -- 지운 것을 모두 되돌리고 건수만 돌려줌
+        END IF;
+    EXCEPTION WHEN raise_exception THEN
+        IF SQLERRM <> 'sca_dry_run' THEN RAISE; END IF;
+    END;
+
+    IF NOT p_dry_run THEN
+        INSERT INTO sca.configs (key, value, updated_at)
+        VALUES ('year_reset_' || p_year,
+                jsonb_build_object('at', NOW(), 'by', auth.uid(), 'parts', to_jsonb(p_parts), 'counts', v_counts), NOW())
+        ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW();
+    END IF;
+    RETURN jsonb_build_object('year', p_year, 'from', v_from, 'to', v_to, 'dry_run', p_dry_run, 'counts', v_counts);
+END;
+$fn$;
+
+
 -- ── 12. 함수 실행 권한 ─────────────────────────────────────────────
 GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA sca TO anon, authenticated, service_role;
 -- 내부용 함수는 외부 직접 호출 차단

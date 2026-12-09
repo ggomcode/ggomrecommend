@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { supabase } from '../../lib/supabase';
+import YearResetCard from './YearResetCard';
 import {
     Save, MapPin, Navigation, Radius, AlertCircle,
     CheckCircle2, School, Clock, ListRestart,
@@ -111,7 +112,7 @@ const SystemSettings = () => {
                             </div>
                             <div>
                                 <h2 className="text-2xl font-black text-[#1C1C1E] tracking-tight">환경 설정</h2>
-                                <p className="text-sm text-ios-gray font-bold">출석 인증 안전 반경(GPS)을 관리합니다.</p>
+                                <p className="text-sm text-ios-gray font-bold">출석 인증 안전 반경(GPS)과 학년도 초기화를 관리합니다.</p>
                             </div>
                         </div>
                         {error && (
@@ -251,6 +252,9 @@ const SystemSettings = () => {
                             </div>
                         </div>
                     </section>
+
+                    {/* 학년도 초기화 (따로 실행, 아래 저장 버튼과 무관) */}
+                    <YearResetCard />
 
                 </div>
             </div>
