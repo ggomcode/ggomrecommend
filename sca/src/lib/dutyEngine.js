@@ -1,6 +1,7 @@
 // ────────────────────────────────────────────────────────────────
 // 청람재 감독 자동 배정 엔진 (ggomlunch 배정 원칙을 옮겨 옴)
-//  감독 칸 = 날짜 × 학습 공간 × 세션 묶음, 칸마다 1명
+//  감독 칸 = 날짜 × 학습 공간 × 세션 묶음. 하루 인원 설정에 따라 칸을 '덩이'로 묶어 덩이마다 1명
+//  (buildDutyUnits 참고. 감독 횟수는 덩이 = 감독한 날 수로 셈)
 //  1. 대상: 그날 재직(학기별 시작·종료일, '휴직' 제외) + 감독 비희망 제외
 //  2. 불가 요일: 절대 배정 안 함 / 한 사람은 하루 1칸까지
 //  3. 공평: 모두 같은 횟수, 차이 최대 1회. 남는 1회는 우선순위(1·2순위 기준)로 결정
@@ -29,7 +30,50 @@ export const DEFAULT_DUTY_SETTINGS = {
     minInterval: 3,           // 최소 간격(일)
     diversify: true,          // 요일 다변화
     carryOver: true,          // 연간 누적 공평 (이미 한 감독 포함)
+    dutyScope: 'zone',        // 'zone' 학습 공간별로 따로 | 'all' 모든 공간을 함께 (공간이 2곳 이상일 때)
+    perZone: {},              // 공간별 하루 인원: { zoneId: n } (0 또는 없음 = 세션 묶음마다 1명)
+    allCount: 1,              // 'all' 일 때 하루 인원 (모든 공간을 n명이 나눠 총괄)
 };
+
+/**
+ * 감독 칸(날짜 × 공간 × 세션 묶음)을 '한 사람이 맡을 덩이'로 묶습니다.
+ *  · 하루 n명이면 그날 칸을 시간순으로 n덩이로 나눔 (앞 덩이가 1칸씩 더 많게)
+ *  · n 이 0(묶음마다 1명)이거나 그날 칸 수보다 크면 칸마다 1덩이
+ * @returns [{ slot_date, semester, zone_id, core_start, core_end, group_name, unit_key, slots: [칸...] }]
+ */
+export function buildDutyUnits(slots, settings, multiZone) {
+    const s = { ...DEFAULT_DUTY_SETTINGS, ...settings };
+    const all = multiZone && s.dutyScope === 'all';
+    const buckets = new Map();
+    slots.forEach((sl) => {
+        const k = `${sl.slot_date}|${all ? '*' : sl.zone_id}`;
+        if (!buckets.has(k)) buckets.set(k, []);
+        buckets.get(k).push(sl);
+    });
+    const units = [];
+    buckets.forEach((list, k) => {
+        list.sort((a, b) => String(a.core_start).localeCompare(String(b.core_start)) || a.zone_id - b.zone_id);
+        const want = all ? Number(s.allCount) || 1 : Number(s.perZone?.[list[0].zone_id]) || 0;
+        const n = want > 0 ? Math.min(want, list.length) : list.length;
+        const base = Math.floor(list.length / n), extra = list.length % n;
+        let i = 0;
+        for (let c = 0; c < n; c++) {
+            const part = list.slice(i, i + base + (c < extra ? 1 : 0));
+            i += part.length;
+            units.push({
+                slot_date: part[0].slot_date,
+                semester: part[0].semester,
+                zone_id: part[0].zone_id,
+                core_start: part[0].core_start,
+                core_end: part[part.length - 1].core_end,
+                group_name: part.map((p) => p.group_name).join('·'),
+                unit_key: `${k}|${c}`,
+                slots: part,
+            });
+        }
+    });
+    return units.sort((a, b) => a.slot_date.localeCompare(b.slot_date) || String(a.core_start).localeCompare(String(b.core_start)) || a.zone_id - b.zone_id);
+}
 
 const WEEK = ['일', '월', '화', '수', '목', '금', '토'];
 export const weekdayOf = (dateStr) => WEEK[new Date(`${dateStr}T00:00:00`).getDay()];
@@ -65,7 +109,7 @@ export function makeComparator(teachers, p1, p2) {
 }
 
 /**
- * @param slots    감독 칸 (이미 서명한 칸은 빼고): [{slot_date, zone_id, group_key, group_name, core_start, core_end, semester}]
+ * @param slots    감독 덩이 (buildDutyUnits 결과, 이미 정해진 덩이는 빼고): [{slot_date, zone_id, group_name, core_start, core_end, semester, slots}]
  * @param teachers 감독 배정 후보
  * @param existing 이미 한(또는 고정된) 감독 횟수: { teacherId: n }
  * @param busyDays 이미 고정된 칸이 있는 날: { 'YYYY-MM-DD': Set(teacherId) }

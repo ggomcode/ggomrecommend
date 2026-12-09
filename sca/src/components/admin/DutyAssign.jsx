@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Wand2, Save, AlertTriangle, CheckCircle2, Settings2, CalendarRange, Info } from 'lucide-react';
 import { format } from 'date-fns';
 import { supabase } from '../../lib/supabase';
-import { PRIORITY_OPTIONS, DEFAULT_DUTY_SETTINGS, runDutyAssignment, weekdayOf } from '../../lib/dutyEngine';
+import { PRIORITY_OPTIONS, DEFAULT_DUTY_SETTINGS, runDutyAssignment, buildDutyUnits, weekdayOf } from '../../lib/dutyEngine';
 
 // ────────────────────────────────────────────────────────────────
 // 감독 배정 (관리자)
@@ -125,23 +125,53 @@ export default function DutyAssign() {
         const wanted = (data || []).filter((sl) => !settings.excludeGroups.includes(`${sl.zone_id}:${sl.group_key}`)
             && (settings.includeSpecial || !oneOffIds.has(sl.group_key)));
         // 이미 한(또는 할) 감독 = 기간 밖 칸 전부 + 기간 안에서 서명한 칸 (서명했으면 실제 서명자)
+        //  횟수는 '감독한 날 수'로 셈 (하루 여러 칸을 맡아도 1회)
         const existing = {};
         const busyDays = {};
-        const locked = new Set();
+        const lockedWho = new Map();   // 서명한 칸 → 맡은 교사
+        const dutyDays = new Set();
+        const slotKey = (date, zone, group) => `${date}|${zone}|${group}`;
         rows.forEach((r) => {
             const signed = !!(r.signature_url || r.signed_at);
             const inRange = r.date >= range.from && r.date <= range.to;
             if (inRange && !signed) return;   // 다시 배정될 칸
             const who = signed ? (r.signer_teacher_id || r.duty_teacher_id) : r.duty_teacher_id;
-            if (who) existing[who] = (existing[who] || 0) + 1;
+            if (who && !dutyDays.has(`${who}|${r.date}`)) {
+                dutyDays.add(`${who}|${r.date}`);
+                existing[who] = (existing[who] || 0) + 1;
+            }
             if (inRange) {
-                locked.add(`${r.date}|${r.zone_id}|${r.group_key}`);
+                lockedWho.set(slotKey(r.date, r.zone_id, r.group_key), who || null);
                 if (who) (busyDays[r.date] = busyDays[r.date] || new Set()).add(who);
             }
         });
-        const slots = wanted.filter((sl) => !locked.has(`${sl.slot_date}|${sl.zone_id}|${sl.group_key}`));
-        const result = runDutyAssignment({ slots, teachers, settings, existing, busyDays });
-        setPreview({ ...result, slotCount: slots.length, lockedCount: wanted.length - slots.length, range: { ...range } });
+        // 하루 인원 설정대로 칸을 덩이로 묶음. 덩이 안에 이미 서명한 칸이 있으면 남은 칸도 그 교사에게 이어 줌
+        const units = buildDutyUnits(wanted, settings, multiZone);
+        const tById = new Map(teachers.map((t) => [t.id, t]));
+        const open = [];
+        const fixed = [];
+        let lockedCount = 0;
+        units.forEach((u) => {
+            const isLocked = (sl) => lockedWho.has(slotKey(sl.slot_date, sl.zone_id, sl.group_key));
+            const lockedIn = u.slots.filter(isLocked);
+            lockedCount += lockedIn.length;
+            if (!lockedIn.length) { open.push(u); return; }
+            const rest = u.slots.filter((sl) => !isLocked(sl));
+            if (!rest.length) return;
+            const who = lockedIn.map((sl) => lockedWho.get(slotKey(sl.slot_date, sl.zone_id, sl.group_key))).find(Boolean);
+            const t = who && tById.get(who);
+            const part = { ...u, slots: rest, core_start: rest[0].core_start, group_name: rest.map((x) => x.group_name).join('·') };
+            if (t) fixed.push({ ...part, teacher_id: t.id, teacher_name: t.name, department: t.department, fixed: true });
+            else open.push(part);
+        });
+        const result = open.length
+            ? runDutyAssignment({ slots: open, teachers, settings, existing, busyDays })
+            : { assignments: [], unfilled: [], stats: [], warnings: [], eligibleCount: 0 };
+        setPreview({
+            ...result,
+            assignments: [...result.assignments, ...fixed],
+            slotCount: open.length + fixed.length, fixedCount: fixed.length, lockedCount, range: { ...range },
+        });
     };
 
     const apply = async () => {
@@ -151,10 +181,11 @@ export default function DutyAssign() {
         );
         if (!reason || !reason.trim()) return;
         setBusy(true);
-        const payload = preview.assignments.map((a) => ({
-            date: a.slot_date, zone_id: a.zone_id, group_key: a.group_key, group_name: a.group_name,
-            slot_start: a.core_start, slot_end: a.core_end, duty_teacher_id: a.teacher_id, supervisor_name: a.teacher_name,
-        }));
+        // 덩이 → 칸마다 한 줄 (같은 덩이의 칸은 같은 교사)
+        const payload = preview.assignments.flatMap((a) => a.slots.map((sl) => ({
+            date: sl.slot_date, zone_id: sl.zone_id, group_key: sl.group_key, group_name: sl.group_name,
+            slot_start: sl.core_start, slot_end: sl.core_end, duty_teacher_id: a.teacher_id, supervisor_name: a.teacher_name,
+        })));
         const { data, error: e } = await supabase.rpc('duty_assign_apply', { p_year: year, p_from: preview.range.from, p_to: preview.range.to, p_rows: payload, p_reason: reason.trim() });
         setBusy(false);
         if (e) return alert(e.message);
@@ -166,6 +197,14 @@ export default function DutyAssign() {
 
     const zoneName = useMemo(() => Object.fromEntries(zones.map((z) => [z.id, z.name])), [zones]);
     const multiZone = zones.length > 1;
+    const totalGroups = zones.reduce((n, z) => n + (groupsByZone[z.id] || []).length, 0);
+    // 미리 보기에서 덩이 이름: 공간(여러 곳이면 '모든 공간') · 묶음 이름들
+    const unitLabel = (a) => {
+        const zs = [...new Set((a.slots || []).map((s) => s.zone_id))];
+        const names = [...new Set((a.slots || []).map((s) => s.group_name))].join('·') || a.group_name;
+        const prefix = !multiZone ? '' : zs.length > 1 ? '모든 공간·' : `${zoneName[a.zone_id]}·`;
+        return `${prefix}${names}`;
+    };
     const byDate = useMemo(() => {
         if (!preview) return [];
         const m = {};
@@ -180,7 +219,7 @@ export default function DutyAssign() {
                 <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
                         <h2 className="text-2xl font-black text-[#1C1C1E] tracking-tight">감독 배정</h2>
-                        <p className="text-sm font-bold text-ios-gray">감독 배정 후보로 기간 안의 감독 칸(날짜 × 학습 공간 × 세션 묶음, 칸마다 1명)을 자동으로 채웁니다.</p>
+                        <p className="text-sm font-bold text-ios-gray">감독 배정 후보로 기간 안의 감독 자리를 자동으로 채웁니다. 하루 몇 명이 맡을지는 아래 '하루 감독 인원'에서 정합니다.</p>
                     </div>
                     <select value={year} onChange={(e) => setYear(Number(e.target.value))} className="text-sm font-black border border-gray-200 rounded-lg px-3 py-2">
                         {[schoolYearOf() - 1, schoolYearOf(), schoolYearOf() + 1].map((y) => <option key={y} value={y}>{y}학년도</option>)}
@@ -215,6 +254,44 @@ export default function DutyAssign() {
                         <Toggle checked={settings.includeSpecial} onChange={(v) => setS('includeSpecial', v)} label="단독 특별 세션에도 감독 배정" hint="묶음에 이어 붙지 않은 특별 세션(날짜별 예외 등록)에도 감독을 넣습니다." />
                     </div>
 
+                    {/* 하루 감독 인원 */}
+                    <div className="space-y-2">
+                        <p className="text-sm font-black text-[#1C1C1E]">하루 감독 인원</p>
+                        {multiZone && (
+                            <div className="flex gap-1 bg-gray-100 rounded-lg p-0.5 w-fit">
+                                {[['zone', '학습 공간별로 따로'], ['all', '모든 공간을 함께 (총괄)']].map(([id, t]) => (
+                                    <button key={id} onClick={() => setS('dutyScope', id)}
+                                        className={`px-3 py-1.5 rounded-md text-xs font-black ${settings.dutyScope === id ? 'bg-white text-[#1C1C1E] shadow-xs' : 'text-ios-gray'}`}>{t}</button>
+                                ))}
+                            </div>
+                        )}
+                        {multiZone && settings.dutyScope === 'all' ? (
+                            <div className="flex items-center gap-2">
+                                <span className="text-xs font-black text-ios-gray w-20">모든 공간</span>
+                                <select value={settings.allCount || 1} onChange={(e) => setS('allCount', Number(e.target.value))} className="text-sm font-bold border border-gray-200 rounded-lg px-2 py-1">
+                                    {Array.from({ length: Math.max(1, totalGroups) }, (_, i) => i + 1).map((n) => <option key={n} value={n}>하루 {n}명{n === 1 ? ' (1명이 모두 총괄)' : ''}</option>)}
+                                </select>
+                            </div>
+                        ) : zones.map((z) => {
+                            const max = Math.max(1, (groupsByZone[z.id] || []).length);
+                            return (
+                                <div key={z.id} className="flex items-center gap-2">
+                                    <span className="text-xs font-black text-ios-gray w-20 truncate">{multiZone ? z.name : '하루'}</span>
+                                    <select value={settings.perZone?.[z.id] || 0}
+                                        onChange={(e) => setS('perZone', { ...(settings.perZone || {}), [z.id]: Number(e.target.value) })}
+                                        className="text-sm font-bold border border-gray-200 rounded-lg px-2 py-1">
+                                        <option value={0}>세션 묶음마다 1명</option>
+                                        {Array.from({ length: max }, (_, i) => i + 1).map((n) => <option key={n} value={n}>하루 {n}명</option>)}
+                                    </select>
+                                </div>
+                            );
+                        })}
+                        <p className="text-[11px] font-bold text-ios-gray leading-relaxed">
+                            하루 n명이면 그날 감독할 세션 묶음을 시간 순서대로 n덩이로 나눠 한 사람이 한 덩이를 맡습니다. (예: 묶음 3개 · 하루 2명 → 앞의 2개 / 마지막 1개)
+                            그날 묶음이 n개보다 적으면 묶음마다 1명입니다. 감독 횟수는 <b>감독한 날 수</b>로 셉니다.
+                        </p>
+                    </div>
+
                     <div className="grid md:grid-cols-2 gap-4">
                         <div className="space-y-2">
                             <p className="text-sm font-black text-[#1C1C1E]">우선순위</p>
@@ -245,7 +322,7 @@ export default function DutyAssign() {
                             </label>
                         </div>
                     </div>
-                    <p className="flex items-start gap-1.5 text-[11px] font-bold text-ios-gray"><Info className="w-3.5 h-3.5 shrink-0 mt-px" /> 항상 지키는 것: 불가 요일·휴직·감독 비희망·재직 기간 밖에는 배정하지 않고, 한 사람은 하루 1칸까지만 맡습니다. 희망 요일은 되도록 맞춥니다.</p>
+                    <p className="flex items-start gap-1.5 text-[11px] font-bold text-ios-gray"><Info className="w-3.5 h-3.5 shrink-0 mt-px" /> 항상 지키는 것: 불가 요일·휴직·감독 비희망·재직 기간 밖에는 배정하지 않고, 한 사람은 하루 한 자리까지만 맡습니다. 희망 요일은 되도록 맞춥니다.</p>
                 </section>
 
                 {/* 기간 */}
@@ -270,7 +347,7 @@ export default function DutyAssign() {
                     <section className="space-y-4">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                             <p className="flex items-center gap-1.5 text-base font-black text-[#1C1C1E]">
-                                <CheckCircle2 className="w-5 h-5 text-ios-emerald" /> {preview.range.from} ~ {preview.range.to} · 감독 칸 {preview.slotCount}개 중 {preview.assignments.length}개 배정, 교사 {preview.eligibleCount}명
+                                <CheckCircle2 className="w-5 h-5 text-ios-emerald" /> {preview.range.from} ~ {preview.range.to} · 감독 자리 {preview.slotCount}개 중 {preview.assignments.length}개 배정, 교사 {preview.eligibleCount ?? 0}명
                                 {preview.lockedCount > 0 && <span className="text-xs text-ios-gray">(서명한 {preview.lockedCount}칸은 그대로)</span>}
                             </p>
                             <button onClick={apply} disabled={busy || !preview.assignments.length} className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-sm font-black text-white bg-[#1C1C1E] disabled:opacity-40"><Save className="w-4 h-4" /> 이대로 확정</button>
@@ -310,9 +387,9 @@ export default function DutyAssign() {
                                             <span className={`w-16 shrink-0 font-black ${['토', '일'].includes(weekdayOf(d)) ? 'text-ios-indigo' : 'text-[#1C1C1E]'}`}>{md(d)}({weekdayOf(d)})</span>
                                             <span className="flex flex-wrap gap-x-3 gap-y-1">
                                                 {list.map((a) => (
-                                                    <span key={`${a.zone_id}-${a.group_key}`} className={a.unfilled ? 'text-red-600' : ''}>
-                                                        <span className="text-ios-gray">{multiZone ? `${zoneName[a.zone_id]}·` : ''}{a.group_name} {hm(a.core_start)}</span>{' '}
-                                                        {a.unfilled ? '배정 불가' : <><b className="text-[#1C1C1E]">{a.teacher_name}</b>{a.department ? <span className="text-ios-gray">({a.department})</span> : ''}{a.over_target ? <span className="text-amber-700">*</span> : ''}</>}
+                                                    <span key={a.unit_key} className={a.unfilled ? 'text-red-600' : ''}>
+                                                        <span className="text-ios-gray">{unitLabel(a)} {hm(a.core_start)}{a.slots?.length > 1 ? `~${hm(a.core_end)}` : ''}</span>{' '}
+                                                        {a.unfilled ? '배정 불가' : <><b className="text-[#1C1C1E]">{a.teacher_name}</b>{a.department ? <span className="text-ios-gray">({a.department})</span> : ''}{a.over_target ? <span className="text-amber-700">*</span> : ''}{a.fixed ? <span className="text-ios-gray">(서명한 교사)</span> : ''}</>}
                                                     </span>
                                                 ))}
                                             </span>
