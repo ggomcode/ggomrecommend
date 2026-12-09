@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { PenLine, X, ChevronLeft, MapPin, CheckCircle2, RotateCcw, UserPlus, AlertTriangle } from 'lucide-react';
+import { PenLine, X, ChevronLeft, ChevronRight, MapPin, CheckCircle2, RotateCcw, UserPlus, AlertTriangle } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 
 // ────────────────────────────────────────────────────────────────
@@ -13,6 +13,9 @@ import { supabase } from '../lib/supabase';
 //  · 2분 동안 아무것도 안 하면 QR 화면으로 돌아감
 // ────────────────────────────────────────────────────────────────
 const IDLE_MS = 2 * 60 * 1000;
+const localYmd = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const shiftYmd = (ymd, n) => { const d = new Date(`${ymd}T00:00:00`); d.setDate(d.getDate() + n); return localYmd(d); };
+const WD = ['일', '월', '화', '수', '목', '금', '토'];
 const hm = (iso) => { if (!iso) return ''; const d = new Date(iso); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
 
 function SignaturePad({ onChange }) {
@@ -54,24 +57,31 @@ export default function KioskDutySign({ creds, onClose }) {
     const [padKey, setPadKey] = useState(0);
     const [busy, setBusy] = useState(false);
     const [done, setDone] = useState('');
+    const [date, setDate] = useState(localYmd());     // 휴대폰만 날짜 고르기 (키오스크는 오늘만)
+    const todayYmd = localYmd();
     const padWrap = useRef(null);
     const idleRef = useRef(null);
 
     const resetIdle = useCallback(() => {
+        if (mobile) return;
         clearTimeout(idleRef.current);
         idleRef.current = setTimeout(onClose, IDLE_MS);
-    }, [onClose]);
+    }, [onClose, mobile]);
     useEffect(() => { if (mobile) return undefined; resetIdle(); return () => clearTimeout(idleRef.current); }, [resetIdle, mobile]);
 
     useEffect(() => {
-        const req = creds ? supabase.rpc('kiosk_duty_today', { p_kiosk_id: creds.id, p_secret: creds.secret }) : supabase.rpc('duty_today');
+        let alive = true;
+        setData(null); setError(''); setTarget(null); setTyping(null);
+        const req = creds ? supabase.rpc('kiosk_duty_today', { p_kiosk_id: creds.id, p_secret: creds.secret }) : supabase.rpc('duty_today', { p_date: date });
         req.then(({ data: d, error: e }) => {
+            if (!alive) return;
             if (e) { setError(e.message); return; }
             setData(d);
-            const zones = [...new Set((d.slots || []).map((s) => s.zone_id))];
-            if (zones.length === 1) setZoneId(zones[0]);
+            const zs = [...new Set((d.slots || []).map((s) => s.zone_id))];
+            setZoneId((cur) => (zs.length === 1 ? zs[0] : zs.includes(cur) ? cur : null));
         });
-    }, [creds]);
+        return () => { alive = false; };
+    }, [creds, date]);
 
     const zones = useMemo(() => {
         const m = new Map();
@@ -105,7 +115,7 @@ export default function KioskDutySign({ creds, onClose }) {
             const args = { p_zone_id: s.zone_id, p_group_key: s.group_key, p_signer_name: target.name, p_signature_url: publicUrl };
             const { data: r, error: e } = creds
                 ? await supabase.rpc('kiosk_duty_sign', { p_kiosk_id: creds.id, p_secret: creds.secret, ...args })
-                : await supabase.rpc('duty_sign', args);
+                : await supabase.rpc('duty_sign', { ...args, p_date: data.today });
             if (e) throw e;
             // 다시 서명한 경우 예전 서명 이미지는 지움 (실패해도 진행)
             const old = r?.old_signature_url;
@@ -144,14 +154,14 @@ export default function KioskDutySign({ creds, onClose }) {
     } else if (!data) {
         body = <div className="flex-1 flex items-center justify-center"><p className="text-xl font-bold text-ios-gray">불러오는 중...</p></div>;
     } else if (!data.slots.length) {
-        body = <div className="flex-1 flex items-center justify-center"><p className="text-2xl font-black text-ios-gray">오늘은 감독 일정이 없습니다.</p></div>;
+        body = <div className="flex-1 flex items-center justify-center"><p className="text-2xl font-black text-ios-gray">{mobile && date !== todayYmd ? '이 날은' : '오늘은'} 감독 일정이 없습니다.</p></div>;
     } else if (target) {
         // 서명
         body = (
             <div className={`flex-1 flex flex-col ${mobile ? 'p-4' : 'p-6'} gap-4 min-h-0`}>
                 <div className="flex flex-wrap items-end justify-between gap-2">
                     <div>
-                        <p className="text-base font-bold text-ios-gray">{target.slot.zone_name} · {target.slot.group_name} {hm(target.slot.core_start)}~{hm(target.slot.core_end)}</p>
+                        <p className="text-base font-bold text-ios-gray">{mobile && data.today !== todayYmd ? `${data.today} · ` : ''}{target.slot.zone_name} · {target.slot.group_name} {hm(target.slot.core_start)}~{hm(target.slot.core_end)}</p>
                         <p className="text-3xl font-black text-[#1C1C1E]">{target.name} 선생님{target.typed && !rosterNames.has(target.name) && <span className="ml-2 text-base text-amber-700">(명단에 없는 이름)</span>}</p>
                     </div>
                     <p className="text-lg font-bold text-ios-gray">아래 칸에 서명해 주세요.</p>
@@ -233,10 +243,21 @@ export default function KioskDutySign({ creds, onClose }) {
         );
     }
 
+    const dateBar = mobile && !target && !done && (
+        <div className="flex items-center gap-2 px-4 py-3 bg-white border-b border-gray-100">
+            <button onClick={() => setDate((d) => shiftYmd(d, -1))} className="p-2 rounded-xl bg-gray-100"><ChevronLeft className="w-5 h-5" /></button>
+            <input type="date" value={date} max={todayYmd} onChange={(e) => e.target.value && setDate(e.target.value > todayYmd ? todayYmd : e.target.value)}
+                className="flex-1 text-lg font-black text-center border-2 border-gray-200 rounded-xl px-2 py-1.5" />
+            <span className="text-base font-black text-ios-gray w-6 text-center">{WD[new Date(`${date}T00:00:00`).getDay()]}</span>
+            <button onClick={() => setDate((d) => (d < todayYmd ? shiftYmd(d, 1) : d))} disabled={date >= todayYmd} className="p-2 rounded-xl bg-gray-100 disabled:opacity-30"><ChevronRight className="w-5 h-5" /></button>
+            {date !== todayYmd && <button onClick={() => setDate(todayYmd)} className="px-3 py-2 rounded-xl text-sm font-black bg-ios-amber/10 text-ios-amber">오늘</button>}
+        </div>
+    );
     const back = target ? null : (zoneId && zones.length > 1 ? () => setZoneId(null) : null);
     return (
         <div className="fixed inset-0 z-[100] h-[100dvh] bg-[#F2F2F7] flex flex-col select-none" onPointerDown={resetIdle}>
             {header(target ? '서명' : '감독자 서명', back)}
+            {dateBar}
             {body}
         </div>
     );

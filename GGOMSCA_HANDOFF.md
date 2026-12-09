@@ -208,9 +208,13 @@
     - `components/admin/DutyAssign.jsx`: 관리자 메뉴 '감독 관리 → 감독 배정'(id `duty_assign`)
     - 기존 횟수: 기간 밖 칸 전부 + 기간 안에서 서명한 칸. 서명했으면 signer_teacher_id, 아니면 duty_teacher_id로 셉니다. 이름만 있는 서명자는 세지 않습니다.
   - H3: 감독표(수동 변경, 이어받기, 서명(이름 직접 입력 + 명단 대조), 인쇄). 안전 관리·감독 화면을 새 칸 구조로 바꿉니다.
+    - **감독 서명부 (2026-12-09 만듦, 사용자 확인 전, SQL 변경 없음)**: `components/admin/DutyRegister.jsx`, 메뉴 '감독 관리 → 감독 서명부'(id `duty_register`, 관리자·교사).
+      - 기간(이번 달/지난 달/1·2학기/학년도/직접)·장소를 골라 서명부(칸별 배정 교사·감독 교사·서명·서명 일시·비고)와 교사별 통계(배정·실제 감독·대신 감독·넘김·미서명·사후 서명)를 보고 함께/따로 인쇄.
+      - 서명 일시 규칙은 `lib/dutySignTime.js` `signedAtLabel(date, signed_at)`: 한국 시간으로 감독한 날 서명이면 날짜만, 그 뒤면 날짜+시각(사후 서명). 출석부 출력(날짜별)의 감독 교사 칸에도 같은 규칙 적용(그 장소 칸만, 실제 서명자 표시).
+      - 예전 관리자 서명(SafetySupervision)도 이제 signed_at을 기록. 그 전에 한 서명은 일시가 없어 '(기록 없음)'.
     - **키오스크 감독자 서명 (2026-12-09 만듦, 사용자 확인 전, SQL 재실행 필요)**
-      - 화면은 `kiosk/KioskDutySign.jsx`입니다. **휴대폰 교사 서명도 같은 컴포넌트를 씁니다**(creds 없이 열면 휴대폰 모드: 로그인 확인, 자동 닫힘 없음, 서명 후 메뉴로). 예전 휴대폰 서명 화면(날짜 고르기 + 배정 칸별 서명)은 없앴습니다.
-      - RPC: `kiosk_duty_today`, `kiosk_duty_sign`(내부적으로 `_kiosk_check`로 키오스크 확인) / 휴대폰은 `duty_today`, `duty_sign`(is_staff 확인). 실제 내용은 공통 내부 함수 `_duty_today_data`, `_duty_sign`(source 'kiosk'/'mobile')에 있습니다. 확인 쿼리는 **33줄**.
+      - 화면은 `kiosk/KioskDutySign.jsx`입니다. **휴대폰 교사 서명도 같은 컴포넌트를 씁니다**(creds 없이 열면 휴대폰 모드: 로그인 확인, 자동 닫힘 없음, 서명 후 메뉴로). 예전 휴대폰 서명 화면은 없앴습니다. 휴대폰은 위쪽 날짜 막대로 **지난 날짜도 서명** 가능(미래는 서버에서 거부), 키오스크는 오늘만.
+      - RPC: `kiosk_duty_today`, `kiosk_duty_sign`(내부적으로 `_kiosk_check`로 키오스크 확인) / 휴대폰은 `duty_today(p_date)`, `duty_sign(..., p_date)`(is_staff 확인). 실제 내용은 공통 내부 함수 `_duty_today_data(date)`, `_duty_sign(date, ..., source 'kiosk'/'mobile')`에 있습니다. 확인 쿼리는 **33줄**.
       - 서명 이미지는 sca-signatures에 올리고, 다시 서명하면 예전 파일을 지웁니다.
       - 2분 동안 조작이 없으면 QR 화면으로 돌아갑니다.
       - 안내서 MANUAL_TEACHER.md에 반영했습니다. Claude Docs 문서('청람재 감독 교사 안내')는 연결이 끊겨 아직 고치지 못했습니다.

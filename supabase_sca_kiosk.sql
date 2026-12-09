@@ -1935,14 +1935,20 @@ $fn$;
 
 -- 오늘 감독 칸 (모든 학습 공간 × 운영 묶음 + 배정·서명 상태) 과 감독 교사 명단(이름 대조용)
 --  _duty_today_data / _duty_sign 은 키오스크(기기 열쇠)와 교사 휴대폰(로그인) 이 함께 쓰는 내부 함수
-CREATE OR REPLACE FUNCTION sca._duty_today_data()
+--  키오스크는 오늘만, 휴대폰은 날짜를 골라 지난 날짜도 서명 가능(앞으로 올 날짜는 안 됨)
+DROP FUNCTION IF EXISTS sca._duty_today_data();
+DROP FUNCTION IF EXISTS sca.duty_today();
+DROP FUNCTION IF EXISTS sca._duty_sign(INTEGER, TEXT, TEXT, TEXT, TEXT);
+DROP FUNCTION IF EXISTS sca.duty_sign(INTEGER, TEXT, TEXT, TEXT);
+CREATE OR REPLACE FUNCTION sca._duty_today_data(p_date DATE)
 RETURNS JSONB LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = sca, public AS $fn$
 DECLARE
-    v_today DATE := (NOW() AT TIME ZONE 'Asia/Seoul')::DATE;
+    v_today DATE := p_date;
     v_year INTEGER := (SELECT p.academic_year FROM sca.period_of_date(v_today) p);
 BEGIN
     RETURN jsonb_build_object(
         'today', v_today,
+        'is_today', v_today = (NOW() AT TIME ZONE 'Asia/Seoul')::DATE,
         'slots', COALESCE((
             SELECT jsonb_agg(x ORDER BY x->>'core_start', (x->>'zone_id')::INT) FROM (
                 SELECT jsonb_build_object(
@@ -1967,26 +1973,28 @@ RETURNS JSONB LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = sca, pu
 DECLARE k sca.kiosks;
 BEGIN
     k := sca._kiosk_check(p_kiosk_id, p_secret);
-    RETURN sca._duty_today_data() || jsonb_build_object('kiosk_zone_id', k.zone_id);
+    RETURN sca._duty_today_data((NOW() AT TIME ZONE 'Asia/Seoul')::DATE) || jsonb_build_object('kiosk_zone_id', k.zone_id);
 END;
 $fn$;
 
 -- 교사 휴대폰(교사·관리자 로그인)용
-CREATE OR REPLACE FUNCTION sca.duty_today()
+CREATE OR REPLACE FUNCTION sca.duty_today(p_date DATE DEFAULT NULL)
 RETURNS JSONB LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = sca, public AS $fn$
+DECLARE v_date DATE := COALESCE(p_date, (NOW() AT TIME ZONE 'Asia/Seoul')::DATE);
 BEGIN
     IF NOT sca.is_staff() THEN RAISE EXCEPTION '교사 로그인이 필요합니다.'; END IF;
-    RETURN sca._duty_today_data();
+    IF v_date > (NOW() AT TIME ZONE 'Asia/Seoul')::DATE THEN RAISE EXCEPTION '앞으로 올 날짜에는 서명할 수 없습니다.'; END IF;
+    RETURN sca._duty_today_data(v_date);
 END;
 $fn$;
 
 -- 서명 저장 (재서명이면 덮어씀). 배정이 없던 칸이면 새로 만듦. 명단에 같은 이름이 한 명이면 그 교사로 연결
 CREATE OR REPLACE FUNCTION sca._duty_sign(
-    p_zone_id INTEGER, p_group_key TEXT, p_signer_name TEXT, p_signature_url TEXT, p_source TEXT
+    p_date DATE, p_zone_id INTEGER, p_group_key TEXT, p_signer_name TEXT, p_signature_url TEXT, p_source TEXT
 )
 RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER SET search_path = sca, public AS $fn$
 DECLARE
-    v_today DATE := (NOW() AT TIME ZONE 'Asia/Seoul')::DATE;
+    v_today DATE := p_date;
     v_year INTEGER := (SELECT p.academic_year FROM sca.period_of_date(v_today) p);
     w RECORD;
     v_name TEXT := TRIM(COALESCE(p_signer_name, ''));
@@ -1994,10 +2002,11 @@ DECLARE
     v_old TEXT;
     v_id UUID;
 BEGIN
+    IF v_today IS NULL OR v_today > (NOW() AT TIME ZONE 'Asia/Seoul')::DATE THEN RAISE EXCEPTION '앞으로 올 날짜에는 서명할 수 없습니다.'; END IF;
     IF v_name = '' THEN RAISE EXCEPTION '이름을 입력하세요.'; END IF;
     IF COALESCE(p_signature_url, '') = '' THEN RAISE EXCEPTION '서명이 없습니다.'; END IF;
     SELECT * INTO w FROM sca.session_group_windows(v_today, p_zone_id) g WHERE g.group_key = p_group_key;
-    IF NOT FOUND THEN RAISE EXCEPTION '오늘 운영하는 감독 시간이 아닙니다.'; END IF;
+    IF NOT FOUND THEN RAISE EXCEPTION '그날 운영하는 감독 시간이 아닙니다.'; END IF;
 
     IF (SELECT count(*) FROM sca.duty_teachers d WHERE d.academic_year = v_year AND d.name = v_name) = 1 THEN
         SELECT d.id INTO v_tid FROM sca.duty_teachers d WHERE d.academic_year = v_year AND d.name = v_name;
@@ -2028,17 +2037,17 @@ RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER SET search_path = sca, public AS
 DECLARE k sca.kiosks;
 BEGIN
     k := sca._kiosk_check(p_kiosk_id, p_secret);
-    RETURN sca._duty_sign(p_zone_id, p_group_key, p_signer_name, p_signature_url, 'kiosk');
+    RETURN sca._duty_sign((NOW() AT TIME ZONE 'Asia/Seoul')::DATE, p_zone_id, p_group_key, p_signer_name, p_signature_url, 'kiosk');
 END;
 $fn$;
 
 CREATE OR REPLACE FUNCTION sca.duty_sign(
-    p_zone_id INTEGER, p_group_key TEXT, p_signer_name TEXT, p_signature_url TEXT
+    p_zone_id INTEGER, p_group_key TEXT, p_signer_name TEXT, p_signature_url TEXT, p_date DATE DEFAULT NULL
 )
 RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER SET search_path = sca, public AS $fn$
 BEGIN
     IF NOT sca.is_staff() THEN RAISE EXCEPTION '교사 로그인이 필요합니다.'; END IF;
-    RETURN sca._duty_sign(p_zone_id, p_group_key, p_signer_name, p_signature_url, 'mobile');
+    RETURN sca._duty_sign(COALESCE(p_date, (NOW() AT TIME ZONE 'Asia/Seoul')::DATE), p_zone_id, p_group_key, p_signer_name, p_signature_url, 'mobile');
 END;
 $fn$;
 
@@ -2058,8 +2067,8 @@ REVOKE EXECUTE ON FUNCTION sca._strike_list(UUID) FROM anon, authenticated, publ
 REVOKE EXECUTE ON FUNCTION sca.strike_status(UUID) FROM anon, authenticated, public;
 REVOKE EXECUTE ON FUNCTION sca._duty_actor_name() FROM anon, authenticated, public;
 REVOKE EXECUTE ON FUNCTION sca._kiosk_check(UUID, TEXT) FROM anon, authenticated, public;
-REVOKE EXECUTE ON FUNCTION sca._duty_today_data() FROM anon, authenticated, public;
-REVOKE EXECUTE ON FUNCTION sca._duty_sign(INTEGER, TEXT, TEXT, TEXT, TEXT) FROM anon, authenticated, public;
+REVOKE EXECUTE ON FUNCTION sca._duty_today_data(DATE) FROM anon, authenticated, public;
+REVOKE EXECUTE ON FUNCTION sca._duty_sign(DATE, INTEGER, TEXT, TEXT, TEXT, TEXT) FROM anon, authenticated, public;
 
 
 -- ── 13. 실시간 반영 등록 (좌석 사용 현황, 키오스크 스캔 신호) ────────

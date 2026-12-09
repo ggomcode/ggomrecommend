@@ -349,7 +349,7 @@ const SafetySupervision = () => {
 
         const { error: dbError } = await supabase
             .from('supervision_assignments')
-            .update({ signature_url: publicUrl })
+            .update({ signature_url: publicUrl, signed_at: new Date().toISOString() })
             .eq('id', signModal.assignmentId);
 
         if (dbError) {

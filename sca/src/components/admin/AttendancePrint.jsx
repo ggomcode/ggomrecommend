@@ -5,6 +5,7 @@ import { format, startOfWeek, endOfWeek, startOfMonth, endOfMonth } from 'date-f
 import { ko } from 'date-fns/locale';
 import { supabase } from '../../lib/supabase';
 import { fetchSchoolInfoRow, getCachedBranding } from '../../lib/branding';
+import { signedAtLabel } from '../../lib/dutySignTime';
 
 // ────────────────────────────────────────────────────────────────
 // 출석부 출력 (QR 입·퇴실 기록 기준)
@@ -151,7 +152,7 @@ export default function AttendancePrint() {
                     m[v.student_id] = m[v.student_id] ? (m[v.student_id].includes(label) ? m[v.student_id] : `${m[v.student_id]}→${label}`) : label;
                 });
                 setSeats(m);
-                const { data: sup } = await supabase.from('supervision_assignments').select('*').eq('date', date);
+                const { data: sup } = await supabase.from('supervision_assignments').select('*').eq('date', date).eq('zone_id', zoneId).order('slot_start', { nullsFirst: true });
                 setSupervisors(sup || []);
             }
         } catch (e) {
@@ -247,8 +248,13 @@ export default function AttendancePrint() {
                         <th style={{ width: '16%' }}>감독 교사</th>
                         {(supervisors.length ? supervisors : [{}, {}]).map((s, i) => (
                             <td key={i} style={{ height: 46 }}>
-                                <div style={{ fontSize: '9.5pt', fontWeight: 700 }}>{s.supervisor_name ? `${s.supervisor_name} 선생님` : ''}</div>
+                                {s.group_name && <div style={{ fontSize: '8pt' }}>{s.group_name}{s.slot_start ? ` ${hm(s.slot_start)}~${hm(s.slot_end)}` : ''}</div>}
+                                <div style={{ fontSize: '9.5pt', fontWeight: 700 }}>
+                                    {(s.signature_url && s.signer_name) || s.supervisor_name ? `${(s.signature_url && s.signer_name) || s.supervisor_name} 선생님` : ''}
+                                    {s.signature_url && s.signer_name && s.supervisor_name && s.signer_name !== s.supervisor_name && <span style={{ fontSize: '7.5pt', fontWeight: 400 }}> (배정: {s.supervisor_name})</span>}
+                                </div>
                                 {s.signature_url && <img src={s.signature_url} alt="서명" style={{ maxHeight: 30, margin: '2px auto 0' }} />}
+                                {s.signature_url && signedAtLabel(s.date, s.signed_at) && <div style={{ fontSize: '7.5pt' }}>{signedAtLabel(s.date, s.signed_at).text}</div>}
                                 {!s.signature_url && <div style={{ fontSize: '8pt', color: '#666' }}>(서명)</div>}
                             </td>
                         ))}
