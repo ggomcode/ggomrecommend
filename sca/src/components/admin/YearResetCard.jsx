@@ -7,8 +7,29 @@ import { supabase } from '../../lib/supabase';
 //  · 학년도(3월 1일 ~ 다음 해 2월 말일)의 기록 중 고른 항목만 지움 (서버 sca.reset_academic_year)
 //  · [미리 보기]로 지울 건수를 먼저 확인 → 'YYYY학년도 초기화' 를 정확히 입력해야 실행
 //  · 학습 공간·좌석 배치·세션 시간표·요일 설정·키오스크·환경 설정은 그대로 남음
+//  · 지운 감독 서명·서약서 서명의 그림 파일도 저장소(Storage)에서 함께 지움
 // ────────────────────────────────────────────────────────────────
 const schoolYearOf = (d = new Date()) => (d.getMonth() + 1 >= 3 ? d.getFullYear() : d.getFullYear() - 1);
+
+// 서명 그림 주소(…/storage/v1/object/public/<버킷>/<경로>) → 버킷별로 저장소에서 지움 (100개씩)
+const SIGN_BUCKETS = ['sca-signatures', 'sca-student-signatures', 'sca-parent-signatures'];
+async function removeSignatureFiles(urls) {
+    const byBucket = {};
+    (urls || []).forEach((u) => {
+        const m = String(u).match(/\/object\/public\/([^/]+)\/(.+?)(\?.*)?$/);
+        if (m && SIGN_BUCKETS.includes(m[1])) (byBucket[m[1]] = byBucket[m[1]] || []).push(decodeURIComponent(m[2]));
+    });
+    let removed = 0, failed = 0;
+    for (const [bucket, paths] of Object.entries(byBucket)) {
+        for (let i = 0; i < paths.length; i += 100) {
+            const chunk = paths.slice(i, i + 100);
+            const { data, error } = await supabase.storage.from(bucket).remove(chunk);
+            if (error) failed += chunk.length;
+            else removed += data?.length || 0;
+        }
+    }
+    return { removed, failed };
+}
 
 const PARTS = [
     { id: 'attendance', label: '출결 기록', desc: '입·퇴실 기록, 출결 확정 기록(통계·랭킹), 퇴실 누락 3회 해제 기록', on: true },
@@ -54,7 +75,17 @@ export default function YearResetCard() {
         if (confirm.trim() !== phrase) return alert(`확인 문구 '${phrase}' 를 정확히 입력하세요.`);
         if (!window.confirm(`${year}학년도 기록을 정말 지울까요?\n지운 기록은 되돌릴 수 없습니다.`)) return;
         const data = await call(false);
-        if (data) { setDone(data.counts || {}); setPreview(null); setConfirm(''); }
+        if (!data) return;
+        // 기록을 지운 뒤 서명 그림 파일도 저장소에서 지움 (실패해도 기록 삭제는 이미 끝남)
+        let files = null;
+        if (data.files?.length) {
+            setBusy(true);
+            files = await removeSignatureFiles(data.files);
+            setBusy(false);
+        }
+        setDone({ counts: data.counts || {}, files });
+        setPreview(null);
+        setConfirm('');
     };
 
     const countRows = (counts) => Object.entries(counts);
@@ -121,7 +152,13 @@ export default function YearResetCard() {
                 {done && (
                     <div className="bg-white rounded-xl border border-ios-emerald/30 p-4 space-y-1">
                         <p className="flex items-center gap-1.5 text-sm font-black text-ios-emerald"><CheckCircle2 className="w-4 h-4" /> {year}학년도 초기화를 마쳤습니다.</p>
-                        {countRows(done).map(([k, v]) => <p key={k} className="text-xs font-bold text-ios-gray">· {k} {v.toLocaleString()}건 삭제</p>)}
+                        {countRows(done.counts).filter(([k]) => k !== '서명 그림 파일').map(([k, v]) => <p key={k} className="text-xs font-bold text-ios-gray">· {k} {v.toLocaleString()}건 삭제</p>)}
+                        {done.files && (
+                            <p className={`text-xs font-bold ${done.files.failed ? 'text-ios-rose' : 'text-ios-gray'}`}>
+                                · 서명 그림 파일 {done.files.removed.toLocaleString()}개 삭제
+                                {done.files.failed ? ` (${done.files.failed}개는 지우지 못함 — Supabase → Storage 에서 직접 지울 수 있습니다)` : ''}
+                            </p>
+                        )}
                     </div>
                 )}
             </div>

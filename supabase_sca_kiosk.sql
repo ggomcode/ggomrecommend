@@ -2246,6 +2246,8 @@ $fn$;
 --            'students'   학생 명단 전체 (휴대폰 등록·서약 포함, 학년도와 관계없이 모든 학생과 그 입·퇴실 기록)
 --   남기는 것: 학습 공간·좌석 배치·세션 시간표·세션 묶음·요일 설정, 키오스크, 환경 설정
 --   p_dry_run = TRUE 면 지울 건수만 계산하고 아무것도 지우지 않음 (미리 보기)
+--   실제로 지우면 지운 줄의 서명 그림 주소를 'files' 로 돌려줌 → 화면이 저장소(Storage)에서 그 파일을 지움
+--     (SQL 로 storage.objects 를 직접 지우면 파일이 남으므로 Storage API 로 지워야 함)
 --   실제로 지울 때는 p_confirm 에 'YYYY학년도 초기화' 를 정확히 입력해야 함
 CREATE OR REPLACE FUNCTION sca.reset_academic_year(p_year INTEGER, p_parts TEXT[], p_confirm TEXT DEFAULT NULL, p_dry_run BOOLEAN DEFAULT TRUE)
 RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER SET search_path = sca, public AS $fn$
@@ -2259,6 +2261,8 @@ DECLARE
     has_dt BOOLEAN := 'duty_teachers' = ANY(p_parts);
     has_sch BOOLEAN := 'schedule' = ANY(p_parts);
     has_stu BOOLEAN := 'students' = ANY(p_parts);
+    v_files TEXT[] := '{}';       -- 지운 줄에 붙어 있던 서명 그림 주소 (화면이 저장소에서 지움)
+    v_sig TEXT[];
 BEGIN
     IF NOT sca.is_admin() THEN RAISE EXCEPTION '관리자만 초기화할 수 있습니다.'; END IF;
     IF p_year IS NULL OR p_year < 2000 OR p_year > 2100 THEN RAISE EXCEPTION '학년도를 확인하세요.'; END IF;
@@ -2289,8 +2293,14 @@ BEGIN
         END IF;
 
         IF has_duty THEN
-            DELETE FROM sca.supervision_assignments WHERE date BETWEEN v_from AND v_to OR academic_year = p_year;
-            GET DIAGNOSTICS n = ROW_COUNT; v_counts := v_counts || jsonb_build_object('감독표·서명', n);
+            WITH d AS (
+                DELETE FROM sca.supervision_assignments WHERE date BETWEEN v_from AND v_to OR academic_year = p_year
+                RETURNING signature_url
+            )
+            SELECT count(*), COALESCE(array_agg(signature_url) FILTER (WHERE COALESCE(signature_url, '') <> ''), '{}')
+              INTO n, v_sig FROM d;
+            v_files := v_files || v_sig;
+            v_counts := v_counts || jsonb_build_object('감독표·서명', n);
             DELETE FROM sca.duty_change_log WHERE academic_year = p_year;
             GET DIAGNOSTICS n = ROW_COUNT; v_counts := v_counts || jsonb_build_object('감독 변경 기록', n);
             DELETE FROM sca.configs WHERE key = 'duty_settings_' || p_year;
@@ -2327,8 +2337,20 @@ BEGIN
             DELETE FROM sca.study_plans WHERE student_id IS NOT NULL;
             DELETE FROM sca.bookings WHERE student_id IS NOT NULL;
             DELETE FROM sca.profiles_student;   -- 휴대폰 등록·변경 기록·3회 누락 해제 기록도 함께 지워짐
-            DELETE FROM sca.applicant_pool WHERE role IN ('student', 'parent', 'applicant');
-            GET DIAGNOSTICS n = ROW_COUNT; v_counts := v_counts || jsonb_build_object('학생 명단', n);
+            WITH d AS (
+                DELETE FROM sca.applicant_pool WHERE role IN ('student', 'parent', 'applicant')
+                RETURNING student_signature, parent_signature
+            )
+            SELECT count(*),
+                   COALESCE(array_agg(student_signature) FILTER (WHERE COALESCE(student_signature, '') <> ''), '{}')
+                || COALESCE(array_agg(parent_signature) FILTER (WHERE COALESCE(parent_signature, '') <> ''), '{}')
+              INTO n, v_sig FROM d;
+            v_files := v_files || v_sig;
+            v_counts := v_counts || jsonb_build_object('학생 명단', n);
+        END IF;
+
+        IF COALESCE(array_length(v_files, 1), 0) > 0 THEN
+            v_counts := v_counts || jsonb_build_object('서명 그림 파일', array_length(v_files, 1));
         END IF;
 
         ALTER TABLE sca.visits ENABLE TRIGGER trg_sca_visits_refinalize_del;
@@ -2346,7 +2368,8 @@ BEGIN
                 jsonb_build_object('at', NOW(), 'by', auth.uid(), 'parts', to_jsonb(p_parts), 'counts', v_counts), NOW())
         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW();
     END IF;
-    RETURN jsonb_build_object('year', p_year, 'from', v_from, 'to', v_to, 'dry_run', p_dry_run, 'counts', v_counts);
+    RETURN jsonb_build_object('year', p_year, 'from', v_from, 'to', v_to, 'dry_run', p_dry_run, 'counts', v_counts,
+                              'files', CASE WHEN p_dry_run THEN '[]'::jsonb ELSE to_jsonb(v_files) END);
 END;
 $fn$;
 
