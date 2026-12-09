@@ -45,11 +45,11 @@ function SignaturePad({ onChange }) {
 }
 
 // creds 가 있으면 키오스크(기기 열쇠), 없으면 교사 휴대폰(로그인) — 화면 흐름은 같음
-export default function KioskDutySign({ creds, onClose, initialDate }) {
+export default function KioskDutySign({ creds, onClose, initialDate, initialZoneId, notice }) {
     const mobile = !creds;
     const [data, setData] = useState(null);
     const [error, setError] = useState('');
-    const [zoneId, setZoneId] = useState(null);
+    const [zoneId, setZoneId] = useState(initialZoneId ?? null);
     const [target, setTarget] = useState(null);       // { slot, name, typed }
     const [typing, setTyping] = useState(null);       // 이름 직접 입력 중인 칸
     const [typedName, setTypedName] = useState('');
@@ -258,6 +258,7 @@ export default function KioskDutySign({ creds, onClose, initialDate }) {
         <div className="fixed inset-0 z-[100] h-[100dvh] bg-[#F2F2F7] flex flex-col select-none" onPointerDown={resetIdle}>
             {header(target ? '서명' : '감독자 서명', back)}
             {dateBar}
+            {notice && !done && <p className="px-4 py-2.5 text-sm font-bold text-amber-800 bg-amber-50 border-b border-amber-200">{notice}</p>}
             {body}
         </div>
     );

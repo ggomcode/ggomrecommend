@@ -288,7 +288,7 @@ const CustomLogin = ({ onLoginSuccess }) => {
                         const fileName = `${applicantData.student_id}_${Date.now()}.png`;
                         const { data, error: uploadError } = await supabase.storage
                             .from(bucket)
-                            .upload(fileName, blob, { contentType: 'image/png', upsert: true });
+                            .upload(fileName, blob, { contentType: 'image/png' });
 
                         if (uploadError) {
                             reject(uploadError);

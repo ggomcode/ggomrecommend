@@ -173,7 +173,7 @@ export default function DutyTeachers() {
         setLoading(true);
         const [t, l] = await Promise.all([
             supabase.from('duty_teachers').select('*').eq('academic_year', year).order('seq', { ascending: true }).order('name'),
-            supabase.from('duty_change_log').select('*').eq('academic_year', year).order('changed_at', { ascending: false }).limit(100),
+            supabase.from('duty_change_log').select('*').eq('academic_year', year).in('target', ['teacher', 'import']).order('changed_at', { ascending: false }).limit(100),
         ]);
         setLoading(false);
         if (t.error) { setError(t.error.message); return; }

@@ -5,6 +5,7 @@ import { ko } from 'date-fns/locale';
 import { supabase } from '../../lib/supabase';
 import { seatLabel } from '../../student/SeatPickerMobile';
 import TodayAttendancePreview from './TodayAttendancePreview';
+import KioskDutySign from '../../kiosk/KioskDutySign';
 
 // ────────────────────────────────────────────────────────────────
 // 실시간 출석 현황 (관리자 메뉴 + 교사 휴대폰 '실시간 출석 현황')
@@ -184,6 +185,13 @@ export default function LivePresence({ mobile = false }) {
     const [busy, setBusy] = useState(false);
     const [query, setQuery] = useState('');
     const [now, setNow] = useState(Date.now());
+    // 공용 교사 계정(teacher)으로 들어온 경우: 수동 처리 기록은 그날 감독 서명한 교사 이름으로 남김
+    const [sharedAccount, setSharedAccount] = useState(false);
+    const [gate, setGate] = useState(null);        // { slot, today, resolve }
+    const [gateSign, setGateSign] = useState(null); // 서명 화면 열기 { slot, resolve }
+    useEffect(() => {
+        supabase.auth.getUser().then(({ data }) => setSharedAccount(String(data?.user?.email || '').split('@')[0].toLowerCase() === 'teacher'));
+    }, []);
 
     useEffect(() => {
         const id = setInterval(() => setNow(Date.now()), 30 * 1000);
@@ -247,9 +255,54 @@ export default function LivePresence({ mobile = false }) {
     const usable = seats.filter((s) => !s.is_disabled);
     const free = usable.filter((s) => !visitBySeat.has(s.id)).length;
 
+    // 처리할 교사 이름 정하기 (공용 계정만). 돌려주는 값: 이름 / null(필요 없음) / undefined(취소)
+    //  · 지금 시간대 감독 칸에 서명이 있으면 그 이름을 한 번 확인 (이 기기에서 같은 칸은 다시 묻지 않음)
+    //  · 서명 전이면 감독 서명부터 → 서명한 이름으로 처리. 다른 교사가 처리하면 그 교사가 서명(재서명)
+    const pickSlot = (slots) => {
+        const t = Date.now();
+        const mine = slots.filter((s) => s.zone_id === zoneId).sort((a, b) => String(a.core_start).localeCompare(String(b.core_start)));
+        return [...mine].reverse().find((s) => new Date(s.core_start).getTime() - 130 * 60000 <= t) || mine[0] || null;
+    };
+    const loadDuty = async () => {
+        const { data, error: e } = await supabase.rpc('duty_today');
+        if (e) { alert(e.message); return null; }
+        return data;
+    };
+    const ensureActor = async () => {
+        if (!sharedAccount) return null;
+        const data = await loadDuty();
+        if (!data) return undefined;
+        const slot = pickSlot(data.slots || []);
+        if (!slot) {
+            const n = window.prompt('오늘 이 장소에는 감독 시간이 없습니다. 처리하는 선생님 성함을 입력하세요.');
+            return n?.trim() || undefined;
+        }
+        const key = `sca_actor_ok_${data.today}_${slot.zone_id}_${slot.group_key}`;
+        if (slot.signed_at && slot.signer_name && sessionStorage.getItem(key) === slot.signer_name) return slot.signer_name;
+        return new Promise((resolve) => setGate({ slot, key, resolve }));
+    };
+    const closeGate = (value) => { const g = gate; setGate(null); g?.resolve(value); };
+    const confirmGate = () => { sessionStorage.setItem(gate.key, gate.slot.signer_name); closeGate(gate.slot.signer_name); };
+    const openGateSign = () => { const g = gate; setGate(null); setGateSign(g); };
+    const afterGateSign = async () => {
+        const g = gateSign;
+        setGateSign(null);
+        const data = await loadDuty();
+        const slot = data && (data.slots || []).find((s) => s.zone_id === g.slot.zone_id && s.group_key === g.slot.group_key);
+        if (slot?.signed_at && slot.signer_name) {
+            sessionStorage.setItem(g.key, slot.signer_name);
+            g.resolve(slot.signer_name);
+        } else {
+            alert('감독 서명이 되지 않아 처리하지 않았습니다. 서명한 뒤 다시 처리해 주세요.');
+            g.resolve(undefined);
+        }
+    };
+
     const run = async (fn, params, okMsg) => {
+        const actor = await ensureActor();
+        if (actor === undefined) return false;
         setBusy(true);
-        const { error: e } = await supabase.rpc(fn, params);
+        const { error: e } = await supabase.rpc(fn, actor ? { ...params, p_actor: actor } : params);
         setBusy(false);
         if (e) { alert(e.message); return false; }
         setSheet(null);
@@ -533,6 +586,37 @@ export default function LivePresence({ mobile = false }) {
                         }, '퇴실 완료로 구제했습니다.')}
                     />
                 </Sheet>
+            )}
+
+            {/* 공용 교사 계정: 처리한 교사 확인 (그날 감독 서명 기준) */}
+            {gate && (
+                <div className="fixed inset-0 z-[90] bg-black/40 flex items-end md:items-center justify-center" onClick={() => closeGate(undefined)}>
+                    <div className="w-full md:max-w-md bg-white rounded-t-3xl md:rounded-3xl shadow-2xl p-6 space-y-4" onClick={(e) => e.stopPropagation()}>
+                        <h3 className="text-lg font-black text-[#1C1C1E]">처리하는 선생님 확인</h3>
+                        <p className="text-sm font-bold text-ios-gray">
+                            {gate.slot.zone_name} · {gate.slot.group_name} {hm(gate.slot.core_start)}~{hm(gate.slot.core_end)} 감독
+                            {gate.slot.assigned_name ? ` (배정: ${gate.slot.assigned_name})` : ''}
+                        </p>
+                        {gate.slot.signed_at && gate.slot.signer_name ? (
+                            <>
+                                <p className="text-base font-bold text-[#1C1C1E]">이 처리는 오늘 감독 서명한 <b className="text-ios-amber">{gate.slot.signer_name} 선생님</b> 이름으로 기록됩니다.</p>
+                                <button onClick={confirmGate} className="w-full py-3.5 rounded-xl font-black text-white bg-[#1C1C1E]">네, {gate.slot.signer_name}입니다</button>
+                                <button onClick={openGateSign} className="w-full py-3 rounded-xl font-black text-[#1C1C1E] bg-gray-100">다른 선생님입니다 (감독 서명하기)</button>
+                                <p className="text-[11px] font-bold text-ios-gray">다른 선생님이 감독 중이면 그 선생님이 감독 서명을 하면 됩니다. 서명한 이름으로 처리됩니다.</p>
+                            </>
+                        ) : (
+                            <>
+                                <p className="text-base font-bold text-[#1C1C1E]">처리하기 전에 <b className="text-ios-amber">오늘 감독 서명</b>을 먼저 해 주세요. 서명한 선생님 이름으로 처리 기록이 남습니다.</p>
+                                <button onClick={openGateSign} className="w-full py-3.5 rounded-xl font-black text-white bg-ios-amber">감독 서명하기</button>
+                            </>
+                        )}
+                        <button onClick={() => closeGate(undefined)} className="w-full py-2.5 rounded-xl text-sm font-black text-ios-gray">취소</button>
+                    </div>
+                </div>
+            )}
+            {gateSign && (
+                <KioskDutySign initialZoneId={gateSign.slot.zone_id} onClose={afterGateSign}
+                    notice={`처리하기 전 감독 서명입니다. '${gateSign.slot.group_name}' 칸에 본인 이름으로 서명하세요.`} />
             )}
         </div>
     );

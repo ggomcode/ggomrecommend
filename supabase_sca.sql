@@ -401,11 +401,8 @@ VALUES
     ('sca-signatures',         'sca-signatures',         true)   -- 안전 감독 교사 서명
 ON CONFLICT (id) DO NOTHING;
 
+-- 접근 권한(보기·올리기는 누구나, 덮어쓰기·지우기는 교사·관리자만)은 supabase_sca_kiosk.sql 12-1 에서 설정합니다.
 DROP POLICY IF EXISTS "sca signatures access" ON storage.objects;
-CREATE POLICY "sca signatures access" ON storage.objects
-    FOR ALL TO public
-    USING      (bucket_id IN ('sca-student-signatures', 'sca-parent-signatures', 'sca-signatures'))
-    WITH CHECK (bucket_id IN ('sca-student-signatures', 'sca-parent-signatures', 'sca-signatures'));
 
 
 -- ── 9. 초기 데이터 ─────────────────────────────────────────────────

@@ -241,6 +241,12 @@
   - 실제 태블릿을 배포 주소로 키오스크 등록 (등록은 주소별이라, 개발용 노트북에서는 등록 해제)
   - 태블릿 화면 고정 안내 (Android 화면 고정 / iPad 사용 시간 제한)
 
+## 2026-12-09 추가 (사용자 확인 전, SQL 재실행 필요 — 확인 쿼리는 그대로 37줄)
+- 공용 교사 계정(teacher, 비밀번호는 두 프로젝트 모두 사용자가 SQL로 통일) 우선 원칙. 로그인 화면 교사 탭에 안내 문구.
+- 수동 처리(staff_check_in / staff_check_out / staff_void_visit)에 `p_actor` 추가, `_staff_note(…, p_actor)`가 있으면 그 이름으로 기록. LivePresence: 공용 계정(이메일 앞부분 teacher)이면 처리 전 '처리하는 선생님 확인' — 지금 시간대 감독 칸(입실 가능 시작 기준) 서명자 확인(기기·칸별 sessionStorage 기억), 서명 전이면 KioskDutySign(initialZoneId, notice)으로 서명부터, 서명 안 하면 처리 안 함. 감독 칸이 없으면 이름 직접 입력.
+- 서명 저장소 권한 축소(12-1): 보기·올리기 누구나, 덮어쓰기·지우기는 is_staff. CustomLogin 서명 업로드 upsert 제거. 키오스크 재서명 시 예전 그림 삭제는 실패해도 무시(파일만 남음).
+- SafetySupervision.jsx 삭제. 감독 교사 명단 변경 기록은 target teacher/import만 표시. GO_LIVE_CHECKLIST.md에 '새 학년도 준비' 추가.
+
 ## 작업할 때 주의
 - 이 컴퓨터(Windows)에는 python이 없습니다. 여러 곳을 한 번에 고칠 때는 node 스크립트를 씁니다.
 - `OperationManager.jsx`, `FloorPlanEditor.jsx`는 CRLF 줄바꿈을 씁니다.

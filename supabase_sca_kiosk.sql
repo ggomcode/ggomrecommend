@@ -1137,17 +1137,24 @@ $$;
 DROP FUNCTION IF EXISTS sca.staff_check_in(UUID, UUID, TEXT);
 DROP FUNCTION IF EXISTS sca.staff_check_out(UUID, TEXT);
 
-CREATE OR REPLACE FUNCTION sca._staff_note(p_old TEXT, p_action TEXT, p_note TEXT)
+-- 처리한 교사 이름: p_actor(공용 교사 계정이면 화면에서 그날 감독 서명한 교사 이름을 넘김)가 있으면 그 이름, 없으면 로그인 계정 이름
+DROP FUNCTION IF EXISTS sca._staff_note(TEXT, TEXT, TEXT);
+DROP FUNCTION IF EXISTS sca.staff_check_in(UUID, UUID, TEXT, TIMESTAMPTZ);
+DROP FUNCTION IF EXISTS sca.staff_check_out(UUID, TEXT, TIMESTAMPTZ);
+DROP FUNCTION IF EXISTS sca.staff_void_visit(UUID, TEXT);
+CREATE OR REPLACE FUNCTION sca._staff_note(p_old TEXT, p_action TEXT, p_note TEXT, p_actor TEXT DEFAULT NULL)
 RETURNS TEXT LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = sca, public AS $fn$
-DECLARE v_who TEXT;
+DECLARE v_who TEXT := NULLIF(LEFT(TRIM(COALESCE(p_actor, '')), 30), '');
 BEGIN
-    SELECT COALESCE(NULLIF(p.full_name, ''), p.username) INTO v_who FROM sca.profiles p WHERE p.id = auth.uid();
+    IF v_who IS NULL THEN
+        SELECT COALESCE(NULLIF(p.full_name, ''), p.username) INTO v_who FROM sca.profiles p WHERE p.id = auth.uid();
+    END IF;
     RETURN CONCAT_WS(' / ', NULLIF(p_old, ''),
         format('%s %s(%s): %s', to_char(NOW() AT TIME ZONE 'Asia/Seoul', 'MM-DD HH24:MI'), p_action, COALESCE(v_who, '교사'), TRIM(p_note)));
 END;
 $fn$;
 
-CREATE OR REPLACE FUNCTION sca.staff_check_in(p_student_id UUID, p_seat_id UUID, p_note TEXT, p_at TIMESTAMPTZ DEFAULT NULL)
+CREATE OR REPLACE FUNCTION sca.staff_check_in(p_student_id UUID, p_seat_id UUID, p_note TEXT, p_at TIMESTAMPTZ DEFAULT NULL, p_actor TEXT DEFAULT NULL)
 RETURNS UUID LANGUAGE plpgsql SECURITY DEFINER SET search_path = sca, public AS $fn$
 DECLARE
     v_zone INTEGER; v_id UUID; v_disabled BOOLEAN;
@@ -1168,7 +1175,7 @@ BEGIN
     END IF;
     BEGIN
         INSERT INTO sca.visits (student_id, zone_id, seat_id, check_in_at, check_in_source, manual_by, note)
-        VALUES (p_student_id, v_zone, p_seat_id, v_at, 'manual', auth.uid(), sca._staff_note(NULL, '수동 입실', p_note))
+        VALUES (p_student_id, v_zone, p_seat_id, v_at, 'manual', auth.uid(), sca._staff_note(NULL, '수동 입실', p_note, p_actor))
         RETURNING id INTO v_id;
     EXCEPTION WHEN unique_violation THEN
         IF EXISTS (SELECT 1 FROM sca.visits WHERE student_id = p_student_id AND status = 'open') THEN
@@ -1181,7 +1188,7 @@ END;
 $fn$;
 
 -- 퇴실 처리 (재실 중) 또는 퇴실 누락 구제 (no_checkout → closed)
-CREATE OR REPLACE FUNCTION sca.staff_check_out(p_visit_id UUID, p_note TEXT, p_at TIMESTAMPTZ DEFAULT NULL)
+CREATE OR REPLACE FUNCTION sca.staff_check_out(p_visit_id UUID, p_note TEXT, p_at TIMESTAMPTZ DEFAULT NULL, p_actor TEXT DEFAULT NULL)
 RETURNS VOID LANGUAGE plpgsql SECURITY DEFINER SET search_path = sca, public AS $fn$
 DECLARE
     v sca.visits%ROWTYPE;
@@ -1204,19 +1211,19 @@ BEGIN
     END IF;
     UPDATE sca.visits
     SET check_out_at = v_at, status = 'closed', check_out_source = 'manual', manual_by = auth.uid(),
-        note = sca._staff_note(note, CASE WHEN v.status = 'no_checkout' THEN '퇴실 누락 구제' ELSE '수동 퇴실' END, p_note),
+        note = sca._staff_note(note, CASE WHEN v.status = 'no_checkout' THEN '퇴실 누락 구제' ELSE '수동 퇴실' END, p_note, p_actor),
         updated_at = NOW()
     WHERE id = p_visit_id;
 END;
 $fn$;
 
-CREATE OR REPLACE FUNCTION sca.staff_void_visit(p_visit_id UUID, p_note TEXT)
+CREATE OR REPLACE FUNCTION sca.staff_void_visit(p_visit_id UUID, p_note TEXT, p_actor TEXT DEFAULT NULL)
 RETURNS VOID LANGUAGE plpgsql SECURITY DEFINER SET search_path = sca, public AS $fn$
 BEGIN
     IF NOT sca.is_staff() THEN RAISE EXCEPTION '교사/관리자만 처리할 수 있습니다.'; END IF;
     IF COALESCE(TRIM(p_note), '') = '' THEN RAISE EXCEPTION '사유를 입력하세요.'; END IF;
     UPDATE sca.visits
-    SET status = 'void', manual_by = auth.uid(), note = sca._staff_note(note, '무효 처리', p_note), updated_at = NOW()
+    SET status = 'void', manual_by = auth.uid(), note = sca._staff_note(note, '무효 처리', p_note, p_actor), updated_at = NOW()
     WHERE id = p_visit_id AND status <> 'void';
     IF NOT FOUND THEN RAISE EXCEPTION '이미 무효이거나 없는 기록입니다.'; END IF;
 END;
@@ -2208,7 +2215,7 @@ REVOKE EXECUTE ON FUNCTION sca._attendance_report(DATE, DATE, INTEGER) FROM anon
 REVOKE EXECUTE ON FUNCTION sca.finalize_day(DATE, INTEGER) FROM anon, authenticated, public;
 REVOKE EXECUTE ON FUNCTION sca._finalize_pending(INTEGER, INTEGER) FROM anon, authenticated, public;
 REVOKE EXECUTE ON FUNCTION sca._refinalize_if_done(DATE, INTEGER) FROM anon, authenticated, public;
-REVOKE EXECUTE ON FUNCTION sca._staff_note(TEXT, TEXT, TEXT) FROM anon, authenticated, public;
+REVOKE EXECUTE ON FUNCTION sca._staff_note(TEXT, TEXT, TEXT, TEXT) FROM anon, authenticated, public;
 REVOKE EXECUTE ON FUNCTION sca._strike_list(UUID) FROM anon, authenticated, public;
 REVOKE EXECUTE ON FUNCTION sca.strike_status(UUID) FROM anon, authenticated, public;
 REVOKE EXECUTE ON FUNCTION sca._duty_actor_name() FROM anon, authenticated, public;
@@ -2216,6 +2223,29 @@ REVOKE EXECUTE ON FUNCTION sca._kiosk_check(UUID, TEXT) FROM anon, authenticated
 REVOKE EXECUTE ON FUNCTION sca._duty_slot_label(DATE, INTEGER, TEXT) FROM anon, authenticated, public;
 REVOKE EXECUTE ON FUNCTION sca._duty_today_data(DATE) FROM anon, authenticated, public;
 REVOKE EXECUTE ON FUNCTION sca._duty_sign(DATE, INTEGER, TEXT, TEXT, TEXT, TEXT) FROM anon, authenticated, public;
+
+
+-- ── 12-1. 서명 그림 저장소 권한 (보기·올리기는 누구나, 덮어쓰기·지우기는 교사·관리자만) ──
+--  키오스크(로그인 없음)와 이용 신청(학생)도 서명을 올릴 수 있어야 해서 올리기는 열어 둠
+DO $$
+BEGIN
+    DROP POLICY IF EXISTS "sca signatures access" ON storage.objects;
+    DROP POLICY IF EXISTS "sca signatures read" ON storage.objects;
+    DROP POLICY IF EXISTS "sca signatures upload" ON storage.objects;
+    DROP POLICY IF EXISTS "sca signatures staff update" ON storage.objects;
+    DROP POLICY IF EXISTS "sca signatures staff delete" ON storage.objects;
+    CREATE POLICY "sca signatures read" ON storage.objects FOR SELECT TO public
+        USING (bucket_id IN ('sca-student-signatures', 'sca-parent-signatures', 'sca-signatures'));
+    CREATE POLICY "sca signatures upload" ON storage.objects FOR INSERT TO public
+        WITH CHECK (bucket_id IN ('sca-student-signatures', 'sca-parent-signatures', 'sca-signatures'));
+    CREATE POLICY "sca signatures staff update" ON storage.objects FOR UPDATE TO authenticated
+        USING (bucket_id IN ('sca-student-signatures', 'sca-parent-signatures', 'sca-signatures') AND sca.is_staff())
+        WITH CHECK (bucket_id IN ('sca-student-signatures', 'sca-parent-signatures', 'sca-signatures') AND sca.is_staff());
+    CREATE POLICY "sca signatures staff delete" ON storage.objects FOR DELETE TO authenticated
+        USING (bucket_id IN ('sca-student-signatures', 'sca-parent-signatures', 'sca-signatures') AND sca.is_staff());
+EXCEPTION WHEN undefined_table OR invalid_schema_name THEN
+    RAISE NOTICE 'storage 스키마가 없어 건너뜁니다.';
+END $$;
 
 
 -- ── 13. 실시간 반영 등록 (좌석 사용 현황, 키오스크 스캔 신호) ────────
