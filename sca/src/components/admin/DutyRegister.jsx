@@ -7,6 +7,7 @@ import { supabase } from '../../lib/supabase';
 import { fetchSchoolInfoRow, getCachedBranding } from '../../lib/branding';
 import { signedAtLabel } from '../../lib/dutySignTime';
 import { waitForPrintImages } from '../../lib/printUtils';
+import { A4_PRINT_CSS, A4_PREVIEW_CSS } from '../../lib/printStyles';
 
 // ────────────────────────────────────────────────────────────────
 // 감독 서명부 (기간별 인쇄 + 교사별 통계)
@@ -20,21 +21,8 @@ const hm = (iso) => (iso ? format(new Date(iso), 'HH:mm') : '');
 const semOf = (p) => p.semester ?? (p.quarter <= 2 ? 1 : 2);
 const dayLabel = (ymd) => format(new Date(`${ymd}T00:00:00`), 'M/d (EEE)', { locale: ko });
 
-const PRINT_CSS = `
-.sca-print-portal { display: none; }
-@media print {
-  @page { size: A4 portrait; margin: 12mm 10mm; }
-  body > #root { display: none !important; }
-  .sca-print-portal { display: block !important; font-family: 'Pretendard', -apple-system, sans-serif; color: #000; }
-  .sca-print-page { page-break-after: always; break-after: page; }
-  .sca-print-page:last-child { page-break-after: auto; break-after: auto; }
-  .sca-print-portal table { width: 100%; border-collapse: collapse; font-size: 9pt; }
-  .sca-print-portal th, .sca-print-portal td { border: 1px solid #000; padding: 2px 4px; text-align: center; }
-  .sca-print-portal th { background: #eee !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-  .sca-print-portal tr { page-break-inside: avoid; }
-  .sca-print-portal thead { display: table-header-group; }
-}
-`;
+// 인쇄: A4 세로, 여백 상하좌우 20mm, 표 칸 폭 고정 (lib/printStyles.js)
+const PRINT_CSS = A4_PRINT_CSS;
 
 function SheetHeader({ title, sub, right }) {
     return (
@@ -181,15 +169,16 @@ export default function DutyRegister() {
                 <table>
                     <thead>
                         <tr>
-                            <th style={{ width: '5%' }}>번호</th>
-                            <th style={{ width: '11%' }}>날짜</th>
+                            {/* 칸 폭 합 100% (장소 칸이 없으면 감독 시간·서명 칸이 넓어짐) */}
+                            <th style={{ width: '6%' }}>번호</th>
+                            <th style={{ width: '12%' }}>날짜</th>
                             {zoneId === 'all' && <th style={{ width: '9%' }}>장소</th>}
-                            <th style={{ width: '15%' }}>감독 시간</th>
-                            <th style={{ width: '11%' }}>배정 교사</th>
-                            <th style={{ width: '11%' }}>감독 교사</th>
-                            <th>서명</th>
-                            <th style={{ width: '15%' }}>서명 일시</th>
-                            <th style={{ width: '9%' }}>비고</th>
+                            <th style={{ width: zoneId === 'all' ? '17%' : '21%' }}>감독 시간</th>
+                            <th style={{ width: '10%' }}>배정 교사</th>
+                            <th style={{ width: '10%' }}>감독 교사</th>
+                            <th style={{ width: zoneId === 'all' ? '15%' : '20%' }}>서명</th>
+                            <th style={{ width: '13%' }}>서명 일시</th>
+                            <th style={{ width: '8%' }}>비고</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -201,7 +190,7 @@ export default function DutyRegister() {
                                 <td>{r.group_name || ''}{r.slot_start ? ` ${hm(r.slot_start)}~${hm(r.slot_end)}` : ''}</td>
                                 <td>{r.supervisor_name || ''}</td>
                                 <td style={{ fontWeight: 700 }}>{r.signer}</td>
-                                <td style={{ height: 30 }}>{r.signature_url && <img src={r.signature_url} alt="서명" style={{ maxHeight: 26, margin: '0 auto' }} />}</td>
+                                <td style={{ height: 30 }}>{r.signature_url && <img src={r.signature_url} alt="서명" style={{ height: 26, maxWidth: '100%', margin: '0 auto' }} />}</td>
                                 <td style={{ fontSize: '8.5pt' }}>{r.label?.text || (r.signed ? '(기록 없음)' : '')}</td>
                                 <td style={{ fontSize: '8.5pt', fontWeight: r.notes.includes('미서명') ? 800 : 400 }}>{r.notes.join('·')}</td>
                             </tr>
@@ -223,14 +212,14 @@ export default function DutyRegister() {
                     <thead>
                         <tr>
                             <th style={{ width: '6%' }}>번호</th>
-                            <th style={{ width: '14%' }}>부서</th>
-                            <th style={{ width: '14%' }}>이름</th>
-                            <th>배정</th>
-                            <th>실제 감독<br />(서명)</th>
-                            <th>대신 감독</th>
-                            <th>넘김</th>
-                            <th>미서명</th>
-                            <th>사후 서명</th>
+                            <th style={{ width: '16%' }}>부서</th>
+                            <th style={{ width: '18%' }}>이름</th>
+                            <th style={{ width: '10%' }}>배정</th>
+                            <th style={{ width: '10%' }}>실제 감독<br />(서명)</th>
+                            <th style={{ width: '10%' }}>대신 감독</th>
+                            <th style={{ width: '10%' }}>넘김</th>
+                            <th style={{ width: '10%' }}>미서명</th>
+                            <th style={{ width: '10%' }}>사후 서명</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -329,8 +318,9 @@ export default function DutyRegister() {
                 </div>
 
                 <div className="bg-gray-100 rounded-2xl p-4 overflow-x-auto">
-                    <div className="sca-preview bg-white shadow-md mx-auto p-8 text-black" style={{ width: 794, minHeight: 400 }}>
-                        <style>{`.sca-preview table{width:100%;border-collapse:collapse;font-size:12px}.sca-preview th,.sca-preview td{border:1px solid #000;padding:3px 4px;text-align:center}.sca-preview th{background:#eee}`}</style>
+                    {/* 미리 보기: A4 폭(210mm)에 여백 20mm → 인쇄와 같은 본문 폭 170mm */}
+                    <div className="sca-preview bg-white shadow-md mx-auto text-black" style={{ width: '210mm', padding: '20mm', boxSizing: 'border-box', minHeight: 400 }}>
+                        <style>{A4_PREVIEW_CSS}</style>
                         {loading ? <p className="text-sm text-gray-400">불러오는 중...</p> : view === 'register' ? <RegisterSheet /> : <StatsSheet />}
                     </div>
                 </div>

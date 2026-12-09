@@ -6,6 +6,7 @@ import { ko } from 'date-fns/locale';
 import { supabase } from '../../lib/supabase';
 import { fetchSchoolInfoRow, getCachedBranding } from '../../lib/branding';
 import { signedAtLabel } from '../../lib/dutySignTime';
+import { A4_PRINT_CSS, A4_PREVIEW_CSS } from '../../lib/printStyles';
 
 // ────────────────────────────────────────────────────────────────
 // 출석부 출력 (QR 입·퇴실 기록 기준)
@@ -43,20 +44,8 @@ async function fetchAll(build) {
 }
 
 // 인쇄용 스타일: 인쇄할 때는 앱 화면(#root)을 숨기고 인쇄 영역만 보여 줌
-const PRINT_CSS = `
-.sca-print-portal { display: none; }
-@media print {
-  @page { size: A4 portrait; margin: 12mm 10mm; }
-  body > #root { display: none !important; }
-  .sca-print-portal { display: block !important; font-family: 'Pretendard', -apple-system, sans-serif; color: #000; }
-  .sca-print-page { page-break-after: always; break-after: page; }
-  .sca-print-page:last-child { page-break-after: auto; break-after: auto; }
-  .sca-print-portal table { width: 100%; border-collapse: collapse; font-size: 9.5pt; }
-  .sca-print-portal th, .sca-print-portal td { border: 1px solid #000; padding: 3px 4px; text-align: center; }
-  .sca-print-portal th { background: #eee !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-  .sca-print-portal tr { page-break-inside: avoid; }
-}
-`;
+//  A4 세로, 여백 상하좌우 20mm, 표 칸 폭 고정 (lib/printStyles.js)
+const PRINT_CSS = A4_PRINT_CSS;
 
 function SheetHeader({ title, right, sub }) {
     return (
@@ -212,14 +201,15 @@ export default function AttendancePrint() {
                     <table>
                         <thead>
                             <tr>
+                                {/* 칸 폭 합 100% (좌석 칸이 없으면 판정 칸이 넓어짐) */}
                                 <th style={{ width: '6%' }}>번호</th>
                                 <th style={{ width: '10%' }}>학번</th>
-                                <th style={{ width: '13%' }}>이름</th>
-                                {showSeat && <th style={{ width: '9%' }}>좌석</th>}
+                                <th style={{ width: '12%' }}>이름</th>
+                                {showSeat && <th style={{ width: '8%' }}>좌석</th>}
                                 <th style={{ width: '9%' }}>입실</th>
                                 <th style={{ width: '9%' }}>퇴실</th>
-                                <th>판정</th>
-                                <th style={{ width: '13%' }}>공부 시간</th>
+                                <th style={{ width: showSeat ? '25%' : '33%' }}>판정</th>
+                                <th style={{ width: '14%' }}>공부 시간</th>
                                 <th style={{ width: '7%' }}>비고</th>
                             </tr>
                         </thead>
@@ -253,7 +243,7 @@ export default function AttendancePrint() {
                                     {(s.signature_url && s.signer_name) || s.supervisor_name ? `${(s.signature_url && s.signer_name) || s.supervisor_name} 선생님` : ''}
                                     {s.signature_url && s.signer_name && s.supervisor_name && s.signer_name !== s.supervisor_name && <span style={{ fontSize: '7.5pt', fontWeight: 400 }}> (배정: {s.supervisor_name})</span>}
                                 </div>
-                                {s.signature_url && <img src={s.signature_url} alt="서명" style={{ maxHeight: 30, margin: '2px auto 0' }} />}
+                                {s.signature_url && <img src={s.signature_url} alt="서명" style={{ height: 30, maxWidth: '100%', margin: '2px auto 0' }} />}
                                 {s.signature_url && signedAtLabel(s.date, s.signed_at) && <div style={{ fontSize: '7.5pt' }}>{signedAtLabel(s.date, s.signed_at).text}</div>}
                                 {!s.signature_url && <div style={{ fontSize: '8pt', color: '#666' }}>(서명)</div>}
                             </td>
@@ -287,12 +277,12 @@ export default function AttendancePrint() {
                                 <th style={{ width: '6%' }}>번호</th>
                                 <th style={{ width: '10%' }}>학번</th>
                                 <th style={{ width: '13%' }}>이름</th>
-                                <th>이용일</th>
-                                <th>공부 시간</th>
-                                <th>하루 평균</th>
-                                <th>지각</th>
-                                <th>조퇴</th>
-                                <th>무효</th>
+                                <th style={{ width: '9%' }}>이용일</th>
+                                <th style={{ width: '14%' }}>공부 시간</th>
+                                <th style={{ width: '13%' }}>하루 평균</th>
+                                <th style={{ width: '7%' }}>지각</th>
+                                <th style={{ width: '7%' }}>조퇴</th>
+                                <th style={{ width: '7%' }}>무효</th>
                                 <th style={{ width: '14%' }}>확인</th>
                             </tr>
                         </thead>
@@ -400,8 +390,8 @@ export default function AttendancePrint() {
 
                 {/* 미리 보기 (A4 비슷한 종이 모양) */}
                 <div className="bg-gray-100 rounded-2xl p-4 overflow-x-auto">
-                    <div className="sca-preview bg-white shadow-md mx-auto p-8 text-black" style={{ width: 794, minHeight: 400 }}>
-                        <style>{`.sca-preview table{width:100%;border-collapse:collapse;font-size:12px}.sca-preview th,.sca-preview td{border:1px solid #000;padding:3px 4px;text-align:center}.sca-preview th{background:#eee}.sca-preview .sca-print-page{margin-bottom:28px;padding-bottom:28px;border-bottom:2px dashed #ccc}.sca-preview .sca-print-page:last-child{border-bottom:none;margin-bottom:0;padding-bottom:0}`}</style>
+                    <div className="sca-preview bg-white shadow-md mx-auto text-black" style={{ width: '210mm', padding: '20mm', boxSizing: 'border-box', minHeight: 400 }}>
+                        <style>{A4_PREVIEW_CSS + `.sca-preview .sca-print-page{margin-bottom:28px;padding-bottom:28px;border-bottom:2px dashed #ccc}.sca-preview .sca-print-page:last-child{border-bottom:none;margin-bottom:0;padding-bottom:0}`}</style>
                         {loading ? <p className="text-sm text-gray-400">불러오는 중...</p> : mode === 'daily' ? <DailySheet /> : <SummarySheet />}
                     </div>
                     <p className="text-[11px] font-bold text-ios-gray text-center mt-2">점선은 인쇄할 때 쪽이 나뉘는 곳입니다. 인쇄 창에서 '배경 그래픽'을 켜면 표 머리글 음영이 나옵니다.</p>

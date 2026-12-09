@@ -1305,8 +1305,8 @@ const FloorPlanEditor = () => {
         const pageHeight = orientation === 'landscape' ? paperWidth : paperHeight;
   
         const marginTop = 20;
-        const marginSides = 10;
-        const marginBottom = 10;
+        const marginSides = 20;
+        const marginBottom = 20;
   
         // 4. Create and inject hidden iframe for printing
         const iframe = document.createElement('iframe');

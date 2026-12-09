@@ -790,10 +790,10 @@ const StudentManagement = () => {
                             }
                             .print-page:last-child { page-break-after: auto !important; }
                             .pledge-doc {
-                                width: 180mm !important;
-                                height: 260mm !important;
+                                width: 170mm !important;   /* A4 210mm - 좌우 여백 20mm */
+                                height: 257mm !important;   /* A4 297mm - 상하 여백 20mm */
                                 margin-top: 20mm !important;
-                                margin-bottom: 10mm !important;
+                                margin-bottom: 0 !important;
                                 display: flex !important;
                                 flex-direction: column !important;
                                 justify-content: space-between !important;
@@ -957,10 +957,10 @@ const StudentManagement = () => {
                             }
 
                             .pledge-doc {
-                                width: 180mm !important;
-                                height: 260mm !important;
+                                width: 170mm !important;   /* A4 210mm - 좌우 여백 20mm */
+                                height: 257mm !important;   /* A4 297mm - 상하 여백 20mm */
                                 margin-top: 20mm !important;
-                                margin-bottom: 10mm !important;
+                                margin-bottom: 0 !important;
                                 box-sizing: border-box !important;
                                 color: #000 !important;
                                 display: flex !important;
