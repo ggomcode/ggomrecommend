@@ -7,7 +7,7 @@ import { supabase } from '../lib/supabase';
 //  · 휴대폰: 서명 후 메뉴로, 2분 자동 닫힘 없음, 'mobile' 출처로 저장
 //  1. 오늘 감독 장소 고르기 (장소가 1곳이면 생략)
 //  2. 감독 교사 고르기 (배정된 이름) 또는 이름 직접 입력 (교사끼리 바꾼 경우)
-//     - 입력한 이름은 감독 교사 명단과 대조, 명단에 없으면 '입력한 이름이 맞습니까?' 확인 후 허용
+//     - 입력한 이름은 감독 배정 후보와 대조, 명단에 없으면 '입력한 이름이 맞습니까?' 확인 후 허용
 //  3. 서명 → 확인 → 바로 QR 화면으로
 //  · 감독이 여러 명이면 도착하는 대로 한 명씩 / 이미 서명한 칸도 다시 서명 가능(기존 서명 교체)
 //  · 2분 동안 아무것도 안 하면 QR 화면으로 돌아감
@@ -96,7 +96,7 @@ export default function KioskDutySign({ creds, onClose, initialDate, initialZone
     const pickTyped = (slot) => {
         const name = typedName.trim();
         if (!name) return;
-        if (!rosterNames.has(name) && !window.confirm(`'${name}'은(는) 감독 교사 명단에 없습니다.\n입력한 이름이 맞습니까?`)) return;
+        if (!rosterNames.has(name) && !window.confirm(`'${name}'은(는) 감독 배정 후보에 없습니다.\n입력한 이름이 맞습니까?`)) return;
         setTyping(null);
         setTarget({ slot, name, typed: true });
     };

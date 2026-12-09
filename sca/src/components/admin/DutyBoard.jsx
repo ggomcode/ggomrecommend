@@ -222,7 +222,7 @@ export default function DutyBoard() {
                         <AlertTriangle className="w-4 h-4 shrink-0" /> 올해 명단에 없는 이름으로 서명한 칸이 {counts.outsider}개 있습니다. 눌러서 확인하고, 명단의 교사라면 [명단 연결]을 하세요. (연결해야 감독 횟수에 들어갑니다)
                     </button>
                 )}
-                {!roster.length && !loading && <p className="text-sm font-bold text-amber-800 bg-amber-50 rounded-xl p-3">{year}학년도 감독 교사 명단이 없습니다. '감독 교사 명단'에서 먼저 등록하세요.</p>}
+                {!roster.length && !loading && <p className="text-sm font-bold text-amber-800 bg-amber-50 rounded-xl p-3">{year}학년도 감독 배정 후보가 없습니다. '감독 배정 후보'에서 먼저 등록하세요.</p>}
                 {error && <p className="text-sm font-bold text-red-600 bg-red-50 rounded-xl p-3">불러오지 못했습니다: {error}</p>}
 
                 {showLog && (
@@ -378,7 +378,7 @@ function HandoverModal({ roster, yearRows, warningsFor, zoneName, onClose, onDon
     const sel = 'w-full text-sm font-bold border border-gray-200 rounded-lg px-3 py-2';
     return (
         <Modal title="이어받기 (남은 감독 넘기기)" onClose={onClose} wide>
-            <p className="text-xs font-bold text-ios-gray leading-relaxed">학기 중 발령·휴직 등으로 교사가 바뀔 때, 떠나는 교사의 <b>시작 날짜 이후 서명 전 감독</b>을 새 교사에게 한꺼번에 넘깁니다. 이미 서명한 칸은 그대로 둡니다. 새 교사가 명단에 없으면 먼저 '감독 교사 명단'에 추가하세요.</p>
+            <p className="text-xs font-bold text-ios-gray leading-relaxed">학기 중 발령·휴직 등으로 교사가 바뀔 때, 떠나는 교사의 <b>시작 날짜 이후 서명 전 감독</b>을 새 교사에게 한꺼번에 넘깁니다. 이미 서명한 칸은 그대로 둡니다. 새 교사가 명단에 없으면 먼저 '감독 배정 후보'에 추가하세요.</p>
             <div className="grid grid-cols-2 gap-3">
                 <label className="text-xs font-black text-ios-gray">넘기는 교사
                     <select value={fromId} onChange={(e) => setFromId(e.target.value)} className={sel}><option value="">고르세요</option>{sorted.map((t) => <option key={t.id} value={t.id}>{t.name}{t.department ? ` (${t.department})` : ''}</option>)}</select>

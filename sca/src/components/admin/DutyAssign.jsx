@@ -115,7 +115,7 @@ export default function DutyAssign() {
     };
 
     const run = async () => {
-        if (!teachers.length) return alert("먼저 '감독 교사 명단'에서 명단을 등록하세요.");
+        if (!teachers.length) return alert("먼저 '감독 배정 후보'에서 명단을 등록하세요.");
         if (!range.from || !range.to || range.to < range.from) return alert('기간을 확인하세요.');
         setBusy(true);
         const { data, error: e } = await supabase.rpc('duty_slots', { p_from: range.from, p_to: range.to });
@@ -180,7 +180,7 @@ export default function DutyAssign() {
                 <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
                         <h2 className="text-2xl font-black text-[#1C1C1E] tracking-tight">감독 배정</h2>
-                        <p className="text-sm font-bold text-ios-gray">감독 교사 명단으로 기간 안의 감독 칸(날짜 × 학습 공간 × 세션 묶음, 칸마다 1명)을 자동으로 채웁니다.</p>
+                        <p className="text-sm font-bold text-ios-gray">감독 배정 후보로 기간 안의 감독 칸(날짜 × 학습 공간 × 세션 묶음, 칸마다 1명)을 자동으로 채웁니다.</p>
                     </div>
                     <select value={year} onChange={(e) => setYear(Number(e.target.value))} className="text-sm font-black border border-gray-200 rounded-lg px-3 py-2">
                         {[schoolYearOf() - 1, schoolYearOf(), schoolYearOf() + 1].map((y) => <option key={y} value={y}>{y}학년도</option>)}

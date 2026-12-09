@@ -2,10 +2,11 @@ import React, { useState, useEffect } from 'react';
 import { supabase } from '../../lib/supabase';
 import TimePickerPopover from '../common/TimePickerPopover';
 import OperationManager from './OperationManager';
-import { 
-  Save, Layout, Box, Plus, Edit, Trash2, 
+import AttendanceFinalizeCard from './AttendanceFinalizeCard';
+import {
+  Save, Layout, Box, Plus, Edit, Trash2,
   Clock, PlusCircle, CheckCircle2, ChevronRight,
-  AlertCircle, Check, Layers, Zap, CalendarDays
+  AlertCircle, Check, Layers, Zap, CalendarDays, Archive
 } from 'lucide-react';
 
 // ── 세션 묶음 규칙 (supabase_sca_kiosk.sql 의 sca.checkin_rules() 와 같은 값) ──
@@ -127,13 +128,15 @@ const ZONE_KEY = 'scaSelectedZoneId';   // 메뉴를 옮겨도 고른 학습 공
 
 const PAGE_META = {
     zones:    { title: '학습 공간 리스트', desc: '학습 공간(Zone)을 추가·이름 변경·삭제합니다.' },
-    schedule: { title: '학습 일정 관리', desc: '학습 공간별 운영 기간, 휴무일, 요일별 운영 세션을 정합니다.' },
-    sessions: { title: '세션 관리',     desc: '학습 공간별 세션 시간표와 세션 묶음(입·퇴실 단위)을 정합니다.' },
+    calendar: { title: '운영 캘린더', desc: '학습 공간별로 날짜마다 운영하는 세션과 휴무일을 달력으로 봅니다.' },
+    schedule: { title: '학습 일정·세션 관리', desc: '운영 기간, 세션 시간과 묶음, 요일별 운영 세션, 날짜별 예외를 정합니다.' },
+    finalize: { title: '출결 확정 기록', desc: '하루가 끝나면 그날 출결을 확정해 통계가 흔들리지 않게 합니다.' },
 };
 
-const ZoneManagement = ({ mode = 'zones' }) => {
+// onPickDate: 운영 캘린더에서 날짜를 누르면 호출 / pickedDate: 그 날짜 (학습 일정·세션 관리 화면에서 예외 등록에 넣음)
+const ZoneManagement = ({ mode = 'zones', onPickDate = null, pickedDate = null }) => {
     const meta = PAGE_META[mode] || PAGE_META.zones;
-    const HeaderIcon = mode === 'schedule' ? CalendarDays : mode === 'sessions' ? Clock : Box;
+    const HeaderIcon = mode === 'calendar' ? CalendarDays : mode === 'schedule' ? Clock : mode === 'finalize' ? Archive : Box;
     const [loading, setLoading] = useState(true);
     const [saving, setSaving] = useState(false);
     const [error, setError] = useState(null);
@@ -145,6 +148,9 @@ const ZoneManagement = ({ mode = 'zones' }) => {
     const [sessions, setSessions] = useState([]);
     const [groups, setGroups] = useState([]);
     const [dirty, setDirty] = useState(false);
+    // 세션·묶음이 바뀌면 증가 → 아래 요일 설정·예외 등록이 새 세션 목록을 다시 읽음
+    const [sessionsVersion, setSessionsVersion] = useState(0);
+    const bumpSessions = () => setSessionsVersion(v => v + 1);
 
     useEffect(() => {
         fetchZones();
@@ -153,7 +159,7 @@ const ZoneManagement = ({ mode = 'zones' }) => {
     useEffect(() => {
         if (selectedZoneId) {
             sessionStorage.setItem(ZONE_KEY, String(selectedZoneId));
-            if (mode === 'sessions') fetchZoneSessions(selectedZoneId);
+            if (mode === 'schedule') fetchZoneSessions(selectedZoneId);
         }
     }, [selectedZoneId]);
 
@@ -303,6 +309,7 @@ const ZoneManagement = ({ mode = 'zones' }) => {
             
             if (error) throw error;
             setSessions([...sessions, data]);
+            bumpSessions();
         } catch (err) {
             alert('세션 추가 실패');
         }
@@ -312,7 +319,7 @@ const ZoneManagement = ({ mode = 'zones' }) => {
         if (!confirm('정말 삭제하시겠습니까?')) return;
         const { error } = await supabase.from('sessions').delete().eq('id', id);
         if (error) alert('삭제 실패');
-        else { setSessions(sessions.filter(s => s.id !== id)); }
+        else { setSessions(sessions.filter(s => s.id !== id)); bumpSessions(); }
     };
 
     const updateSessionField = (id, field, value) => {
@@ -335,6 +342,7 @@ const ZoneManagement = ({ mode = 'zones' }) => {
             .single();
         if (error) return alert('묶음 추가 실패: ' + groupErrorMessage(error));
         setGroups([...groups, data]);
+        bumpSessions();
     };
 
     const renameGroup = async (group) => {
@@ -343,6 +351,7 @@ const ZoneManagement = ({ mode = 'zones' }) => {
         const { error } = await supabase.from('session_groups').update({ name: name.trim() }).eq('id', group.id);
         if (error) return alert('이름 수정 실패: ' + groupErrorMessage(error));
         setGroups(groups.map(g => g.id === group.id ? { ...g, name: name.trim() } : g));
+        bumpSessions();
     };
 
     const deleteGroup = async (group) => {
@@ -351,6 +360,7 @@ const ZoneManagement = ({ mode = 'zones' }) => {
         if (error) return alert('묶음 삭제 실패: ' + groupErrorMessage(error));
         setGroups(groups.filter(g => g.id !== group.id));
         setSessions(sessions.map(s => s.group_id === group.id ? { ...s, group_id: null } : s));
+        bumpSessions();
     };
 
     const autoGroup = async () => {
@@ -389,6 +399,7 @@ const ZoneManagement = ({ mode = 'zones' }) => {
             setGroups(created);
             setSessions(updated);
             setDirty(false);
+            bumpSessions();
             setSuccess(true);
             setTimeout(() => setSuccess(false), 2000);
         } catch (err) {
@@ -425,6 +436,7 @@ const ZoneManagement = ({ mode = 'zones' }) => {
             if (bad) throw new Error(`'${bad.name}' 세션의 종료 시각이 시작보다 빠르거나 비어 있습니다.`);
             await persistSessions(sessions);
             setDirty(false);
+            bumpSessions();
             setSuccess(true);
             setTimeout(() => setSuccess(false), 2000);
         } catch (err) {
@@ -442,133 +454,9 @@ const ZoneManagement = ({ mode = 'zones' }) => {
         return idx >= 0 ? GROUP_COLORS[idx % GROUP_COLORS.length] : '#C7C7CC';
     };
 
-    if (loading) {
-        return (
-            <div className="h-full flex flex-col items-center justify-center bg-white rounded-t-[6px]">
-                <div className="w-10 h-10 border-4 border-ios-indigo/20 border-t-ios-indigo rounded-full animate-spin mb-4" />
-                <p className="text-sm font-bold text-ios-gray">공간 정보를 불러오는 중...</p>
-            </div>
-        );
-    }
-
-    return (
-        <div className="bg-white rounded-t-[6px] h-full flex flex-col overflow-hidden animate-spring-up">
-            <div className="flex-1 overflow-y-auto p-8 pb-32">
-                <div className="max-w-4xl mx-auto space-y-12">
-                    
-                    {/* Header Summary */}
-                    <div className="flex items-center justify-between bg-gray-50/50 p-6 rounded-2xl border border-gray-100">
-                        <div className="flex items-center gap-4">
-                            <div className="w-12 h-12 rounded-xl bg-[#1C1C1E] flex items-center justify-center shadow-lg">
-                                <HeaderIcon className="w-6 h-6 text-white" />
-                            </div>
-                            <div>
-                                <h2 className="text-2xl font-black text-[#1C1C1E] tracking-tight">{meta.title}</h2>
-                                <p className="text-sm text-ios-gray font-bold">{meta.desc}</p>
-                            </div>
-                        </div>
-                        {error && (
-                            <div className="flex items-center gap-2 bg-ios-rose/10 px-4 py-2 rounded-lg border border-ios-rose/20 text-ios-rose font-bold text-xs animate-shake">
-                                <AlertCircle className="w-4 h-4" /> {error}
-                            </div>
-                        )}
-                    </div>
-
-                    {/* Zone picker (일정·세션 화면: 공간이 2개 이상일 때만) */}
-                    {mode !== 'zones' && zones.length > 1 && (
-                        <div className="flex flex-wrap items-center gap-2">
-                            <span className="text-xs font-black text-ios-gray mr-1">학습 공간</span>
-                            {zones.map(zone => (
-                                <button
-                                    key={zone.id}
-                                    onClick={() => setSelectedZoneId(zone.id)}
-                                    className={`px-4 py-2 rounded-lg text-xs font-black border transition-all ios-tap ${
-                                        selectedZoneId === zone.id
-                                        ? 'bg-ios-indigo text-white border-ios-indigo shadow-md'
-                                        : 'bg-white text-[#1C1C1E] border-gray-200 hover:border-gray-300'
-                                    }`}
-                                >
-                                    {zone.name}
-                                </button>
-                            ))}
-                        </div>
-                    )}
-                    {mode !== 'zones' && zones.length === 0 && (
-                        <div className="p-12 text-center bg-gray-50 border border-dashed border-gray-200 rounded-2xl">
-                            <p className="text-sm font-bold text-ios-gray">먼저 '학습 공간 리스트'에서 학습 공간을 추가하세요.</p>
-                        </div>
-                    )}
-
-                    {/* Zone Management Section */}
-                    {mode === 'zones' && (
-                    <section className="space-y-6">
-                        <div className="flex items-center justify-between mb-2">
-                            <div className="flex items-center gap-3">
-                                <Layout className="w-5 h-5 text-ios-amber" />
-                                <h3 className="text-lg font-black text-[#1C1C1E]">학습 공간 리스트</h3>
-                            </div>
-                            <button 
-                                onClick={addZone}
-                                className="flex items-center gap-2 px-4 py-2 bg-[#1C1C1E] text-white rounded-lg text-xs font-bold shadow-lg hover:shadow-xl transition-all ios-tap"
-                            >
-                                <Plus className="w-4 h-4" /> 공간 추가
-                            </button>
-                        </div>
-
-                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                            {zones.map(zone => (
-                                <div 
-                                    key={zone.id}
-                                    onClick={() => setSelectedZoneId(zone.id)}
-                                    className={`relative p-5 rounded-2xl border-2 transition-all cursor-pointer group ${
-                                        selectedZoneId === zone.id 
-                                        ? 'bg-ios-indigo/5 border-ios-indigo shadow-md' 
-                                        : 'bg-white border-gray-100 hover:border-gray-200'
-                                    }`}
-                                >
-                                    <div className="flex flex-col gap-1">
-                                        <div className="flex items-start justify-between">
-                                            <span className={`text-[10px] font-black uppercase tracking-widest ${selectedZoneId === zone.id ? 'text-ios-indigo' : 'text-ios-gray'}`}>
-                                                ZONE #{zone.id}
-                                            </span>
-                                            <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                                                <button onClick={(e) => { e.stopPropagation(); renameZone(zone.id, zone.name); }} className="p-1.5 hover:bg-white rounded-md text-ios-gray hover:text-[#1C1C1E] shadow-xs"><Edit className="w-3 h-3" /></button>
-                                                <button onClick={(e) => { e.stopPropagation(); deleteZone(zone.id); }} className="p-1.5 hover:bg-white rounded-md text-ios-gray hover:text-ios-rose shadow-xs"><Trash2 className="w-3 h-3" /></button>
-                                            </div>
-                                        </div>
-                                        <h4 className="text-lg font-black text-[#1C1C1E]">{zone.name}</h4>
-                                        <div className="flex items-center gap-2 mt-2">
-                                            <div className={`w-1.5 h-1.5 rounded-full ${selectedZoneId === zone.id ? 'bg-ios-indigo animate-pulse' : 'bg-gray-300'}`} />
-                                            <span className="text-[11px] font-bold text-ios-gray">
-                                                {selectedZoneId === zone.id ? '현재 선택됨' : '선택하려면 클릭'}
-                                            </span>
-                                        </div>
-                                    </div>
-                                </div>
-                            ))}
-                        </div>
-                        <p className="text-xs font-bold text-ios-gray">· 각 공간의 운영 일정은 왼쪽 메뉴 '학습 일정 → 학습 일정 관리', 세션은 '학습 일정 → 세션 관리'에서 정합니다.</p>
-                    </section>
-                    )}
-
-                    {selectedZoneId && mode === 'schedule' && (
-                            /* Operation Schedule Section */
-                            <section className="space-y-6 animate-fade-in">
-                                <div className="space-y-2">
-                                    <div className="flex items-center gap-3">
-                                        <CalendarDays className="w-5 h-5 text-ios-indigo shrink-0" />
-                                        <h3 className="text-lg font-black text-[#1C1C1E] leading-tight">[{zones.find(z => z.id === selectedZoneId)?.name}] 운영 일정</h3>
-                                    </div>
-                                    <p className="text-xs font-bold text-ios-gray leading-relaxed pl-8">
-                                        분기별 운영 기간과 휴무일, 요일별로 운영할 세션을 정합니다. 각 영역의 저장 버튼으로 따로 저장됩니다. (세션은 왼쪽 메뉴 '세션 관리'에서 추가)
-                                    </p>
-                                </div>
-                                <OperationManager embedded zoneId={selectedZoneId} />
-                            </section>
-                    )}
-
-                    {selectedZoneId && mode === 'sessions' && (
-                        <>
+    // 세션·세션 묶음 편집 영역 (학습 일정·세션 관리 화면에서 운영 기간 아래에 들어감)
+    const sessionEditor = selectedZoneId && mode === 'schedule' && (
+        <div className="bg-white rounded-[6px] border border-gray-100 p-6 shadow-xs space-y-8">
                             {/* Session Management Section */}
                             <section className="space-y-6 animate-fade-in">
                                 <div className="flex items-center justify-between mb-2">
@@ -677,7 +565,7 @@ const ZoneManagement = ({ mode = 'zones' }) => {
                                     <p>· 같은 묶음의 세션은 <b className="text-[#1C1C1E]">한 번 입실해서 마지막 세션까지 이용</b>하는 단위입니다. 묶음이 없는 세션은 그 세션 하나가 한 묶음입니다.</p>
                                     <p>· 입실: 첫 세션 시작 <b className="text-[#1C1C1E]">2시간 10분 전</b>부터 마지막 세션 종료 전까지 / 퇴실: 마지막 세션 종료 <b className="text-[#1C1C1E]">10분 후</b>까지</p>
                                     <p>· 입실·퇴실 중 하나라도 빠지면 그 묶음 전체가 무효입니다. 이용 시간은 세션 시간 안에서만 세고, 쉬는 시간은 뺍니다.</p>
-                                    <p>· 자동 묶기: 쉬는 시간 합계가 {AUTO_BREAK_MAX}분 이하인 연속 세션을 하나로 묶습니다. 그날 운영하지 않는 세션('학습 일정 관리'의 요일 설정·날짜별 조정)은 그날 묶음에서 빠집니다.</p>
+                                    <p>· 자동 묶기: 쉬는 시간 합계가 {AUTO_BREAK_MAX}분 이하인 연속 세션을 하나로 묶습니다. 그날 운영하지 않는 세션(아래 요일 설정·날짜별 예외)은 그날 묶음에서 빠집니다.</p>
                                 </div>
 
                                 {dirty && (
@@ -747,40 +635,182 @@ const ZoneManagement = ({ mode = 'zones' }) => {
                                     ))}
                                 </div>
                             </section>
-                        </>
+            {/* 세션 저장 (다른 영역처럼 이 영역만 따로 저장) */}
+            <div className="flex items-center justify-end gap-3 pt-2 border-t border-gray-100">
+                {success && (
+                    <span className="flex items-center gap-1.5 text-ios-emerald font-black text-xs animate-fade-in">
+                        <Check className="w-4 h-4" /> 저장되었습니다
+                    </span>
+                )}
+                <button
+                    onClick={handleSave}
+                    disabled={saving}
+                    className={`px-5 py-2.5 rounded-[8px] text-[11px] font-black uppercase tracking-widest flex items-center gap-2 shadow-md transition-all active:scale-95 disabled:opacity-50 ${
+                        success ? 'bg-ios-emerald text-white' : dirty ? 'bg-ios-amber text-white' : 'bg-[#1C1C1E] text-white hover:bg-gray-800'
+                    }`}
+                >
+                    {saving ? <div className="w-3.5 h-3.5 border-2 border-white/20 border-t-white rounded-full animate-spin" />
+                        : success ? <CheckCircle2 className="w-3.5 h-3.5" /> : <Save className="w-3.5 h-3.5" />}
+                    세션 저장하기
+                </button>
+            </div>
+        </div>
+    );
+
+    if (loading) {
+        return (
+            <div className="h-full flex flex-col items-center justify-center bg-white rounded-t-[6px]">
+                <div className="w-10 h-10 border-4 border-ios-indigo/20 border-t-ios-indigo rounded-full animate-spin mb-4" />
+                <p className="text-sm font-bold text-ios-gray">공간 정보를 불러오는 중...</p>
+            </div>
+        );
+    }
+
+    return (
+        <div className="bg-white rounded-t-[6px] h-full flex flex-col overflow-hidden animate-spring-up">
+            <div className="flex-1 overflow-y-auto p-8 pb-32">
+                <div className="max-w-4xl mx-auto space-y-12">
+                    
+                    {/* Header Summary */}
+                    <div className="flex items-center justify-between bg-gray-50/50 p-6 rounded-2xl border border-gray-100">
+                        <div className="flex items-center gap-4">
+                            <div className="w-12 h-12 rounded-xl bg-[#1C1C1E] flex items-center justify-center shadow-lg">
+                                <HeaderIcon className="w-6 h-6 text-white" />
+                            </div>
+                            <div>
+                                <h2 className="text-2xl font-black text-[#1C1C1E] tracking-tight">{meta.title}</h2>
+                                <p className="text-sm text-ios-gray font-bold">{meta.desc}</p>
+                            </div>
+                        </div>
+                        {error && (
+                            <div className="flex items-center gap-2 bg-ios-rose/10 px-4 py-2 rounded-lg border border-ios-rose/20 text-ios-rose font-bold text-xs animate-shake">
+                                <AlertCircle className="w-4 h-4" /> {error}
+                            </div>
+                        )}
+                    </div>
+
+                    {/* Zone picker (일정·세션 화면: 공간이 2개 이상일 때만) */}
+                    {mode !== 'zones' && zones.length > 1 && (
+                        <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-xs font-black text-ios-gray mr-1">학습 공간</span>
+                            {zones.map(zone => (
+                                <button
+                                    key={zone.id}
+                                    onClick={() => setSelectedZoneId(zone.id)}
+                                    className={`px-4 py-2 rounded-lg text-xs font-black border transition-all ios-tap ${
+                                        selectedZoneId === zone.id
+                                        ? 'bg-ios-indigo text-white border-ios-indigo shadow-md'
+                                        : 'bg-white text-[#1C1C1E] border-gray-200 hover:border-gray-300'
+                                    }`}
+                                >
+                                    {zone.name}
+                                </button>
+                            ))}
+                        </div>
+                    )}
+                    {mode !== 'zones' && zones.length === 0 && (
+                        <div className="p-12 text-center bg-gray-50 border border-dashed border-gray-200 rounded-2xl">
+                            <p className="text-sm font-bold text-ios-gray">먼저 '학습 공간 리스트'에서 학습 공간을 추가하세요.</p>
+                        </div>
+                    )}
+
+                    {/* Zone Management Section */}
+                    {mode === 'zones' && (
+                    <section className="space-y-6">
+                        <div className="flex items-center justify-between mb-2">
+                            <div className="flex items-center gap-3">
+                                <Layout className="w-5 h-5 text-ios-amber" />
+                                <h3 className="text-lg font-black text-[#1C1C1E]">학습 공간 리스트</h3>
+                            </div>
+                            <button 
+                                onClick={addZone}
+                                className="flex items-center gap-2 px-4 py-2 bg-[#1C1C1E] text-white rounded-lg text-xs font-bold shadow-lg hover:shadow-xl transition-all ios-tap"
+                            >
+                                <Plus className="w-4 h-4" /> 공간 추가
+                            </button>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                            {zones.map(zone => (
+                                <div 
+                                    key={zone.id}
+                                    onClick={() => setSelectedZoneId(zone.id)}
+                                    className={`relative p-5 rounded-2xl border-2 transition-all cursor-pointer group ${
+                                        selectedZoneId === zone.id 
+                                        ? 'bg-ios-indigo/5 border-ios-indigo shadow-md' 
+                                        : 'bg-white border-gray-100 hover:border-gray-200'
+                                    }`}
+                                >
+                                    <div className="flex flex-col gap-1">
+                                        <div className="flex items-start justify-between">
+                                            <span className={`text-[10px] font-black uppercase tracking-widest ${selectedZoneId === zone.id ? 'text-ios-indigo' : 'text-ios-gray'}`}>
+                                                ZONE #{zone.id}
+                                            </span>
+                                            <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                                                <button onClick={(e) => { e.stopPropagation(); renameZone(zone.id, zone.name); }} className="p-1.5 hover:bg-white rounded-md text-ios-gray hover:text-[#1C1C1E] shadow-xs"><Edit className="w-3 h-3" /></button>
+                                                <button onClick={(e) => { e.stopPropagation(); deleteZone(zone.id); }} className="p-1.5 hover:bg-white rounded-md text-ios-gray hover:text-ios-rose shadow-xs"><Trash2 className="w-3 h-3" /></button>
+                                            </div>
+                                        </div>
+                                        <h4 className="text-lg font-black text-[#1C1C1E]">{zone.name}</h4>
+                                        <div className="flex items-center gap-2 mt-2">
+                                            <div className={`w-1.5 h-1.5 rounded-full ${selectedZoneId === zone.id ? 'bg-ios-indigo animate-pulse' : 'bg-gray-300'}`} />
+                                            <span className="text-[11px] font-bold text-ios-gray">
+                                                {selectedZoneId === zone.id ? '현재 선택됨' : '선택하려면 클릭'}
+                                            </span>
+                                        </div>
+                                    </div>
+                                </div>
+                            ))}
+                        </div>
+                        <p className="text-xs font-bold text-ios-gray">· 각 공간의 운영 기간·세션·요일·예외는 왼쪽 메뉴 '학습 일정 → 학습 일정·세션 관리'에서 정하고, '운영 캘린더'에서 한눈에 봅니다.</p>
+                    </section>
+                    )}
+
+                    {selectedZoneId && mode === 'calendar' && (
+                        <section className="space-y-6 animate-fade-in">
+                            <div className="space-y-2">
+                                <div className="flex items-center gap-3">
+                                    <CalendarDays className="w-5 h-5 text-ios-indigo shrink-0" />
+                                    <h3 className="text-lg font-black text-[#1C1C1E] leading-tight">[{zones.find(z => z.id === selectedZoneId)?.name}] 운영 일정</h3>
+                                </div>
+                                <p className="text-xs font-bold text-ios-gray leading-relaxed pl-8">
+                                    날짜별 운영 세션, 휴무일, 세션 조정을 한눈에 봅니다. 날짜를 누르면 '학습 일정·세션 관리'의 날짜별 예외 등록으로 이동합니다.
+                                </p>
+                            </div>
+                            <OperationManager embedded view="calendar" zoneId={selectedZoneId} onPickDate={onPickDate} />
+                        </section>
+                    )}
+
+                    {selectedZoneId && mode === 'schedule' && (
+                        <section className="space-y-6 animate-fade-in">
+                            <div className="space-y-2">
+                                <div className="flex items-center gap-3">
+                                    <CalendarDays className="w-5 h-5 text-ios-indigo shrink-0" />
+                                    <h3 className="text-lg font-black text-[#1C1C1E] leading-tight">[{zones.find(z => z.id === selectedZoneId)?.name}] 학습 일정·세션</h3>
+                                </div>
+                                <p className="text-xs font-bold text-ios-gray leading-relaxed pl-8">
+                                    위에서부터 운영 기간 → 세션 시간과 묶음 → 요일별 운영 세션 → 날짜별 예외 순서로 정합니다. 각 영역의 저장 버튼으로 따로 저장됩니다.
+                                </p>
+                            </div>
+                            <OperationManager
+                                embedded
+                                view="settings"
+                                zoneId={selectedZoneId}
+                                sessionsVersion={sessionsVersion}
+                                pickedDate={pickedDate}
+                                sessionsSlot={sessionEditor}
+                            />
+                        </section>
+                    )}
+
+                    {selectedZoneId && mode === 'finalize' && (
+                        <section className="space-y-6 animate-fade-in">
+                            <AttendanceFinalizeCard key={selectedZoneId} zoneId={selectedZoneId} />
+                        </section>
                     )}
                 </div>
             </div>
 
-            {/* Sticky Bottom Save Bar (세션 관리 화면만) */}
-            {mode === 'sessions' && (
-            <div className="flex-none p-6 border-t border-gray-100 bg-white/80 backdrop-blur-xl z-20">
-                <div className="max-w-4xl mx-auto flex items-center gap-4">
-                    <button 
-                        onClick={handleSave}
-                        disabled={saving}
-                        className={`flex-1 py-5 rounded-2xl font-black text-base flex items-center justify-center gap-3 transition-all ios-tap shadow-lg ${
-                            success 
-                            ? 'bg-ios-emerald text-white' 
-                            : 'bg-[#1C1C1E] text-white hover:bg-gray-800'
-                        }`}
-                    >
-                        {saving ? (
-                            <div className="w-5 h-5 border-2 border-white/20 border-t-white rounded-full animate-spin" />
-                        ) : success ? (
-                            <><CheckCircle2 className="w-5 h-5" /> 모든 설정 저장 완료</>
-                        ) : (
-                            <><Save className="w-5 h-5" /> 변경 사항 안전하게 저장하기</>
-                        )}
-                    </button>
-                    {success && (
-                        <div className="bg-ios-emerald/10 text-ios-emerald px-6 py-5 rounded-2xl font-black text-sm animate-fade-in flex items-center gap-2">
-                            <Check className="w-4 h-4" /> 성공적으로 저장되었습니다.
-                        </div>
-                    )}
-                </div>
-            </div>
-            )}
         </div>
     );
 };

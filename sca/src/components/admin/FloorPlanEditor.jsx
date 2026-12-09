@@ -35,6 +35,7 @@ const FloorPlanEditor = () => {
   //  · 끝에 닿으면 그쪽 가장자리에 화살표 → 누르면 그 방향으로 책상 5개 정도(EXPAND_STEP) 편집 공간이 늘어남
   //  · 늘린 공간에 좌석을 놓으면 배치 범위에 포함되어 계속 유지됨 (빈 채로 두면 다음에 열 때 원래대로)
   const PAN_MARGIN = 80;
+  const SEAT_SIZE = 72;                     // 좌석(책상) 한 칸 크기
   const SEAT_STEP = 80;                     // 책상 1개(72) + 간격
   const EXPAND_STEP = SEAT_STEP * 5;        // 한 번 넓힐 때 책상 5개 정도
   const MIN_ZOOM = 0.2;
@@ -466,6 +467,7 @@ const FloorPlanEditor = () => {
                       seatNumber: baseData.seatNumber || (isStructure ? `STR_${newId.slice(-8)}` : '0')
                     });
                     
+                    if (!isStructure) lockSeatSize(obj);
                     canvas.add(obj);
                     newObjects.push(obj);
                 });
@@ -506,6 +508,7 @@ const FloorPlanEditor = () => {
                           : (baseData.seatNumber || '0') 
                  });
                  
+                 if (!isStructure) lockSeatSize(clonedObj);
                  canvas.add(clonedObj);
                  canvas.setActiveObject(clonedObj);
             }
@@ -805,8 +808,11 @@ const FloorPlanEditor = () => {
  
        // Start of "Bake Scale" Logic
        objectsToUpdate.forEach(obj => {
-          // Apply to BOTH structure and seat
-         if (obj.data) {
+         // 좌석은 크기가 고정(72×72) → 크기 보정을 하지 않음
+         //  (예전에는 드래그할 때마다 테두리 두께만큼 커지고 번호 위치·크기가 바뀌었음)
+         if (obj.data && obj.data.type !== 'structure') {
+             if (obj.scaleX !== 1 || obj.scaleY !== 1) obj.set({ scaleX: 1, scaleY: 1 });
+         } else if (obj.data) {
              // Bake scale into width/height
              const scaledWidth = obj.width * obj.scaleX;
              const scaledHeight = obj.height * obj.scaleY;
@@ -918,6 +924,40 @@ const FloorPlanEditor = () => {
     fabricRef.current.setActiveObject(group);
   };
 
+  // 좌석 한 칸 (불러오기·새로 추가 모두 같은 모양: 72×72, 번호는 좌측 상단 12px)
+  //  · 좌석은 크기를 바꾸지 않음 (크기 조절 잠금) → 드래그해도 크기·번호가 그대로
+  const buildSeatGroup = (label, fill, options) => {
+    const seat = new fabric.Rect({
+      fill,
+      width: SEAT_SIZE,
+      height: SEAT_SIZE,
+      rx: 6, ry: 6,
+      stroke: 'rgba(255,255,255,0.1)',
+      strokeWidth: 2,
+    });
+    const text = new fabric.IText(label, {
+      fontSize: 12,
+      left: 6, top: 6,
+      fill: '#ffffff',
+      fontFamily: '-apple-system, BlinkMacSystemFont, "SF Pro Text", Inter', fontWeight: '900',
+      selectable: false,
+    });
+    const group = new fabric.Group([seat, text], {
+      originX: 'left',
+      originY: 'top',
+      perPixelTargetFind: true,
+      ...options,
+    });
+    return lockSeatSize(group);
+  };
+
+  // 좌석 크기 조절 잠금 (회전 손잡이만 남김) - 붙여넣기한 좌석에도 사용
+  const lockSeatSize = (group) => {
+    group.set({ lockScalingX: true, lockScalingY: true });
+    group.setControlsVisibility({ tl: false, tr: false, bl: false, br: false, ml: false, mr: false, mt: false, mb: false });
+    return group;
+  };
+
   const renderSeat = (seatData) => {
     if (seatData.type === 'structure') {
       const rect = new fabric.Rect({
@@ -962,32 +1002,12 @@ const FloorPlanEditor = () => {
     }
 
     // Standard Seat Rendering
-    const seat = new fabric.Rect({
-      fill: seatData.zone_color || '#5E5CE6',
-      width: 72,
-      height: 72,
-      rx: 6, ry: 6,
-      stroke: 'rgba(255,255,255,0.1)',
-      strokeWidth: 2,
-    });
-
-    const text = new fabric.IText(seatData.display_number || seatData.seat_number, {
-      fontSize: 12,
-      left: 6, top: 6,
-      fill: '#ffffff',
-      fontFamily: '-apple-system, BlinkMacSystemFont, "SF Pro Text", Inter', fontWeight: '900',
-      selectable: false,
-    });
-
-    const group = new fabric.Group([seat, text], {
+    const group = buildSeatGroup(seatData.display_number || seatData.seat_number, seatData.zone_color || '#5E5CE6', {
       left: seatData.pos_x,
       top: seatData.pos_y,
-      originX: 'left',
-      originY: 'top',
       angle: seatData.rotation,
-      perPixelTargetFind: true,
       opacity: seatData.is_disabled ? 0.45 : 1,
-      data: { 
+      data: {
         id: seatData.id, 
         type: 'seat',
         seatNumber: seatData.seat_number, 
@@ -1058,24 +1078,6 @@ const FloorPlanEditor = () => {
     const nextNum = fabricRef.current.getObjects().filter(o => o.data?.type !== 'structure').length + 1;
     const sName = `${nextNum}`;
 
-    const seat = new fabric.Rect({
-      fill: zoneColor,
-      width: 72,
-      height: 72,
-      rx: 6, ry: 6,
-      stroke: 'rgba(255,255,255,0.1)',
-      strokeWidth: 2,
-    });
-
-    const text = new fabric.IText(sName, {
-      fontSize: 18,
-      originX: 'center', originY: 'center',
-      left: 36, top: 36,
-      fill: '#ffffff',
-      fontFamily: '-apple-system, BlinkMacSystemFont, "SF Pro Text", Inter', fontWeight: '900',
-      selectable: false,
-    });
-
     // 지금 보고 있는 화면 가운데에 추가 (다른 좌석과 겹치면 조금씩 옆으로)
     const cv = fabricRef.current;
     const vpt = cv.viewportTransform;
@@ -1088,12 +1090,9 @@ const FloorPlanEditor = () => {
     });
     for (let i = 0; i < 30 && occupiedAt(px, py); i++) px += SEAT_STEP;
 
-    const group = new fabric.Group([seat, text], {
+    const group = buildSeatGroup(sName, zoneColor, {
       left: px, top: py,
-      originX: 'left',
-      originY: 'top',
-      perPixelTargetFind: true,
-      data: { 
+      data: {
         id: crypto.randomUUID(),
         type: 'seat',
         seatNumber: sName, 
@@ -1567,13 +1566,59 @@ const FloorPlanEditor = () => {
     }
   };
 
-  // Position Auto Alignment Logic: Snap dirty objects to nearest clean anchors
+  // 기존 좌석들의 칸 간격(가로·세로)을 구함: 같은 줄에서 바로 옆 좌석까지의 거리 중 가장 흔한 값
+  const seatPitch = (seats, axis) => {
+    const main = axis === 'x' ? 'left' : 'top';
+    const cross = axis === 'x' ? 'top' : 'left';
+    const counts = new Map();
+    seats.forEach(a => {
+      let best = Infinity;
+      seats.forEach(b => {
+        if (a === b || Math.abs(a[cross] - b[cross]) > 10) return;
+        const d = Math.round(b[main] - a[main]);
+        if (d > SEAT_SIZE / 2 && d < best) best = d;
+      });
+      if (best <= SEAT_SIZE * 2) counts.set(best, (counts.get(best) || 0) + 1);
+    });
+    let pitch = SEAT_STEP, top = 0;
+    counts.forEach((n, d) => { if (n > top) { top = n; pitch = d; } });
+    return pitch;
+  };
+
+  // 위치 정렬: 새로 놓거나 옮긴 좌석을 기존 좌석의 줄·칸에 맞춤
+  //  · 기존 좌석과 같은 줄/칸, 또는 바로 옆 칸(기존 좌석 간격과 같은 거리) 중 가장 가까운 곳으로 이동
+  //  · 구조물은 예전처럼 가까운(30px 이내) 줄·칸에만 맞춤
   const alignPositions = () => {
     saveToHistory();
     const objects = fabricRef.current.getObjects();
     const THRESHOLD = 30; // Pixel threshold to consider aligned
 
-    const dirtyObjs = objects.filter(o => o.data?.isDirty);
+    const isSeat = (o) => o.data && o.data.type !== 'structure';
+    const cleanSeats = objects.filter(o => isSeat(o) && !o.data?.isDirty);
+    const dirtySeats = objects.filter(o => isSeat(o) && o.data?.isDirty);
+    if (cleanSeats.length > 0) {
+      const pitchX = seatPitch(cleanSeats, 'x');
+      const pitchY = seatPitch(cleanSeats, 'y');
+      const xs = cleanSeats.map(o => Math.round(o.left));
+      const ys = cleanSeats.map(o => Math.round(o.top));
+      const snap = (v, anchors, pitch) => {
+        let best = v, dist = Infinity;
+        anchors.forEach(a => [a - pitch, a, a + pitch].forEach(c => {
+          const d = Math.abs(v - c);
+          if (d < dist) { dist = d; best = c; }
+        }));
+        return dist <= pitch ? best : v;
+      };
+      dirtySeats.forEach(obj => {
+        const nx = snap(obj.left, xs, pitchX);
+        const ny = snap(obj.top, ys, pitchY);
+        obj.set({ left: nx, top: ny });
+        obj.setCoords();
+        xs.push(nx); ys.push(ny);   // 정렬된 좌석도 다음 좌석의 기준이 됨 (여러 개를 이어 놓을 때)
+      });
+    }
+
+    const dirtyObjs = objects.filter(o => o.data?.isDirty && !(isSeat(o) && cleanSeats.length > 0));
     const cleanObjs = objects.filter(o => !o.data?.isDirty);
 
     // Extract anchor coordinates

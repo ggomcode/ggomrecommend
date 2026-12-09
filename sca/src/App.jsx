@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { Layout, Calendar, User, Settings, LogOut, Search, MapPin, ShieldCheck, Map, Users, RefreshCw, Printer, Box, QrCode, Unplug, CalendarDays, Clock, BarChart3, ChevronDown } from 'lucide-react'
+import { Layout, Calendar, User, Settings, LogOut, Search, MapPin, ShieldCheck, Map, Users, RefreshCw, Printer, Box, QrCode, Unplug, CalendarDays, Clock, BarChart3, ChevronDown, Archive } from 'lucide-react'
 import FloorPlanEditor from './components/admin/FloorPlanEditor'
 import LivePresence from './components/admin/LivePresence'
 import KioskDeviceManager from './components/admin/KioskDeviceManager'
@@ -44,8 +44,11 @@ function App() {
   })
   const [adminSubTab, setAdminSubTab] = useState(() => {
     const saved = sessionStorage.getItem('adminSubTab');
+    if (saved === 'sessions') return 'schedule';   // '세션 관리'는 '학습 일정·세션 관리'로 합쳐짐
     return saved || 'attendance';
   })
+  // 운영 캘린더에서 누른 날짜 → 학습 일정·세션 관리의 날짜별 예외 등록에 넣음 (메뉴로 직접 들어가면 비움)
+  const [pickedScheduleDate, setPickedScheduleDate] = useState(null)
   // 왼쪽 메뉴 묶음 펼침 상태 (모두 접고 펼 수 있음, 메뉴로 이동하면 그 묶음은 자동으로 펼침)
   //  null = 아직 아무것도 안 누름 → 지금 보고 있는 메뉴의 묶음만 펼침
   const [openMenuGroups, setOpenMenuGroups] = useState(() => {
@@ -269,7 +272,7 @@ function App() {
       group: '감독 관리',
       items: [
         { id: 'safety', label: '감독표', icon: ShieldCheck, roles: ['admin', 'teacher'] },
-        { id: 'duty_teachers', label: '감독 교사 명단', icon: Users, roles: ['admin'] },
+        { id: 'duty_teachers', label: '감독 배정 후보', icon: Users, roles: ['admin'] },
         { id: 'duty_assign', label: '감독 배정', icon: CalendarDays, roles: ['admin'] },
         { id: 'duty_register', label: '감독 서명부', icon: Printer, roles: ['admin', 'teacher'] },
       ]
@@ -278,6 +281,7 @@ function App() {
       group: '통계',
       items: [
         { id: 'stats', label: '출결 통계', icon: BarChart3, roles: ['admin'] },
+        { id: 'finalize', label: '출결 확정 기록', icon: Archive, roles: ['admin'] },
       ]
     },
     {
@@ -291,8 +295,8 @@ function App() {
     {
       group: '학습 일정',
       items: [
-        { id: 'schedule', label: '학습 일정 관리', icon: CalendarDays, roles: ['admin'] },
-        { id: 'sessions', label: '세션 관리', icon: Clock, roles: ['admin'] },
+        { id: 'calendar', label: '운영 캘린더', icon: CalendarDays, roles: ['admin'] },
+        { id: 'schedule', label: '학습 일정·세션 관리', icon: Clock, roles: ['admin'] },
       ]
     },
     {
@@ -450,7 +454,7 @@ function App() {
                       {group.items.map((item) => (
                         <button
                           key={item.id}
-                          onClick={() => { setAdminSubTab(item.id); openMenuGroup(group.group) }}
+                          onClick={() => { setAdminSubTab(item.id); setPickedScheduleDate(null); openMenuGroup(group.group) }}
                           className={`w-full flex items-center gap-3.5 px-3 py-3 rounded-apple-md text-[13.5px] font-bold transition-all ios-tap group ${
                             adminSubTab === item.id 
                               ? 'bg-white shadow-xs text-[#1C1C1E]' 
@@ -478,8 +482,9 @@ function App() {
             <div className="flex-1 bg-[#F2F2F7] p-6 overflow-hidden">
               <div className="h-full w-full rounded-2xl overflow-hidden shadow-xs border border-black/5 bg-white">
                 {adminSubTab === 'zones' ? <ZoneManagement key="zones" mode="zones" /> :
-                 adminSubTab === 'schedule' ? <ZoneManagement key="schedule" mode="schedule" /> :
-                 adminSubTab === 'sessions' ? <ZoneManagement key="sessions" mode="sessions" /> :
+                 adminSubTab === 'calendar' ? <ZoneManagement key="calendar" mode="calendar" onPickDate={(date) => { setPickedScheduleDate({ date }); setAdminSubTab('schedule'); }} /> :
+                 adminSubTab === 'schedule' ? <ZoneManagement key="schedule" mode="schedule" pickedDate={pickedScheduleDate} /> :
+                 adminSubTab === 'finalize' ? <ZoneManagement key="finalize" mode="finalize" /> :
                  adminSubTab === 'zone_grades' ? <ZoneGradeManager /> :
                  adminSubTab === 'layout' ? <FloorPlanEditor /> : 
                  adminSubTab === 'attendance' ? <LivePresence /> : 

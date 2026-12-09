@@ -66,7 +66,7 @@ export function makeComparator(teachers, p1, p2) {
 
 /**
  * @param slots    감독 칸 (이미 서명한 칸은 빼고): [{slot_date, zone_id, group_key, group_name, core_start, core_end, semester}]
- * @param teachers 감독 교사 명단
+ * @param teachers 감독 배정 후보
  * @param existing 이미 한(또는 고정된) 감독 횟수: { teacherId: n }
  * @param busyDays 이미 고정된 칸이 있는 날: { 'YYYY-MM-DD': Set(teacherId) }
  */

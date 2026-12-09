@@ -7,7 +7,7 @@ import { getCachedBranding } from '../../lib/branding';
 import { DAYS, parseDutyExcel, downloadDutyTemplate } from '../../lib/dutyExcel';
 
 // ────────────────────────────────────────────────────────────────
-// 감독 교사 명단 (관리자)
+// 감독 배정 후보 (관리자)
 //  · 엑셀 양식 내려받기 → 작성 → 올리기 (미리 보기·주의 사항 확인 후 등록)
 //  · 이후에는 화면에서 직접 수정 (수정·추가·삭제마다 사유 필수, 변경 기록 남음)
 //  · 재직: 빈칸 = 계속 근무, '휴직' = 그 학기 근무 안 함, 2학기 두 칸이 비면 2학기 재직
@@ -232,7 +232,7 @@ export default function DutyTeachers() {
             <div className="p-6 md:p-8 space-y-5 max-w-6xl mx-auto">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
-                        <h2 className="text-2xl font-black text-[#1C1C1E] tracking-tight">감독 교사 명단</h2>
+                        <h2 className="text-2xl font-black text-[#1C1C1E] tracking-tight">감독 배정 후보</h2>
                         <p className="text-sm font-bold text-ios-gray">처음에는 엑셀로 올리고, 이후에는 이 화면에서 사유와 함께 고칩니다.</p>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">

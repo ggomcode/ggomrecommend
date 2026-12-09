@@ -1,7 +1,6 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { supabase } from '../../lib/supabase';
 import TimePickerPopover from '../common/TimePickerPopover';
-import AttendanceFinalizeCard from './AttendanceFinalizeCard';
 
 // 운영 기간의 학기 (지정 안 됐으면 1·2번째 기간 = 1학기, 그 뒤 = 2학기)
 const semesterOf = (q) => q.semester ?? (q.quarter <= 2 ? 1 : 2);
@@ -39,7 +38,18 @@ import { ko } from 'date-fns/locale';
 
 // embedded: '학습 공간/일정' 화면 안에 들어갈 때 (공간 선택은 바깥 화면이 담당, zoneId 로 전달)
 // sessionsVersion: 바깥 화면에서 세션이 추가·삭제·저장되면 증가 → 운영 요일 표 갱신
-const OperationManager = ({ embedded = false, zoneId: zoneIdProp = null, sessionsVersion = 0 }) => {
+// view: 'all'(캘린더+설정) | 'calendar'(운영 캘린더 메뉴) | 'settings'(학습 일정·세션 관리 메뉴)
+// onPickDate: 캘린더에서 날짜를 누르면 호출 (운영 캘린더 → 예외 등록 화면으로 이동)
+// pickedDate: { date } 가 바뀌면 그 날짜를 예외 등록에 넣고 그 영역으로 스크롤
+// sessionsSlot: 'settings' 에서 운영 기간과 요일 설정 사이에 넣을 세션 편집 영역
+const OperationManager = ({
+    embedded = false, zoneId: zoneIdProp = null, sessionsVersion = 0,
+    view = 'all', onPickDate = null, pickedDate = null, sessionsSlot = null,
+}) => {
+    const showCalendar = view !== 'settings';
+    const showSettings = view !== 'calendar';
+    const exceptionRef = useRef(null);
+    const handledPickRef = useRef(null);
     const [currentMonth, setCurrentMonth] = useState(new Date());
     const [zones, setZones] = useState([]);
     const [selectedZoneId, setSelectedZoneId] = useState(null);
@@ -91,7 +101,24 @@ const OperationManager = ({ embedded = false, zoneId: zoneIdProp = null, session
         if (selectedZoneId) {
             fetchData(academicYear, selectedZoneId);
         }
-    }, [academicYear, selectedZoneId, sessionsVersion]);
+    }, [academicYear, selectedZoneId]);
+
+    // 세션이 추가·삭제·저장되면 세션 목록만 다시 읽음 (다른 영역의 저장 전 수정 내용은 유지)
+    useEffect(() => {
+        if (sessionsVersion && selectedZoneId) refreshSessions(selectedZoneId);
+    }, [sessionsVersion]); // eslint-disable-line react-hooks/exhaustive-deps
+
+    const refreshSessions = async (zoneId) => {
+        const { data } = await supabase.from('sessions').select('*').eq('zone_id', zoneId).order('start_time', { ascending: true });
+        const all = data || [];
+        const regular = all.filter(s => !s.one_off_date);
+        const ids = new Set(regular.map(s => s.id));
+        setOneOffs(all.filter(s => s.one_off_date));
+        setSessions(regular);
+        setDefaults(prev => prev.map(d => ({ ...d, active_session_ids: (d.active_session_ids || []).filter(id => ids.has(id)) })));
+        const { data: gData } = await supabase.from('session_groups').select('id, name').eq('zone_id', zoneId);
+        setGroupNames(Object.fromEntries((gData || []).map(g => [g.id, g.name])));
+    };
 
     const fetchData = async (year, zoneId) => {
         setLoading(true);
@@ -446,6 +473,14 @@ const OperationManager = ({ embedded = false, zoneId: zoneIdProp = null, session
         }));
     };
 
+    // 운영 캘린더에서 고른 날짜 → 예외 등록에 넣고 그 영역으로 스크롤
+    useEffect(() => {
+        if (!pickedDate?.date || loading || handledPickRef.current === pickedDate) return;
+        handledPickRef.current = pickedDate;
+        pickDate(pickedDate.date);
+        exceptionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, [pickedDate, loading]); // eslint-disable-line react-hooks/exhaustive-deps
+
     const saveAdjust = async () => {
         const date = newException.date;
         if (!date || !selectedZoneId) return;
@@ -619,13 +654,13 @@ const OperationManager = ({ embedded = false, zoneId: zoneIdProp = null, session
                     const isOperatingDay = !exception && (activeSet.size > 0 || dayOneOffs.length > 0);
                     // 특별 세션을 만든 뒤 요일 기본·세션 시간을 바꿔 겹치게 된 경우 표시
                     const hasClash = !exception && dayOneOffs.some(o => sessions.some(s => activeSet.has(s.id) && isOverlap(s, o)));
-                    const isPicked = newException.date === dateStr;
+                    const isPicked = !onPickDate && showSettings && newException.date === dateStr;
 
                     return (
                         <div
                             key={i}
-                            onClick={() => pickDate(dateStr)}
-                            title="클릭하면 아래 '날짜별 예외 등록'에 이 날짜가 선택됩니다"
+                            onClick={() => (onPickDate ? onPickDate(dateStr) : pickDate(dateStr))}
+                            title={onPickDate ? "클릭하면 '학습 일정·세션 관리'의 날짜별 예외 등록으로 이동합니다" : "클릭하면 아래 '날짜별 예외 등록'에 이 날짜가 선택됩니다"}
                             className={`min-h-[100px] p-2 flex flex-col gap-1 transition-colors border-b border-r border-gray-100 cursor-pointer hover:ring-2 hover:ring-inset hover:ring-ios-indigo/30 ${
                             isPicked ? 'ring-2 ring-inset ring-ios-indigo ' : ''
                         }${
@@ -697,7 +732,7 @@ const OperationManager = ({ embedded = false, zoneId: zoneIdProp = null, session
     return (
         <div className={embedded ? 'flex flex-col gap-6' : 'flex flex-col lg:flex-row gap-6 h-full overflow-hidden p-1'}>
             {/* Left: Calendar View */}
-            <div className={embedded ? 'bg-white rounded-[6px] border border-gray-100 flex flex-col p-6 shadow-xs' : 'flex-1 min-h-0 bg-white rounded-[6px] border border-gray-100 flex flex-col p-6 shadow-xs overflow-hidden'}>
+            {showCalendar && <div className={embedded ? 'bg-white rounded-[6px] border border-gray-100 flex flex-col p-6 shadow-xs' : 'flex-1 min-h-0 bg-white rounded-[6px] border border-gray-100 flex flex-col p-6 shadow-xs overflow-hidden'}>
                 {renderHeader()}
                 
                 {/* Body Row - Single scrollable area for both header and cells */}
@@ -725,14 +760,14 @@ const OperationManager = ({ embedded = false, zoneId: zoneIdProp = null, session
                             <span className="flex items-center gap-1"><i className="w-3 h-3 rounded-sm bg-red-50 border border-red-100 inline-block" />휴무</span>
                             <span className="flex items-center gap-1"><i className="w-3 h-3 rounded-sm bg-amber-200 inline-block" />★ 특별 세션</span>
                             <span className="flex items-center gap-1"><i className="px-1 rounded-full bg-red-500 text-white not-italic text-[8px]">겹침</i>시간 겹침 확인 필요</span>
-                            <span>· 날짜를 누르면 예외 등록에 선택됩니다</span>
+                            <span>· 날짜를 누르면 {onPickDate ? '예외 등록 화면으로 이동합니다' : '예외 등록에 선택됩니다'}</span>
                         </div>
                     </div>
                 </div>
-            </div>
+            </div>}
 
-            {/* Right: Settings Control */}
-            <div className={embedded ? 'grid grid-cols-1 md:grid-cols-2 gap-6 items-start' : 'lg:w-96 shrink-0 flex flex-col gap-6 overflow-y-auto pb-6 pr-2'}>
+            {/* Right: Settings Control (embedded: 운영 기간 → 세션 → 요일 → 날짜별 예외 순서로 한 줄씩) */}
+            {showSettings && <div className={embedded ? 'flex flex-col gap-6' : 'lg:w-96 shrink-0 flex flex-col gap-6 overflow-y-auto pb-6 pr-2'}>
 
                 {/* 1. Academic Year & Quarter Dates */}
                 <div className="bg-white rounded-[6px] border border-gray-100 p-6 shadow-xs">
@@ -835,8 +870,11 @@ const OperationManager = ({ embedded = false, zoneId: zoneIdProp = null, session
                     </div>
                 </div>
 
-                {/* 2. Default Operating Periods */}
-                <div className={`bg-white rounded-[6px] border border-gray-100 p-6 shadow-xs ${embedded ? 'md:col-span-2 order-first' : ''}`}>
+                {/* 2. 세션·세션 묶음 (바깥 화면이 넘겨준 편집 영역) */}
+                {sessionsSlot}
+
+                {/* 3. Default Operating Periods */}
+                <div className="bg-white rounded-[6px] border border-gray-100 p-6 shadow-xs">
                     <div className="flex items-center justify-between mb-6">
                         <div className="flex items-center gap-2">
                             <Clock className="w-4 h-4 text-ios-indigo" />
@@ -884,8 +922,8 @@ const OperationManager = ({ embedded = false, zoneId: zoneIdProp = null, session
                     </div>
                 </div>
 
-                {/* 3. 날짜별 예외: 전체 휴무 / 세션 조정 */}
-                <div className="bg-white rounded-[6px] border border-gray-100 p-6 shadow-xs flex-1">
+                {/* 4. 날짜별 예외: 전체 휴무 / 세션 조정 */}
+                <div ref={exceptionRef} className="bg-white rounded-[6px] border border-gray-100 p-6 shadow-xs flex-1 scroll-mt-6">
                     <div className="flex items-center gap-2 mb-2">
                         <AlertCircle className="w-4 h-4 text-ios-indigo" />
                         <h4 className="text-sm font-black text-[#1C1C1E] uppercase tracking-wider">날짜별 예외 등록</h4>
@@ -921,7 +959,7 @@ const OperationManager = ({ embedded = false, zoneId: zoneIdProp = null, session
                         </div>
 
                         <div className="space-y-1">
-                            <p className="text-[10px] font-black text-ios-gray uppercase tracking-widest px-1">날짜 선택 (위 달력에서 눌러도 됩니다)</p>
+                            <p className="text-[10px] font-black text-ios-gray uppercase tracking-widest px-1">날짜 선택 {showCalendar ? '(위 달력에서 눌러도 됩니다)' : "('운영 캘린더'에서 날짜를 눌러도 됩니다)"}</p>
                             <input 
                                 type="date" 
                                 value={newException.date}
@@ -936,7 +974,7 @@ const OperationManager = ({ embedded = false, zoneId: zoneIdProp = null, session
                                     그날 운영할 세션 ({['일', '월', '화', '수', '목', '금', '토'][parseISO(newException.date).getDay()]}요일 기본값에서 바꿀 것만 체크를 바꾸세요)
                                 </p>
                                 {sessions.length === 0 && (
-                                    <p className="text-[11px] font-bold text-ios-gray px-1 py-2">등록된 세션이 없습니다. '세션 관리'에서 먼저 세션을 만드세요.</p>
+                                    <p className="text-[11px] font-bold text-ios-gray px-1 py-2">등록된 세션이 없습니다. 위 '세션' 영역에서 먼저 세션을 만드세요.</p>
                                 )}
                                 <div className="space-y-1.5">
                                     {sessions.map(s => {
@@ -1105,10 +1143,7 @@ const OperationManager = ({ embedded = false, zoneId: zoneIdProp = null, session
                         </div>
                     </div>
                 </div>
-
-                {/* 4. 출결 확정 기록 */}
-                {embedded && <AttendanceFinalizeCard zoneId={selectedZoneId} />}
-            </div>
+            </div>}
         </div>
     );
 };

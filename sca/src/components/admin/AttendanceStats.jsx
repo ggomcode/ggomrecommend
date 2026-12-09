@@ -343,7 +343,7 @@ export default function AttendanceStats() {
                     <span className="text-xs font-bold text-ios-gray ml-auto">{periodLabel}</span>
                 </div>
 
-                {range.empty && <p className="text-sm font-bold text-amber-700 bg-amber-50 rounded-xl p-3">{year}학년도에 이 학기로 지정된 운영 기간이 없습니다. '학습 일정 관리'에서 운영 기간의 학기를 확인하세요.</p>}
+                {range.empty && <p className="text-sm font-bold text-amber-700 bg-amber-50 rounded-xl p-3">{year}학년도에 이 학기로 지정된 운영 기간이 없습니다. '학습 일정 → 학습 일정·세션 관리'에서 운영 기간의 학기를 확인하세요.</p>}
                 {error && <p className="text-sm font-bold text-red-600 bg-red-50 rounded-xl p-3">불러오지 못했습니다: {error}</p>}
 
                 {/* 요약 */}
