@@ -392,7 +392,7 @@ const CustomLogin = ({ onLoginSuccess }) => {
                                     <input 
                                         required
                                         type="text" 
-                                        placeholder={role === 'teacher' ? "아이디 (ID)" : "이름 (ID)"}
+                                        placeholder={role === 'teacher' ? "아이디 (공용: teacher)" : "이름 (ID)"}
                                         value={formData.name}
                                         onChange={(e) => setFormData({...formData, name: e.target.value})}
                                         autoComplete="off"
@@ -428,6 +428,11 @@ const CustomLogin = ({ onLoginSuccess }) => {
                                         className="w-full bg-gray-50 border border-transparent focus:border-ios-indigo focus:bg-white rounded-2xl pl-12 pr-6 py-4 text-sm font-bold transition-all outline-hidden caret-ios-indigo"
                                     />
                                 </div>
+                                {role === 'teacher' && (
+                                    <p className="text-[11px] font-bold text-ios-gray leading-relaxed px-1">
+                                        선생님은 <b className="text-[#1C1C1E]">공용 교사 계정(teacher)</b>으로 로그인하세요. 본인 ggomsuite 아이디를 기억하시면 그 아이디로 로그인해도 됩니다.
+                                    </p>
+                                )}
                             </div>
 
                             {error && (
