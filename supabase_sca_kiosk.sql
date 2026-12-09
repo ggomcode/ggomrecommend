@@ -2052,6 +2052,152 @@ END;
 $fn$;
 
 
+-- ── 11-9. 감독표 관리 (관리자: 칸별 바꾸기, 이어받기, 명단 연결, 서명 지우기 — 모두 사유와 기록) ──
+CREATE OR REPLACE FUNCTION sca._duty_slot_label(p_date DATE, p_zone_id INTEGER, p_group_name TEXT)
+RETURNS TEXT LANGUAGE sql STABLE SECURITY DEFINER SET search_path = sca, public AS $fn$
+    SELECT to_char(p_date, 'FMMM/FMDD') || ' ' || COALESCE((SELECT z.name FROM sca.zones z WHERE z.id = p_zone_id), '') || ' ' || COALESCE(p_group_name, '');
+$fn$;
+
+-- 한 칸의 감독 교사 바꾸기 (p_teacher_id 가 NULL 이면 배정 비우기)
+CREATE OR REPLACE FUNCTION sca.duty_slot_set(p_date DATE, p_zone_id INTEGER, p_group_key TEXT, p_teacher_id UUID, p_reason TEXT)
+RETURNS UUID LANGUAGE plpgsql SECURITY DEFINER SET search_path = sca, public AS $fn$
+DECLARE
+    a sca.supervision_assignments%ROWTYPE;
+    t sca.duty_teachers%ROWTYPE;
+    w RECORD;
+    v_before JSONB;
+    v_id UUID;
+    v_label TEXT;
+BEGIN
+    IF NOT sca.is_admin() THEN RAISE EXCEPTION '관리자만 바꿀 수 있습니다.'; END IF;
+    IF COALESCE(TRIM(p_reason), '') = '' THEN RAISE EXCEPTION '변경 사유를 입력하세요.'; END IF;
+    IF p_teacher_id IS NOT NULL THEN
+        SELECT * INTO t FROM sca.duty_teachers WHERE id = p_teacher_id;
+        IF NOT FOUND THEN RAISE EXCEPTION '교사를 찾을 수 없습니다.'; END IF;
+    END IF;
+    SELECT * INTO a FROM sca.supervision_assignments x WHERE x.date = p_date AND x.zone_id = p_zone_id AND x.group_key = p_group_key;
+    SELECT * INTO w FROM sca.session_group_windows(p_date, p_zone_id) g WHERE g.group_key = p_group_key;
+    IF a.id IS NULL AND w.group_key IS NULL THEN RAISE EXCEPTION '그날 운영하는 감독 시간이 아닙니다.'; END IF;
+    v_label := sca._duty_slot_label(p_date, p_zone_id, COALESCE(a.group_name, w.group_name));
+
+    IF a.id IS NULL THEN
+        IF p_teacher_id IS NULL THEN RETURN NULL; END IF;
+        INSERT INTO sca.supervision_assignments (date, zone_id, group_key, group_name, slot_start, slot_end,
+            duty_teacher_id, supervisor_name, academic_year, source)
+        VALUES (p_date, p_zone_id, p_group_key, w.group_name, w.core_start, w.core_end,
+            t.id, t.name, t.academic_year, 'manual')
+        RETURNING id INTO v_id;
+    ELSE
+        v_before := to_jsonb(a);
+        v_id := a.id;
+        IF p_teacher_id IS NULL THEN
+            IF a.signature_url IS NOT NULL OR a.signed_at IS NOT NULL THEN
+                UPDATE sca.supervision_assignments SET duty_teacher_id = NULL, supervisor_name = COALESCE(a.signer_name, a.supervisor_name),
+                    source = 'manual', updated_at = NOW() WHERE id = a.id;
+            ELSE
+                DELETE FROM sca.supervision_assignments WHERE id = a.id;
+            END IF;
+        ELSE
+            UPDATE sca.supervision_assignments SET duty_teacher_id = t.id, supervisor_name = t.name,
+                academic_year = COALESCE(academic_year, t.academic_year), source = 'manual', updated_at = NOW()
+            WHERE id = a.id;
+        END IF;
+    END IF;
+
+    INSERT INTO sca.duty_change_log (academic_year, target, target_id, action, summary, detail, reason, changed_by, changed_by_name)
+    VALUES (COALESCE(t.academic_year, a.academic_year, (SELECT p.academic_year FROM sca.period_of_date(p_date) p)),
+            'assignment', v_id,
+            CASE WHEN p_teacher_id IS NULL THEN 'clear' ELSE 'manual' END,
+            v_label || ': ' || COALESCE(a.supervisor_name, '(없음)') || ' → ' || COALESCE(t.name, '(비움)'),
+            jsonb_build_object('before', v_before, 'date', p_date, 'zone_id', p_zone_id, 'group_key', p_group_key, 'teacher_id', p_teacher_id),
+            TRIM(p_reason), auth.uid(), sca._duty_actor_name());
+    RETURN v_id;
+END;
+$fn$;
+
+-- 이어받기: p_from 교사의 p_start 이후 '서명 전' 감독을 모두 p_to 교사에게 넘김
+CREATE OR REPLACE FUNCTION sca.duty_handover(p_from UUID, p_to UUID, p_start DATE, p_reason TEXT)
+RETURNS INTEGER LANGUAGE plpgsql SECURITY DEFINER SET search_path = sca, public AS $fn$
+DECLARE
+    f sca.duty_teachers%ROWTYPE;
+    t sca.duty_teachers%ROWTYPE;
+    v_count INTEGER;
+    v_dates JSONB;
+BEGIN
+    IF NOT sca.is_admin() THEN RAISE EXCEPTION '관리자만 바꿀 수 있습니다.'; END IF;
+    IF COALESCE(TRIM(p_reason), '') = '' THEN RAISE EXCEPTION '변경 사유를 입력하세요.'; END IF;
+    SELECT * INTO f FROM sca.duty_teachers WHERE id = p_from;
+    SELECT * INTO t FROM sca.duty_teachers WHERE id = p_to;
+    IF f.id IS NULL OR t.id IS NULL THEN RAISE EXCEPTION '교사를 찾을 수 없습니다.'; END IF;
+    IF f.id = t.id THEN RAISE EXCEPTION '같은 교사입니다.'; END IF;
+    IF p_start IS NULL THEN RAISE EXCEPTION '시작 날짜를 고르세요.'; END IF;
+
+    WITH u AS (
+        UPDATE sca.supervision_assignments a
+        SET duty_teacher_id = t.id, supervisor_name = t.name, source = 'handover', updated_at = NOW()
+        WHERE a.duty_teacher_id = f.id AND a.date >= p_start
+          AND a.signature_url IS NULL AND a.signed_at IS NULL
+        RETURNING a.date
+    )
+    SELECT count(*), COALESCE(jsonb_agg(u.date ORDER BY u.date), '[]'::jsonb) INTO v_count, v_dates FROM u;
+
+    INSERT INTO sca.duty_change_log (academic_year, target, target_id, action, summary, detail, reason, changed_by, changed_by_name)
+    VALUES (t.academic_year, 'assignment', t.id, 'handover',
+            format('이어받기: %s → %s (%s 이후 %s칸)', f.name, t.name, p_start, v_count),
+            jsonb_build_object('from', f.id, 'from_name', f.name, 'to', t.id, 'to_name', t.name, 'start', p_start, 'dates', v_dates),
+            TRIM(p_reason), auth.uid(), sca._duty_actor_name());
+    RETURN v_count;
+END;
+$fn$;
+
+-- 서명한 사람을 명단의 교사와 연결 (명단에 없는 이름·동명이인으로 서명한 경우). p_teacher_id NULL 이면 연결 해제
+CREATE OR REPLACE FUNCTION sca.duty_link_signer(p_id UUID, p_teacher_id UUID, p_reason TEXT)
+RETURNS VOID LANGUAGE plpgsql SECURITY DEFINER SET search_path = sca, public AS $fn$
+DECLARE a sca.supervision_assignments%ROWTYPE; t sca.duty_teachers%ROWTYPE;
+BEGIN
+    IF NOT sca.is_admin() THEN RAISE EXCEPTION '관리자만 바꿀 수 있습니다.'; END IF;
+    IF COALESCE(TRIM(p_reason), '') = '' THEN RAISE EXCEPTION '변경 사유를 입력하세요.'; END IF;
+    SELECT * INTO a FROM sca.supervision_assignments WHERE id = p_id;
+    IF NOT FOUND THEN RAISE EXCEPTION '감독 칸을 찾을 수 없습니다.'; END IF;
+    IF a.signature_url IS NULL AND a.signed_at IS NULL THEN RAISE EXCEPTION '서명하지 않은 칸입니다.'; END IF;
+    IF p_teacher_id IS NOT NULL THEN
+        SELECT * INTO t FROM sca.duty_teachers WHERE id = p_teacher_id;
+        IF NOT FOUND THEN RAISE EXCEPTION '교사를 찾을 수 없습니다.'; END IF;
+    END IF;
+    UPDATE sca.supervision_assignments SET signer_teacher_id = p_teacher_id, updated_at = NOW() WHERE id = p_id;
+    INSERT INTO sca.duty_change_log (academic_year, target, target_id, action, summary, detail, reason, changed_by, changed_by_name)
+    VALUES (COALESCE(t.academic_year, a.academic_year), 'assignment', p_id, 'link',
+            sca._duty_slot_label(a.date, a.zone_id, a.group_name) || ': 서명자 ''' || COALESCE(a.signer_name, '') || ''' → '
+                || COALESCE(t.name || COALESCE(' (' || t.department || ')', '') || ' 교사로 연결', '연결 해제'),
+            jsonb_build_object('before_teacher_id', a.signer_teacher_id, 'teacher_id', p_teacher_id),
+            TRIM(p_reason), auth.uid(), sca._duty_actor_name());
+END;
+$fn$;
+
+-- 서명 지우기 (잘못 서명한 경우). 배정 없이 서명만으로 생긴 칸이면 칸째 지움. 예전 서명 그림 주소를 돌려줌
+CREATE OR REPLACE FUNCTION sca.duty_sign_clear(p_id UUID, p_reason TEXT)
+RETURNS TEXT LANGUAGE plpgsql SECURITY DEFINER SET search_path = sca, public AS $fn$
+DECLARE a sca.supervision_assignments%ROWTYPE;
+BEGIN
+    IF NOT sca.is_admin() THEN RAISE EXCEPTION '관리자만 지울 수 있습니다.'; END IF;
+    IF COALESCE(TRIM(p_reason), '') = '' THEN RAISE EXCEPTION '사유를 입력하세요.'; END IF;
+    SELECT * INTO a FROM sca.supervision_assignments WHERE id = p_id;
+    IF NOT FOUND THEN RAISE EXCEPTION '감독 칸을 찾을 수 없습니다.'; END IF;
+    IF a.source IN ('kiosk', 'mobile') THEN
+        DELETE FROM sca.supervision_assignments WHERE id = p_id;
+    ELSE
+        UPDATE sca.supervision_assignments SET signer_name = NULL, signer_teacher_id = NULL, signed_at = NULL,
+            signature_url = NULL, updated_at = NOW() WHERE id = p_id;
+    END IF;
+    INSERT INTO sca.duty_change_log (academic_year, target, target_id, action, summary, detail, reason, changed_by, changed_by_name)
+    VALUES (a.academic_year, 'assignment', p_id, 'unsign',
+            sca._duty_slot_label(a.date, a.zone_id, a.group_name) || ': ' || COALESCE(a.signer_name, a.supervisor_name, '') || ' 서명 지움',
+            jsonb_build_object('before', to_jsonb(a)), TRIM(p_reason), auth.uid(), sca._duty_actor_name());
+    RETURN a.signature_url;
+END;
+$fn$;
+
+
 -- ── 12. 함수 실행 권한 ─────────────────────────────────────────────
 GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA sca TO anon, authenticated, service_role;
 -- 내부용 함수는 외부 직접 호출 차단
@@ -2067,6 +2213,7 @@ REVOKE EXECUTE ON FUNCTION sca._strike_list(UUID) FROM anon, authenticated, publ
 REVOKE EXECUTE ON FUNCTION sca.strike_status(UUID) FROM anon, authenticated, public;
 REVOKE EXECUTE ON FUNCTION sca._duty_actor_name() FROM anon, authenticated, public;
 REVOKE EXECUTE ON FUNCTION sca._kiosk_check(UUID, TEXT) FROM anon, authenticated, public;
+REVOKE EXECUTE ON FUNCTION sca._duty_slot_label(DATE, INTEGER, TEXT) FROM anon, authenticated, public;
 REVOKE EXECUTE ON FUNCTION sca._duty_today_data(DATE) FROM anon, authenticated, public;
 REVOKE EXECUTE ON FUNCTION sca._duty_sign(DATE, INTEGER, TEXT, TEXT, TEXT, TEXT) FROM anon, authenticated, public;
 
@@ -2081,7 +2228,7 @@ EXCEPTION WHEN undefined_object THEN
 END $$;
 
 
--- ── 14. 확인용 (결과: 테이블 15개 + 최근 추가한 함수 18개 = 33줄이 보이면 성공) ──
+-- ── 14. 확인용 (결과: 테이블 15개 + 최근 추가한 함수 22개 = 37줄이 보이면 성공) ──
 SELECT '테이블' AS 종류, table_name AS 이름
 FROM information_schema.tables
 WHERE table_schema = 'sca'
@@ -2097,5 +2244,6 @@ WHERE routine_schema = 'sca'
                        'strike_status', 'strike_overview', 'strike_release', 'kiosk_schedule',
                        'duty_teacher_save', 'duty_teacher_delete', 'duty_teachers_import',
                        'duty_slots', 'duty_assign_apply', 'kiosk_duty_today', 'kiosk_duty_sign',
-                       'duty_today', 'duty_sign')
+                       'duty_today', 'duty_sign',
+                       'duty_slot_set', 'duty_handover', 'duty_link_signer', 'duty_sign_clear')
 ORDER BY 1, 2;

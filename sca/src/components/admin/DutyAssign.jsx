@@ -159,7 +159,7 @@ export default function DutyAssign() {
         setBusy(false);
         if (e) return alert(e.message);
         if (dirty) await saveSettings();
-        alert(`${data}칸을 확정했습니다. '안전 관리/감독'에서 감독표를 볼 수 있습니다.`);
+        alert(`${data}칸을 확정했습니다. '감독 관리 → 감독표'에서 볼 수 있습니다.`);
         setPreview(null);
         load();
     };

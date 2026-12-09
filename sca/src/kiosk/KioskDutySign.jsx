@@ -45,7 +45,7 @@ function SignaturePad({ onChange }) {
 }
 
 // creds 가 있으면 키오스크(기기 열쇠), 없으면 교사 휴대폰(로그인) — 화면 흐름은 같음
-export default function KioskDutySign({ creds, onClose }) {
+export default function KioskDutySign({ creds, onClose, initialDate }) {
     const mobile = !creds;
     const [data, setData] = useState(null);
     const [error, setError] = useState('');
@@ -57,7 +57,7 @@ export default function KioskDutySign({ creds, onClose }) {
     const [padKey, setPadKey] = useState(0);
     const [busy, setBusy] = useState(false);
     const [done, setDone] = useState('');
-    const [date, setDate] = useState(localYmd());     // 휴대폰만 날짜 고르기 (키오스크는 오늘만)
+    const [date, setDate] = useState(initialDate && initialDate <= localYmd() ? initialDate : localYmd());     // 휴대폰만 날짜 고르기 (키오스크는 오늘만)
     const todayYmd = localYmd();
     const padWrap = useRef(null);
     const idleRef = useRef(null);
