@@ -269,15 +269,6 @@ function App() {
       ]
     },
     {
-      group: '감독 관리',
-      items: [
-        { id: 'safety', label: '감독표', icon: ShieldCheck, roles: ['admin', 'teacher'] },
-        { id: 'duty_teachers', label: '감독 배정 후보', icon: Users, roles: ['admin'] },
-        { id: 'duty_assign', label: '감독 배정', icon: CalendarDays, roles: ['admin'] },
-        { id: 'duty_register', label: '감독 서명부', icon: Printer, roles: ['admin', 'teacher'] },
-      ]
-    },
-    {
       group: '통계',
       items: [
         { id: 'stats', label: '출결 통계', icon: BarChart3, roles: ['admin'] },
@@ -297,6 +288,15 @@ function App() {
       items: [
         { id: 'calendar', label: '운영 캘린더', icon: CalendarDays, roles: ['admin'] },
         { id: 'schedule', label: '학습 일정·세션 관리', icon: Clock, roles: ['admin'] },
+      ]
+    },
+    {
+      group: '감독 관리',
+      items: [
+        { id: 'safety', label: '감독표', icon: ShieldCheck, roles: ['admin', 'teacher'] },
+        { id: 'duty_teachers', label: '감독 배정 후보', icon: Users, roles: ['admin'] },
+        { id: 'duty_assign', label: '감독 배정', icon: CalendarDays, roles: ['admin'] },
+        { id: 'duty_register', label: '감독 서명부', icon: Printer, roles: ['admin', 'teacher'] },
       ]
     },
     {
