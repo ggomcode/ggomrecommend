@@ -1096,12 +1096,17 @@ BEGIN
     END IF;
 
     -- 구역별 학년 지정 (관리 화면 '구역별 학년 설정': configs.grade_restriction_enabled / sub_zone_grade_restrictions)
-    IF v_grade IS NOT NULL AND COALESCE((SELECT value FROM sca.configs WHERE key = 'grade_restriction_enabled')::TEXT, 'false') = 'true' THEN
+    --   구역 목록이 비어 있으면([]) 아무 학년도 못 쓰는 닫힌 구역, 설정이 없는 구역은 모두 허용
+    IF COALESCE((SELECT value FROM sca.configs WHERE key = 'grade_restriction_enabled')::TEXT, 'false') = 'true' THEN
         v_allowed := (SELECT value FROM sca.configs WHERE key = 'sub_zone_grade_restrictions')
                      -> p.zone_id::TEXT -> COALESCE(s.zone_name, '');
-        IF v_allowed IS NOT NULL AND jsonb_typeof(v_allowed) = 'array' AND jsonb_array_length(v_allowed) > 0
-           AND NOT (v_allowed @> to_jsonb(v_grade) OR v_allowed @> to_jsonb(v_grade::TEXT)) THEN
-            RAISE EXCEPTION '''%'' 구역은 다른 학년 전용 공간입니다. 다른 구역의 좌석을 골라 주세요.', COALESCE(s.zone_name, '');
+        IF v_allowed IS NOT NULL AND jsonb_typeof(v_allowed) = 'array' THEN
+            IF jsonb_array_length(v_allowed) = 0 THEN
+                RAISE EXCEPTION '''%'' 구역은 지금 이용할 수 없습니다. 다른 구역의 좌석을 골라 주세요.', COALESCE(s.zone_name, '');
+            END IF;
+            IF v_grade IS NOT NULL AND NOT (v_allowed @> to_jsonb(v_grade) OR v_allowed @> to_jsonb(v_grade::TEXT)) THEN
+                RAISE EXCEPTION '''%'' 구역은 다른 학년 전용 공간입니다. 다른 구역의 좌석을 골라 주세요.', COALESCE(s.zone_name, '');
+            END IF;
         END IF;
     END IF;
 

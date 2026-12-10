@@ -71,18 +71,33 @@ export default function SeatPickerMobile({ zoneId, grade, selectedId, onSelect, 
     const sections = useMemo(() => [...new Set(seats.map((s) => s.zone_name || '').filter(Boolean))].sort(), [seats]);
     const all = useMemo(() => boundsOf(items), [items]);
 
-    const blockReason = useCallback((s) => {
-        if (s.is_disabled) return `${seatLabel(s)} 좌석은 사용 금지된 좌석입니다${s.disabled_reason ? ` (${s.disabled_reason})` : ''}. 다른 좌석을 골라 주세요.`;
+    // 학년 때문에 못 쓰는 좌석·구역 (흐리게 표시)
+    const gradeBlock = useCallback((s) => {
         if (s.grade_limit && grade && Number(s.grade_limit) !== Number(grade)) return `${s.grade_limit}학년 전용 좌석입니다.`;
-        if (restriction.enabled && grade) {
+        if (restriction.enabled) {
             const allowed = restriction.map[s.zone_name || ''];
-            if (Array.isArray(allowed) && allowed.length > 0 && !allowed.map(Number).includes(Number(grade))) {
+            // 빈 목록 = 아무 학년도 못 쓰는 닫힌 구역
+            if (Array.isArray(allowed) && allowed.length === 0) return `'${s.zone_name}' 구역은 지금 이용할 수 없습니다.`;
+            if (grade && Array.isArray(allowed) && !allowed.map(Number).includes(Number(grade))) {
                 return `'${s.zone_name}' 구역은 ${allowed.map(Number).sort().join(', ')}학년 전용입니다.`;
             }
         }
+        return '';
+    }, [grade, restriction]);
+
+    const blockReason = useCallback((s) => {
+        if (s.is_disabled) return `${seatLabel(s)} 좌석은 사용 금지된 좌석입니다${s.disabled_reason ? ` (${s.disabled_reason})` : ''}. 다른 좌석을 골라 주세요.`;
+        const g = gradeBlock(s);
+        if (g) return g;
         if (occupied.has(s.id)) return '다른 학생이 사용 중인 좌석입니다.';
         return '';
-    }, [grade, restriction, occupied]);
+    }, [gradeBlock, occupied]);
+
+    // 구역 단추: 그 구역 좌석이 모두 학년 때문에 막혔으면 흐리게
+    const sectionClosed = useCallback((name) => {
+        const list = seats.filter((s) => (s.zone_name || '') === name);
+        return list.length > 0 && list.every((s) => gradeBlock(s));
+    }, [seats, gradeBlock]);
 
     const freeCount = seats.filter((s) => !blockReason(s)).length;
 
@@ -149,9 +164,15 @@ export default function SeatPickerMobile({ zoneId, grade, selectedId, onSelect, 
             {/* 구역 선택 + 빈자리 수 */}
             <div className="flex items-center gap-2 px-4 py-2 overflow-x-auto shrink-0">
                 <button onClick={() => chooseSection('')} className={`shrink-0 px-3 py-1.5 rounded-full text-xs font-black ${section === '' ? 'bg-[#1C1C1E] text-white' : 'bg-white text-ios-gray border border-gray-200'}`}>전체</button>
-                {sections.map((name) => (
-                    <button key={name} onClick={() => chooseSection(name)} className={`shrink-0 px-3 py-1.5 rounded-full text-xs font-black ${section === name ? 'bg-[#1C1C1E] text-white' : 'bg-white text-ios-gray border border-gray-200'}`}>{name}구역</button>
-                ))}
+                {sections.map((name) => {
+                    const closed = sectionClosed(name);   // 내 학년은 못 쓰는 구역 → 흐리게
+                    return (
+                        <button key={name} onClick={() => chooseSection(name)}
+                            className={`shrink-0 px-3 py-1.5 rounded-full text-xs font-black ${section === name ? 'bg-[#1C1C1E] text-white' : 'bg-white text-ios-gray border border-gray-200'} ${closed ? 'opacity-40' : ''}`}>
+                            {name}구역{closed ? ' (이용 불가)' : ''}
+                        </button>
+                    );
+                })}
                 <span className="ml-auto shrink-0 text-xs font-black text-ios-emerald">빈자리 {freeCount}석</span>
             </div>
 
@@ -182,6 +203,7 @@ export default function SeatPickerMobile({ zoneId, grade, selectedId, onSelect, 
                             }
 
                             const blocked = blockReason(s);
+                            const faded = !!gradeBlock(s) && s.id !== selectedId;   // 학년 제한·닫힌 구역 → 흐리게
                             const isOccupied = occupied.has(s.id);
                             const isDisabled = !!s.is_disabled;
                             const isSelected = s.id === selectedId;
@@ -197,7 +219,8 @@ export default function SeatPickerMobile({ zoneId, grade, selectedId, onSelect, 
                                         : { background: '#fff', color: '#1C1C1E', borderColor: color };
                             return (
                                 <button key={s.id} type="button" onClick={() => tap(s)}
-                                    style={{ ...base, ...style, borderWidth: Math.max(1, 2 * scale), borderRadius: 10 * scale, fontSize: Math.max(8, 15 * scale) }}
+                                    style={{ ...base, ...style, borderWidth: Math.max(1, 2 * scale), borderRadius: 10 * scale, fontSize: Math.max(8, 15 * scale),
+                                        ...(faded ? { opacity: 0.25, filter: 'grayscale(1)' } : {}) }}
                                     aria-label={isDisabled ? `${seatLabel(s)} 사용 금지` : seatLabel(s)}
                                     className="relative overflow-hidden border-solid font-black flex flex-col items-center justify-center leading-tight">
                                     <span>{seatLabel(s)}</span>
@@ -226,7 +249,7 @@ export default function SeatPickerMobile({ zoneId, grade, selectedId, onSelect, 
             <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 px-4 py-2 text-[11px] font-bold text-ios-gray shrink-0">
                 <span className="flex items-center gap-1"><i className="w-3 h-3 rounded-sm border-2 border-ios-indigo bg-white inline-block" />빈자리</span>
                 <span className="flex items-center gap-1"><i className="w-3 h-3 rounded-sm bg-[#D1D1D6] inline-block" />사용 중</span>
-                <span className="flex items-center gap-1"><i className="w-3 h-3 rounded-sm inline-block" style={{ background: 'repeating-linear-gradient(45deg,#F2F2F7,#F2F2F7 2px,#E5E5EA 2px,#E5E5EA 4px)' }} />이용 불가</span>
+                <span className="flex items-center gap-1"><i className="w-3 h-3 rounded-sm inline-block opacity-25" style={{ background: 'repeating-linear-gradient(45deg,#F2F2F7,#F2F2F7 2px,#AEAEB2 2px,#AEAEB2 4px)' }} />내 학년 이용 불가</span>
                 <span className="flex items-center gap-1">
                     <svg className="w-3 h-3" viewBox="0 0 12 12" aria-hidden="true"><rect x="0.5" y="0.5" width="11" height="11" rx="2" fill="#FFF1F0" stroke="#FFC9C5" /><path d="M3 3l6 6M9 3l-6 6" stroke="#FF3B30" strokeWidth="1.6" strokeLinecap="round" /></svg>
                     사용 금지

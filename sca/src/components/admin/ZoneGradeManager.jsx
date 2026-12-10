@@ -83,9 +83,10 @@ const ZoneGradeManager = () => {
                     if (allowedVal !== null && typeof allowedVal === 'number') {
                         allowedVal = [allowedVal];
                     }
+                    // 저장된 적 없는 구역은 처음에 모든 학년 허용으로 보여 줌 / 빈 배열 = 아무 학년도 못 씀
                     return {
                         name,
-                        allowedGrades: allowedVal || [] // Empty array means NO restriction (everyone allowed) or explicitly handle
+                        allowedGrades: Array.isArray(allowedVal) ? allowedVal.map(Number) : [1, 2, 3]
                     };
                 });
             }
@@ -133,8 +134,9 @@ const ZoneGradeManager = () => {
             const restrictions = {};
             for (const spaceId in subZonesBySpace) {
                 const spaceMap = {};
+                // 모든 구역을 빠짐없이 저장 (빈 배열 = 아무 학년도 못 씀)
                 subZonesBySpace[spaceId].forEach(sz => {
-                    if (sz.allowedGrades.length > 0) spaceMap[sz.name] = sz.allowedGrades;
+                    spaceMap[sz.name] = sz.allowedGrades;
                 });
                 if (Object.keys(spaceMap).length > 0) {
                     restrictions[spaceId] = spaceMap;
@@ -253,7 +255,9 @@ const ZoneGradeManager = () => {
                                                                     </div>
                                                                     <div>
                                                                         <span className="text-sm font-black text-[#1C1C1E]">{sz.name} Zone</span>
-                                                                        <p className="text-[10px] text-ios-gray font-bold italic">허용할 학년을 모두 선택하세요</p>
+                                                                        <p className={`text-[10px] font-bold italic ${sz.allowedGrades.length === 0 ? 'text-ios-rose' : 'text-ios-gray'}`}>
+                                                                            {sz.allowedGrades.length === 0 ? '아무 학년도 이용할 수 없음 (닫힘)' : sz.allowedGrades.length === 3 ? '모든 학년 이용 가능' : `${sz.allowedGrades.join(', ')}학년만 이용 가능`}
+                                                                        </p>
                                                                     </div>
                                                                 </div>
                                                                 <div className="flex items-center gap-2">
@@ -291,8 +295,10 @@ const ZoneGradeManager = () => {
                         <div className="space-y-1">
                             <h5 className="text-[13px] font-black text-ios-indigo">유의사항</h5>
                             <p className="text-[11px] text-ios-indigo/70 font-bold leading-relaxed">
-                                • 아무 학년도 선택하지 않으면 해당 구역은 **모든 학년**이 이용 가능합니다. (제한 없음)<br/>
-                                • 특정 학년만 체크하면, 체크된 학년의 학생만 예약할 수 있습니다.
+                                • 체크한 학년의 학생만 그 구역 좌석을 고를 수 있습니다.<br/>
+                                • 아무 학년도 체크하지 않으면 그 구역은 <b>아무도 이용할 수 없습니다</b>. (닫힌 구역)<br/>
+                                • 새로 생긴 구역은 처음에 모든 학년이 체크되어 있습니다.<br/>
+                                • 위의 '구역별 학년 제한 활성화'가 꺼져 있으면 모든 구역을 모든 학년이 이용합니다.
                             </p>
                         </div>
                     </div>

@@ -65,7 +65,7 @@ function ReasonTimeForm({ timeLabel, date, defaultTime, requireTime, submitLabel
                 <button type="button" onClick={onCancel} className="flex-1 py-3 rounded-xl font-black text-[#1C1C1E] bg-gray-100">취소</button>
                 <button type="button" disabled={busy || !note.trim()}
                     onClick={() => onSubmit({ note: note.trim(), time: edited ? time : null })}
-                    className={`flex-[2] py-3 rounded-xl font-black text-white disabled:opacity-40 ${danger ? 'bg-red-600' : 'bg-[#1C1C1E]'}`}>
+                    className={`flex-2 py-3 rounded-xl font-black text-white disabled:opacity-40 ${danger ? 'bg-red-600' : 'bg-[#1C1C1E]'}`}>
                     {busy ? '처리 중...' : submitLabel}
                 </button>
             </div>
@@ -76,7 +76,7 @@ function ReasonTimeForm({ timeLabel, date, defaultTime, requireTime, submitLabel
 // ── 화면 가운데(휴대폰은 아래) 창 ─────────────────────────────────
 function Sheet({ title, onClose, children }) {
     return (
-        <div className="fixed inset-0 z-[80] bg-black/40 flex items-end md:items-center justify-center" onClick={onClose}>
+        <div className="fixed inset-0 z-80 bg-black/40 flex items-end md:items-center justify-center" onClick={onClose}>
             <div className="w-full md:max-w-md bg-white rounded-t-3xl md:rounded-3xl shadow-2xl p-6 max-h-[90dvh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
                 <div className="flex items-center justify-between mb-4">
                     <h3 className="text-lg font-black text-[#1C1C1E]">{title}</h3>
@@ -150,6 +150,8 @@ function StaffSeatMap({ items, visitBySeat, onSeat }) {
                             style={{ ...base, ...style, borderWidth: Math.max(1, 2 * scale), borderRadius: 8 * scale, fontSize: Math.max(8, 12 * scale) }}
                             className="relative overflow-hidden border-solid font-black flex flex-col items-center justify-center leading-tight hover:ring-2 hover:ring-ios-indigo/40">
                             <span className="opacity-80">{seatLabel(s)}</span>
+                            {/* 사용 중: 학번 / 이름 줄을 나눠 표시 */}
+                            {v && v.student?.username && <span className="truncate max-w-full px-0.5 tabular-nums" style={{ fontSize: Math.max(7, 11 * scale) }}>{v.student.username}</span>}
                             {v && <span className="truncate max-w-full px-0.5" style={{ fontSize: Math.max(8, 13 * scale) }}>{v.student?.full_name || '?'}</span>}
                             {s.is_disabled && <span className="font-bold" style={{ fontSize: Math.max(7, 10 * scale) }}>(사용불가)</span>}
                         </button>
@@ -345,7 +347,7 @@ export default function LivePresence({ mobile = false }) {
     };
 
     return (
-        <div className={`${mobile ? '' : 'bg-white rounded-t-[6px] h-full overflow-y-auto'} animate-spring-up`}>
+        <div className={`${mobile ? '' : 'bg-white rounded-t-md h-full overflow-y-auto'} animate-spring-up`}>
             <div className={`${mobile ? 'p-4' : 'p-6 md:p-8'} space-y-5 max-w-6xl mx-auto`}>
                 {/* 머리 */}
                 <div className="flex flex-wrap items-center justify-between gap-3">
@@ -590,7 +592,7 @@ export default function LivePresence({ mobile = false }) {
 
             {/* 공용 교사 계정: 처리한 교사 확인 (그날 감독 서명 기준) */}
             {gate && (
-                <div className="fixed inset-0 z-[90] bg-black/40 flex items-end md:items-center justify-center" onClick={() => closeGate(undefined)}>
+                <div className="fixed inset-0 z-90 bg-black/40 flex items-end md:items-center justify-center" onClick={() => closeGate(undefined)}>
                     <div className="w-full md:max-w-md bg-white rounded-t-3xl md:rounded-3xl shadow-2xl p-6 space-y-4" onClick={(e) => e.stopPropagation()}>
                         <h3 className="text-lg font-black text-[#1C1C1E]">처리하는 선생님 확인</h3>
                         <p className="text-sm font-bold text-ios-gray">
