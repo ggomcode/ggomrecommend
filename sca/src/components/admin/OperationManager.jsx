@@ -62,7 +62,7 @@ const OperationManager = ({
     const [savingAdjust, setSavingAdjust] = useState(false);
     const [oneOffs, setOneOffs] = useState([]);              // 특별 세션 (그 날짜 하루만, sessions.one_off_date)
     const [groupNames, setGroupNames] = useState({});        // 세션 묶음 id → 이름
-    const [newOneOff, setNewOneOff] = useState({ name: '', start: '21:00:00', end: '22:00:00' });
+    const [newOneOff, setNewOneOff] = useState({ name: '', start: '21:00:00', end: '22:00:00', dutySeparate: false });
     const [savingOneOff, setSavingOneOff] = useState(false);
     const [sessions, setSessions] = useState([]);
     const [loading, setLoading] = useState(true);
@@ -436,11 +436,23 @@ const OperationManager = ({
             p_name: newOneOff.name.trim(),
             p_start: newOneOff.start,
             p_end: newOneOff.end,
-            p_reason: newException.reason || null
+            p_reason: newException.reason || null,
+            p_duty_separate: !!newOneOff.dutySeparate && !!attachInfo(d, newOneOff.start, newOneOff.end)
         });
         setSavingOneOff(false);
         if (error) return alert('특별 세션 등록 실패: ' + error.message);
-        setNewOneOff(prev => ({ ...prev, name: '' }));
+        setNewOneOff(prev => ({ ...prev, name: '', dutySeparate: false }));
+        fetchData(academicYear, selectedZoneId);
+    };
+
+    // 이어 붙은 특별 세션의 감독 방식 바꾸기 (시간만 연장 ↔ 감독 따로)
+    const setOneOffDuty = async (o, separate) => {
+        const msg = separate
+            ? `'${o.name}' 시간의 감독을 따로 정할까요?\n감독표에 이 시간 칸이 따로 생깁니다. ('빈 칸만 채우기'나 [바꾸기]로 배정)`
+            : `'${o.name}' 시간을 기존 묶음 감독이 이어서 맡게 할까요?\n따로 배정해 둔 감독(서명 전)은 지워집니다.`;
+        if (!window.confirm(msg)) return;
+        const { error } = await supabase.rpc('one_off_set_duty_separate', { p_session_id: o.id, p_separate: separate });
+        if (error) return alert(error.message);
         fetchData(academicYear, selectedZoneId);
     };
 
@@ -1017,6 +1029,15 @@ const OperationManager = ({
                                             <span className="flex-1 min-w-0">
                                                 <span className="block text-xs font-black text-[#1C1C1E] truncate">★{o.name} <span className="text-ios-gray font-bold">{fmtTime(o.start_time)} ~ {fmtTime(o.end_time)}</span></span>
                                                 <span className="block text-[10px] font-bold text-amber-800">{attachLabel(attachInfo(o.one_off_date, o.start_time, o.end_time))}</span>
+                                                {attachInfo(o.one_off_date, o.start_time, o.end_time) && (
+                                                    <span className="flex items-center gap-1.5 mt-1 text-[10px] font-black">
+                                                        <span className={o.duty_separate ? 'text-ios-indigo' : 'text-ios-gray'}>
+                                                            감독: {o.duty_separate ? '따로 정함 (감독표에 칸이 따로 생김)' : '기존 묶음 감독이 이어서 맡음'}
+                                                        </span>
+                                                        <button type="button" onClick={() => setOneOffDuty(o, !o.duty_separate)}
+                                                            className="px-1.5 py-0.5 rounded border border-gray-200 text-ios-gray hover:text-[#1C1C1E]">바꾸기</button>
+                                                    </span>
+                                                )}
                                                 {sessions.some(s => effectiveActiveFor(o.one_off_date).has(s.id) && isOverlap(s, o)) && (
                                                     <span className="block text-[10px] font-black text-red-600">⚠ 일반 세션과 시간이 겹칩니다. 겹치는 세션을 끄거나 이 특별 세션을 지우세요.</span>
                                                 )}
@@ -1046,6 +1067,24 @@ const OperationManager = ({
                                             <p className="text-[10px] font-bold text-amber-800 leading-relaxed">
                                                 {attachLabel(attachInfo(newException.date, newOneOff.start, newOneOff.end))}
                                             </p>
+                                        )}
+                                        {/* 묶음에 이어 붙을 때: 감독을 어떻게 할지 (단독 세션은 원래 감독 칸이 따로 생김) */}
+                                        {!newOneOffProblem && attachInfo(newException.date, newOneOff.start, newOneOff.end) && (
+                                            <div className="space-y-1">
+                                                <p className="text-[10px] font-black text-amber-900">이 시간의 감독</p>
+                                                {[
+                                                    [false, '기존 감독이 이어서 맡음', '시간만 늘어남 · 그 묶음에 배정된 선생님이 끝까지 감독'],
+                                                    [true, '감독을 따로 정함', "감독표에 칸이 따로 생김 · '빈 칸만 채우기'나 [바꾸기]로 배정, 또는 '감독 없음'"],
+                                                ].map(([v, t, d]) => (
+                                                    <label key={t} className={`flex items-start gap-2 px-2 py-1.5 rounded-[6px] border cursor-pointer ${!!newOneOff.dutySeparate === v ? 'border-amber-400 bg-white' : 'border-transparent'}`}>
+                                                        <input type="radio" checked={!!newOneOff.dutySeparate === v} onChange={() => setNewOneOff(prev => ({ ...prev, dutySeparate: v }))} className="mt-0.5" />
+                                                        <span>
+                                                            <span className="block text-[11px] font-black text-[#1C1C1E]">{t}</span>
+                                                            <span className="block text-[10px] font-bold text-ios-gray">{d}</span>
+                                                        </span>
+                                                    </label>
+                                                ))}
+                                            </div>
                                         )}
                                         <button
                                             type="button"

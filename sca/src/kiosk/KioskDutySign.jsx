@@ -199,8 +199,14 @@ export default function KioskDutySign({ creds, onClose, initialDate, initialZone
                     return (
                         <div key={key} className="rounded-3xl bg-white border-2 border-gray-100 p-5 space-y-3">
                             <p className="text-lg font-black text-ios-gray">{s.group_name} {hm(s.core_start)}~{hm(s.core_end)}</p>
+                            {s.is_extended && (
+                                <p className="text-sm font-black text-amber-700">★ 특별 세션으로 감독 시간이 늘었습니다 (원래 {hm(s.base_start)}~{hm(s.base_end)})</p>
+                            )}
+                            {s.no_duty && !signed && (
+                                <p className="text-base font-bold text-ios-gray">감독 없이 운영하는 시간입니다{s.no_duty_reason ? ` (${s.no_duty_reason})` : ''}. 감독했다면 '다른 선생님'으로 서명하세요.</p>
+                            )}
                             <div className="flex flex-wrap items-center gap-3">
-                                {s.assigned_name ? (
+                                {s.no_duty && !signed ? null : s.assigned_name ? (
                                     <button onClick={() => setTarget({ slot: s, name: s.assigned_name, typed: false })}
                                         className={`px-6 py-4 rounded-2xl text-2xl font-black border-2 ${signed && s.signer_name === s.assigned_name ? 'border-ios-emerald bg-ios-emerald/5 text-[#1C1C1E]' : 'border-ios-amber bg-ios-amber/5 text-[#1C1C1E]'}`}>
                                         {s.assigned_name} 선생님

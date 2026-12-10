@@ -142,7 +142,7 @@ export default function AttendancePrint() {
                 });
                 setSeats(m);
                 const { data: sup } = await supabase.from('supervision_assignments').select('*').eq('date', date).eq('zone_id', zoneId).order('slot_start', { nullsFirst: true });
-                setSupervisors(sup || []);
+                setSupervisors((sup || []).filter((s) => !s.no_duty || s.signature_url));   // '감독 없음' 칸은 서명란에서 뺌
             }
         } catch (e) {
             setError(e.message || String(e));

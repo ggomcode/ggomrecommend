@@ -78,16 +78,22 @@ export default function DutyRegister() {
         setError('');
         try {
             let q = supabase.from('supervision_assignments')
-                .select('id, date, zone_id, group_key, group_name, slot_start, slot_end, supervisor_name, duty_teacher_id, signer_name, signer_teacher_id, signed_at, signature_url, source')
+                .select('id, date, zone_id, group_key, group_name, slot_start, slot_end, supervisor_name, duty_teacher_id, signer_name, signer_teacher_id, signed_at, signature_url, source, no_duty, no_duty_reason')
                 .gte('date', range.from).lte('date', range.to)
                 .order('date').order('slot_start', { nullsFirst: true });
             if (zoneId !== 'all') q = q.eq('zone_id', Number(zoneId));
-            const [a, t] = await Promise.all([
+            const [a, t, sl] = await Promise.all([
                 q,
                 supabase.from('duty_teachers').select('id, name, department, seq, opt_out').eq('academic_year', schoolYearOf(new Date(`${range.from}T00:00:00`))),
+                supabase.rpc('duty_slots', { p_from: range.from, p_to: range.to }),
             ]);
             if (a.error) throw a.error;
-            setRows(a.data || []);
+            // 배정한 뒤 특별 세션이 이어 붙어 감독 시간이 늘었으면 지금 감독 칸 시간으로 표시 (★)
+            const slotBy = new Map((sl.data || []).map((x) => [`${x.slot_date}|${x.zone_id}|${x.group_key}`, x]));
+            setRows((a.data || []).map((r) => {
+                const x = slotBy.get(`${r.date}|${r.zone_id}|${r.group_key}`);
+                return x ? { ...r, slot_start: x.core_start, slot_end: x.core_end, is_extended: x.is_extended } : r;
+            }));
             setRoster(t.data || []);
         } catch (e) {
             setError(e.message || String(e));
@@ -106,11 +112,13 @@ export default function DutyRegister() {
         const signer = signed ? (r.signer_name || r.supervisor_name || '') : '';
         const label = signed ? signedAtLabel(r.date, r.signed_at) : null;
         const swapped = signed && r.supervisor_name && signer && signer !== r.supervisor_name;
+        const noDuty = !!r.no_duty && !signed;   // 감독 없이 운영하기로 한 칸
         const notes = [];
+        if (noDuty) notes.push(`감독 없음${r.no_duty_reason ? `(${r.no_duty_reason})` : ''}`);
         if (swapped) notes.push('교대');
         if (label?.late) notes.push('사후 서명');
-        if (!signed && r.date < today) notes.push('미서명');
-        return { ...r, signed, signer, label, swapped, notes };
+        if (!signed && !noDuty && r.date < today) notes.push('미서명');
+        return { ...r, signed, signer, label, swapped, notes, noDuty };
     }), [rows, today]);
 
     // 교사별 통계 (감독 횟수 = 실제 서명자 기준)
@@ -143,7 +151,7 @@ export default function DutyRegister() {
                 s.done += 1;
                 if (r.label?.late) s.late += 1;
                 if (A && S !== A && r.source !== 'kiosk' && r.source !== 'mobile') { s.cover += 1; get(A, r.supervisor_name).handed += 1; }
-            } else if (A && r.date < today) {
+            } else if (A && !r.noDuty && r.date < today) {
                 get(A, r.supervisor_name).missing += 1;
             }
         });
@@ -152,10 +160,10 @@ export default function DutyRegister() {
     }, [items, roster, today]);
 
     const totals = useMemo(() => ({
-        slots: items.length,
+        slots: items.filter((r) => !r.noDuty).length,
         signed: items.filter((r) => r.signed).length,
         late: items.filter((r) => r.label?.late).length,
-        missing: items.filter((r) => !r.signed && r.date < today).length,
+        missing: items.filter((r) => !r.signed && !r.noDuty && r.date < today).length,
         swapped: items.filter((r) => r.swapped).length,
     }), [items, today]);
 
@@ -187,7 +195,7 @@ export default function DutyRegister() {
                                 <td>{i + 1}</td>
                                 <td>{dayLabel(r.date)}</td>
                                 {zoneId === 'all' && <td>{zoneName(r.zone_id)}</td>}
-                                <td>{r.group_name || ''}{r.slot_start ? ` ${hm(r.slot_start)}~${hm(r.slot_end)}` : ''}</td>
+                                <td>{r.group_name || ''}{r.slot_start ? ` ${hm(r.slot_start)}~${hm(r.slot_end)}` : ''}{r.is_extended ? ' ★연장' : ''}</td>
                                 <td>{r.supervisor_name || ''}</td>
                                 <td style={{ fontWeight: 700 }}>{r.signer}</td>
                                 <td style={{ height: 30 }}>{r.signature_url && <img src={r.signature_url} alt="서명" style={{ height: 26, maxWidth: '100%', margin: '0 auto' }} />}</td>
@@ -199,7 +207,7 @@ export default function DutyRegister() {
                 </table>
             )}
             <p style={{ fontSize: '8pt', marginTop: 6 }}>
-                ※ 서명 일시: 감독한 날 서명하면 날짜만, 다음 날 이후에 서명(사후 서명)하면 날짜와 시각을 적습니다. / 교대: 배정 교사와 실제 서명한 교사가 다름 / 미서명: 지난 날짜인데 서명이 없음
+                ※ 서명 일시: 감독한 날 서명하면 날짜만, 다음 날 이후에 서명(사후 서명)하면 날짜와 시각을 적습니다. / 교대: 배정 교사와 실제 서명한 교사가 다름 / 미서명: 지난 날짜인데 서명이 없음 / 감독 없음: 감독 없이 운영하기로 한 시간 (감독 칸 수에서 뺌)
             </p>
         </div>
     );

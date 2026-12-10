@@ -39,6 +39,7 @@ export default function DutyAssign() {
     const [settings, setSettings] = useState(DEFAULT_DUTY_SETTINGS);
     const [savedSettings, setSavedSettings] = useState(null);
     const [preset, setPreset] = useState('sem');
+    const [fillOnly, setFillOnly] = useState(false);       // 빈 칸만 채우기 (기존 배정 유지)
     const [range, setRange] = useState({ from: todayStr(), to: todayStr() });
     const [preview, setPreview] = useState(null);
     const [busy, setBusy] = useState(false);
@@ -55,7 +56,7 @@ export default function DutyAssign() {
             supabase.from('session_groups').select('id, name, zone_id, sort_order').order('sort_order'),
             supabase.from('sessions').select('id, name, zone_id, group_id, start_time, one_off_date').order('start_time'),
             supabase.from('duty_teachers').select('*').eq('academic_year', year),
-            supabase.from('supervision_assignments').select('id, date, zone_id, group_key, duty_teacher_id, signer_teacher_id, signature_url, signed_at')
+            supabase.from('supervision_assignments').select('id, date, zone_id, group_key, duty_teacher_id, signer_teacher_id, signature_url, signed_at, no_duty')
                 .not('group_key', 'is', null).gte('date', yearStart).lte('date', yearEnd),
             supabase.from('configs').select('value').eq('key', `duty_settings_${year}`).maybeSingle(),
         ]);
@@ -121,20 +122,25 @@ export default function DutyAssign() {
         const { data, error: e } = await supabase.rpc('duty_slots', { p_from: range.from, p_to: range.to });
         setBusy(false);
         if (e) return alert(e.message);
-        // 감독을 넣을 칸만
-        const wanted = (data || []).filter((sl) => !settings.excludeGroups.includes(`${sl.zone_id}:${sl.group_key}`)
+        const slotKey = (date, zone, group) => `${date}|${zone}|${group}`;
+        // '감독 없음'으로 정한 칸은 배정하지 않음
+        const noDuty = new Set(rows.filter((r) => r.no_duty && !(r.signature_url || r.signed_at)).map((r) => slotKey(r.date, r.zone_id, r.group_key)));
+        // 감독을 넣을 칸만 (묶음에 이어 붙었지만 '감독 따로'로 정한 특별 시간 'x…' 칸은 항상 포함)
+        const wanted = (data || []).filter((sl) => !noDuty.has(slotKey(sl.slot_date, sl.zone_id, sl.group_key))
+            && !settings.excludeGroups.includes(`${sl.zone_id}:${sl.group_key}`)
             && (settings.includeSpecial || !oneOffIds.has(sl.group_key)));
         // 이미 한(또는 할) 감독 = 기간 밖 칸 전부 + 기간 안에서 서명한 칸 (서명했으면 실제 서명자)
+        //  '빈 칸만 채우기'면 기간 안의 서명 전 배정도 그대로 둠
         //  횟수는 '감독한 날 수'로 셈 (하루 여러 칸을 맡아도 1회)
         const existing = {};
         const busyDays = {};
-        const lockedWho = new Map();   // 서명한 칸 → 맡은 교사
+        const lockedWho = new Map();   // 그대로 둘 칸 → 맡은 교사
         const dutyDays = new Set();
-        const slotKey = (date, zone, group) => `${date}|${zone}|${group}`;
         rows.forEach((r) => {
             const signed = !!(r.signature_url || r.signed_at);
             const inRange = r.date >= range.from && r.date <= range.to;
-            if (inRange && !signed) return;   // 다시 배정될 칸
+            if (r.no_duty && !signed) return;
+            if (inRange && !signed && !(fillOnly && r.duty_teacher_id)) return;   // 다시 배정될 칸
             const who = signed ? (r.signer_teacher_id || r.duty_teacher_id) : r.duty_teacher_id;
             if (who && !dutyDays.has(`${who}|${r.date}`)) {
                 dutyDays.add(`${who}|${r.date}`);
@@ -170,14 +176,16 @@ export default function DutyAssign() {
         setPreview({
             ...result,
             assignments: [...result.assignments, ...fixed],
-            slotCount: open.length + fixed.length, fixedCount: fixed.length, lockedCount, range: { ...range },
+            slotCount: open.length + fixed.length, fixedCount: fixed.length, lockedCount, range: { ...range }, fillOnly,
         });
     };
 
     const apply = async () => {
         const reason = window.prompt(
-            `${preview.range.from} ~ ${preview.range.to} 감독을 이대로 확정할까요?\n이 기간의 '서명 전' 감독 칸은 새 배정으로 바뀝니다. (지난 날짜·서명한 칸은 그대로)\n\n사유:`,
-            '자동 배정',
+            preview.fillOnly
+                ? `${preview.range.from} ~ ${preview.range.to} 빈 감독 칸 ${preview.assignments.length}자리를 이대로 채울까요?\n이미 배정된 칸은 그대로 둡니다.\n\n사유:`
+                : `${preview.range.from} ~ ${preview.range.to} 감독을 이대로 확정할까요?\n이 기간의 '서명 전' 감독 칸은 새 배정으로 바뀝니다. (지난 날짜·서명한 칸·감독 없음 칸은 그대로)\n\n사유:`,
+            preview.fillOnly ? '특별 시간 감독 추가' : '자동 배정',
         );
         if (!reason || !reason.trim()) return;
         setBusy(true);
@@ -186,7 +194,7 @@ export default function DutyAssign() {
             date: sl.slot_date, zone_id: sl.zone_id, group_key: sl.group_key, group_name: sl.group_name,
             slot_start: sl.core_start, slot_end: sl.core_end, duty_teacher_id: a.teacher_id, supervisor_name: a.teacher_name,
         })));
-        const { data, error: e } = await supabase.rpc('duty_assign_apply', { p_year: year, p_from: preview.range.from, p_to: preview.range.to, p_rows: payload, p_reason: reason.trim() });
+        const { data, error: e } = await supabase.rpc('duty_assign_apply', { p_year: year, p_from: preview.range.from, p_to: preview.range.to, p_rows: payload, p_reason: reason.trim(), p_fill_only: !!preview.fillOnly });
         setBusy(false);
         if (e) return alert(e.message);
         if (dirty) await saveSettings();
@@ -339,7 +347,19 @@ export default function DutyAssign() {
                         <input type="date" value={range.to} min={range.from} onChange={(e) => { setPreset('custom'); setRange((r) => ({ ...r, to: e.target.value })); setPreview(null); }} className="text-sm font-bold border border-gray-200 rounded-lg px-2 py-1.5" />
                         <button onClick={run} disabled={busy} className="ml-auto flex items-center gap-1.5 px-4 py-2 rounded-xl text-sm font-black text-white bg-ios-indigo disabled:opacity-40"><Wand2 className="w-4 h-4" /> {busy ? '계산 중...' : '미리 배정해 보기'}</button>
                     </div>
-                    <p className="text-[11px] font-bold text-ios-gray">오늘 이전 날짜와 이미 서명한 칸은 바뀌지 않습니다. 명단 {teachers.length}명 · 이 학년도 감독표 {rows.length}칸.</p>
+                    <div className="flex flex-wrap gap-2">
+                        {[
+                            [false, '처음부터 다시 배정', "기간 안의 '서명 전' 칸을 모두 새로 배정합니다. (분기·학기 초)"],
+                            [true, '빈 칸만 채우기', '이미 배정된 칸은 그대로 두고, 배정 없는 칸만 채웁니다. (중간에 특별 시간이 생겼을 때)'],
+                        ].map(([v, t, d]) => (
+                            <button key={t} onClick={() => { setFillOnly(v); setPreview(null); }}
+                                className={`flex-1 min-w-55 text-left px-3 py-2 rounded-xl border ${fillOnly === v ? 'border-ios-indigo bg-ios-indigo/5' : 'border-gray-200'}`}>
+                                <span className="block text-sm font-black text-[#1C1C1E]">{fillOnly === v ? '● ' : '○ '}{t}</span>
+                                <span className="block text-[11px] font-bold text-ios-gray">{d}</span>
+                            </button>
+                        ))}
+                    </div>
+                    <p className="text-[11px] font-bold text-ios-gray">오늘 이전 날짜, 이미 서명한 칸, '감독 없음'으로 정한 칸은 바뀌지 않습니다. 명단 {teachers.length}명 · 이 학년도 감독표 {rows.length}칸.</p>
                 </section>
 
                 {/* 미리 보기 */}
@@ -348,7 +368,8 @@ export default function DutyAssign() {
                         <div className="flex flex-wrap items-center justify-between gap-2">
                             <p className="flex items-center gap-1.5 text-base font-black text-[#1C1C1E]">
                                 <CheckCircle2 className="w-5 h-5 text-ios-emerald" /> {preview.range.from} ~ {preview.range.to} · 감독 자리 {preview.slotCount}개 중 {preview.assignments.length}개 배정, 교사 {preview.eligibleCount ?? 0}명
-                                {preview.lockedCount > 0 && <span className="text-xs text-ios-gray">(서명한 {preview.lockedCount}칸은 그대로)</span>}
+                                {preview.fillOnly && <span className="text-xs text-ios-indigo">· 빈 칸만 채우기</span>}
+                                {preview.lockedCount > 0 && <span className="text-xs text-ios-gray">({preview.fillOnly ? '이미 정해진' : '서명한'} {preview.lockedCount}칸은 그대로)</span>}
                             </p>
                             <button onClick={apply} disabled={busy || !preview.assignments.length} className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-sm font-black text-white bg-[#1C1C1E] disabled:opacity-40"><Save className="w-4 h-4" /> 이대로 확정</button>
                         </div>
@@ -389,7 +410,7 @@ export default function DutyAssign() {
                                                 {list.map((a) => (
                                                     <span key={a.unit_key} className={a.unfilled ? 'text-red-600' : ''}>
                                                         <span className="text-ios-gray">{unitLabel(a)} {hm(a.core_start)}{a.slots?.length > 1 ? `~${hm(a.core_end)}` : ''}</span>{' '}
-                                                        {a.unfilled ? '배정 불가' : <><b className="text-[#1C1C1E]">{a.teacher_name}</b>{a.department ? <span className="text-ios-gray">({a.department})</span> : ''}{a.over_target ? <span className="text-amber-700">*</span> : ''}{a.fixed ? <span className="text-ios-gray">(서명한 교사)</span> : ''}</>}
+                                                        {a.unfilled ? '배정 불가' : <><b className="text-[#1C1C1E]">{a.teacher_name}</b>{a.department ? <span className="text-ios-gray">({a.department})</span> : ''}{a.over_target ? <span className="text-amber-700">*</span> : ''}{a.fixed ? <span className="text-ios-gray">(그날 맡은 교사)</span> : ''}</>}
                                                     </span>
                                                 ))}
                                             </span>

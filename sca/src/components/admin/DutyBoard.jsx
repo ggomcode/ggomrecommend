@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { ChevronLeft, ChevronRight, RefreshCw, UserCog, ArrowRightLeft, PenLine, Link2, Eraser, AlertTriangle, History, X, CheckCircle2 } from 'lucide-react';
+import { ChevronLeft, ChevronRight, RefreshCw, UserCog, ArrowRightLeft, PenLine, Link2, Eraser, AlertTriangle, History, X, CheckCircle2, Ban } from 'lucide-react';
 import { format, startOfMonth, endOfMonth, addMonths, subMonths } from 'date-fns';
 import { ko } from 'date-fns/locale';
 import { supabase } from '../../lib/supabase';
@@ -20,6 +20,7 @@ const hm = (iso) => (iso ? format(new Date(iso), 'HH:mm') : '');
 const dayNum = (s) => Math.round(Date.parse(`${s}T00:00:00Z`) / 86400000);
 const dateLabel = (s) => format(new Date(`${s}T00:00:00`), 'M/d (EEE)', { locale: ko });
 const isSigned = (r) => !!(r?.signature_url || r?.signed_at);
+const isNoDuty = (r) => !!r?.no_duty && !isSigned(r);   // 감독 없이 운영하기로 한 칸
 
 async function fetchAll(build) {
     const out = [];
@@ -83,7 +84,7 @@ export default function DutyBoard() {
             const [s, rows, t, l, c] = await Promise.all([
                 supabase.rpc('duty_slots', { p_from: from, p_to: to }),
                 fetchAll(() => supabase.from('supervision_assignments')
-                    .select('id, date, zone_id, group_key, group_name, slot_start, slot_end, duty_teacher_id, supervisor_name, signer_name, signer_teacher_id, signed_at, signature_url, source')
+                    .select('id, date, zone_id, group_key, group_name, slot_start, slot_end, duty_teacher_id, supervisor_name, signer_name, signer_teacher_id, signed_at, signature_url, source, no_duty, no_duty_reason')
                     .gte('date', yStart).lte('date', yEnd).order('date')),
                 supabase.from('duty_teachers').select('*').eq('academic_year', year).order('seq'),
                 supabase.from('duty_change_log').select('*').eq('target', 'assignment').order('changed_at', { ascending: false }).limit(60),
@@ -113,7 +114,8 @@ export default function DutyBoard() {
         const list = slots.map((s) => {
             const k = `${s.slot_date}|${s.zone_id}|${s.group_key}`;
             used.add(k);
-            return { key: k, date: s.slot_date, zone_id: s.zone_id, group_key: s.group_key, group_name: s.group_name, start: s.core_start, end: s.core_end, semester: s.semester, row: byKey.get(k) || null };
+            return { key: k, date: s.slot_date, zone_id: s.zone_id, group_key: s.group_key, group_name: s.group_name, start: s.core_start, end: s.core_end, semester: s.semester,
+                baseStart: s.base_start, baseEnd: s.base_end, extended: !!s.is_extended, extra: !!s.is_extra, row: byKey.get(k) || null };
         });
         byKey.forEach((r, k) => {
             if (!used.has(k)) list.push({ key: k, date: r.date, zone_id: r.zone_id, group_key: r.group_key, group_name: r.group_name || '(예전 기록)', start: r.slot_start, end: r.slot_end, row: r, orphan: true });
@@ -123,6 +125,10 @@ export default function DutyBoard() {
 
     const outsiders = useMemo(() => yearRows.filter((r) => isSigned(r) && !r.signer_teacher_id), [yearRows]);
 
+    // 미서명·배정 없음은 '감독 없음' 칸을 빼고 셈
+    const isMissing = (x) => x.date < today && !isSigned(x.row) && !isNoDuty(x.row) && !x.orphan;
+    const isEmpty = (x) => !x.row?.supervisor_name && !isNoDuty(x.row) && !isSigned(x.row);
+
     const shown = useMemo(() => {
         if (filter === 'outsider') {
             return outsiders.map((r) => ({ key: r.id, date: r.date, zone_id: r.zone_id, group_key: r.group_key, group_name: r.group_name, start: r.slot_start, end: r.slot_end, row: r }))
@@ -130,16 +136,30 @@ export default function DutyBoard() {
         }
         return items.filter((x) => (zoneId === 'all' || x.zone_id === Number(zoneId))
             && (filter === 'all'
-                || (filter === 'missing' && x.date < today && !isSigned(x.row))
-                || (filter === 'empty' && !x.row?.supervisor_name)));
-    }, [items, outsiders, filter, zoneId, today]);
+                || (filter === 'missing' && isMissing(x))
+                || (filter === 'empty' && isEmpty(x))
+                || (filter === 'noduty' && isNoDuty(x.row))));
+    }, [items, outsiders, filter, zoneId, today]); // eslint-disable-line react-hooks/exhaustive-deps
 
     const counts = useMemo(() => ({
         all: items.length,
-        missing: items.filter((x) => x.date < today && !isSigned(x.row)).length,
-        empty: items.filter((x) => !x.row?.supervisor_name).length,
+        missing: items.filter(isMissing).length,
+        empty: items.filter(isEmpty).length,
+        noduty: items.filter((x) => isNoDuty(x.row)).length,
         outsider: outsiders.length,
-    }), [items, outsiders, today]);
+    }), [items, outsiders, today]); // eslint-disable-line react-hooks/exhaustive-deps
+
+    // 감독 없음 정하기/풀기 (관리자, 사유 필수)
+    const toggleNoDuty = async (x) => {
+        const on = !isNoDuty(x.row);
+        const reason = window.prompt(on
+            ? `${dateLabel(x.date)} ${zoneName(x.zone_id)} · ${x.group_name}\n이 시간을 감독 없이 운영할까요?${x.row?.supervisor_name ? `\n(배정된 ${x.row.supervisor_name} 선생님은 빠집니다)` : ''}\n\n사유:`
+            : `${dateLabel(x.date)} ${x.group_name}\n'감독 없음'을 풀고 다시 '배정 없음' 칸으로 돌릴까요?\n\n사유:`);
+        if (!reason?.trim()) return;
+        const { error: e } = await supabase.rpc('duty_slot_none', { p_date: x.date, p_zone_id: x.zone_id, p_group_key: x.group_key, p_on: on, p_reason: reason.trim() });
+        if (e) return alert(e.message);
+        load();
+    };
 
     // 교사 t 를 date 칸에 넣을 때 경고
     const warningsFor = useCallback((t, date, semester, exceptRowId) => {
@@ -179,6 +199,7 @@ export default function DutyBoard() {
         { id: 'all', t: '전체', n: counts.all },
         { id: 'missing', t: '미서명', n: counts.missing },
         { id: 'empty', t: '배정 없음', n: counts.empty },
+        { id: 'noduty', t: '감독 없음', n: counts.noduty, quiet: true },
         { id: 'outsider', t: '명단 외 서명(올해)', n: counts.outsider },
     ];
 
@@ -211,7 +232,7 @@ export default function DutyBoard() {
                     <div className="flex flex-wrap gap-1 bg-white border border-gray-200 rounded-lg p-0.5 ml-auto">
                         {filters.map((f) => (
                             <button key={f.id} onClick={() => setFilter(f.id)} className={`px-2.5 py-1.5 rounded-md text-xs font-black ${filter === f.id ? 'bg-[#1C1C1E] text-white' : 'text-ios-gray'}`}>
-                                {f.t} <span className={f.id !== 'all' && f.n ? 'text-red-500' : ''}>{f.n}</span>
+                                {f.t} <span className={f.id !== 'all' && !f.quiet && f.n ? 'text-red-500' : ''}>{f.n}</span>
                             </button>
                         ))}
                     </div>
@@ -258,9 +279,12 @@ export default function DutyBoard() {
                                             <div className="w-40 shrink-0">
                                                 <p className="text-sm font-black text-[#1C1C1E]">{zoneName(x.zone_id)} · {x.group_name}</p>
                                                 <p className="text-xs font-bold text-ios-gray">{x.start ? `${hm(x.start)}~${hm(x.end)}` : ''}{x.orphan ? ' · 지금은 운영 안 함' : ''}</p>
+                                                {x.extended && <p className="text-[11px] font-black text-amber-700" title="이어 붙은 특별 세션까지 기존 감독이 맡습니다">★ 시간 연장 (원래 {hm(x.baseStart)}~{hm(x.baseEnd)})</p>}
+                                                {x.extra && <p className="text-[11px] font-black text-ios-indigo">★ 추가 시간 · 감독 따로</p>}
                                             </div>
                                             <div className="w-36 shrink-0">
-                                                {assigned ? <p className="text-sm font-black text-[#1C1C1E]">{assigned}{dept && <span className="text-xs font-bold text-ios-gray ml-1">{dept}</span>}</p>
+                                                {isNoDuty(r) ? <p className="text-sm font-bold text-ios-gray" title={r.no_duty_reason || ''}>감독 없음{r.no_duty_reason ? <span className="block text-[11px]">({r.no_duty_reason})</span> : null}</p>
+                                                    : assigned ? <p className="text-sm font-black text-[#1C1C1E]">{assigned}{dept && <span className="text-xs font-bold text-ios-gray ml-1">{dept}</span>}</p>
                                                     : <p className="text-sm font-bold text-ios-gray">배정 없음</p>}
                                                 {r?.source === 'handover' && <p className="text-[11px] font-bold text-ios-indigo">이어받음</p>}
                                                 {r?.source === 'manual' && <p className="text-[11px] font-bold text-ios-gray">수동 배정</p>}
@@ -276,12 +300,18 @@ export default function DutyBoard() {
                                                         {label?.late && <span className="text-[11px] font-black px-1.5 py-0.5 rounded bg-amber-50 text-amber-700">사후 서명</span>}
                                                         {!r.signer_teacher_id && <span className="text-[11px] font-black px-1.5 py-0.5 rounded bg-red-50 text-red-600">명단 외</span>}
                                                     </>
-                                                ) : x.date < today ? <span className="text-sm font-black text-red-600">미서명</span>
+                                                ) : isNoDuty(r) ? <span className="text-sm font-bold text-ios-gray">-</span>
+                                                : x.date < today ? <span className="text-sm font-black text-red-600">미서명</span>
                                                     : x.date === today ? <span className="text-sm font-bold text-ios-amber">서명 전</span>
                                                         : <span className="text-sm font-bold text-ios-gray">예정</span>}
                                             </div>
                                             <div className="flex flex-wrap gap-1.5">
-                                                {isAdmin && !x.orphan && <button onClick={() => setEditing(x)} className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-black border border-gray-200"><UserCog className="w-3.5 h-3.5" /> 바꾸기</button>}
+                                                {isAdmin && !x.orphan && <button onClick={() => setEditing(x)} className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-black border border-gray-200"><UserCog className="w-3.5 h-3.5" /> {isNoDuty(r) ? '감독 세우기' : '바꾸기'}</button>}
+                                                {isAdmin && !x.orphan && !signed && (
+                                                    <button onClick={() => toggleNoDuty(x)} className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-black border border-gray-200 text-ios-gray">
+                                                        <Ban className="w-3.5 h-3.5" /> {isNoDuty(r) ? '감독 없음 풀기' : '감독 없음'}
+                                                    </button>
+                                                )}
                                                 {!x.orphan && x.date <= today && <button onClick={() => setSigning(x.date)} className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-black border border-ios-amber text-ios-amber"><PenLine className="w-3.5 h-3.5" /> 서명</button>}
                                                 {isAdmin && signed && !r.signer_teacher_id && <button onClick={() => setLinking(r)} className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-black border border-red-200 text-red-600"><Link2 className="w-3.5 h-3.5" /> 명단 연결</button>}
                                                 {isAdmin && signed && <button onClick={() => clearSign(r)} className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-black border border-gray-200 text-ios-gray"><Eraser className="w-3.5 h-3.5" /> 서명 지우기</button>}

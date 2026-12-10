@@ -48,6 +48,9 @@ ALTER TABLE sca.sessions
 --   '학습 일정 관리 → 날짜별 예외 등록 → 세션 조정'에서 sca.add_one_off_session() 으로만 등록
 ALTER TABLE sca.sessions ADD COLUMN IF NOT EXISTS one_off_date DATE;
 ALTER TABLE sca.sessions ADD COLUMN IF NOT EXISTS one_off_reason TEXT;
+-- 묶음 앞뒤에 이어 붙은 특별 세션의 감독: FALSE = 그 묶음 감독이 이어서 맡음(시간만 연장) / TRUE = 감독을 따로 정함
+--  (학생 입·퇴실은 어느 쪽이든 묶음과 한 번에 처리. 단독 특별 세션은 원래 감독 칸이 따로라 이 값과 무관)
+ALTER TABLE sca.sessions ADD COLUMN IF NOT EXISTS duty_separate BOOLEAN NOT NULL DEFAULT FALSE;
 CREATE INDEX IF NOT EXISTS idx_sca_sessions_one_off ON sca.sessions (zone_id, one_off_date) WHERE one_off_date IS NOT NULL;
 
 -- 날짜별 세션 조정 (요일 기본값을 그 날짜에만 덮어씀)
@@ -298,7 +301,10 @@ ALTER TABLE sca.supervision_assignments ADD COLUMN IF NOT EXISTS duty_teacher_id
 ALTER TABLE sca.supervision_assignments ADD COLUMN IF NOT EXISTS signer_name TEXT;
 ALTER TABLE sca.supervision_assignments ADD COLUMN IF NOT EXISTS signer_teacher_id UUID REFERENCES sca.duty_teachers(id) ON DELETE SET NULL;
 ALTER TABLE sca.supervision_assignments ADD COLUMN IF NOT EXISTS signed_at TIMESTAMPTZ;
-ALTER TABLE sca.supervision_assignments ADD COLUMN IF NOT EXISTS source TEXT;   -- auto / manual / handover
+ALTER TABLE sca.supervision_assignments ADD COLUMN IF NOT EXISTS source TEXT;   -- auto / manual / handover / none
+-- 감독 없음: 관리자가 '이 칸은 감독 없이 운영'으로 정함 (배정 없음·미서명으로 세지 않음, 자동 배정이 채우지 않음)
+ALTER TABLE sca.supervision_assignments ADD COLUMN IF NOT EXISTS no_duty BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE sca.supervision_assignments ADD COLUMN IF NOT EXISTS no_duty_reason TEXT;
 CREATE UNIQUE INDEX IF NOT EXISTS uq_sca_supervision_slot
     ON sca.supervision_assignments (date, zone_id, group_key) WHERE group_key IS NOT NULL;
 
@@ -534,8 +540,11 @@ RETURNS BOOLEAN LANGUAGE sql IMMUTABLE AS $$
 $$;
 
 -- 7-4. 특별 세션 등록 (관리자). 그날 운영하는 세션과 1초라도 겹치면 거부 (맞닿는 것은 허용)
+--  p_duty_separate: 묶음 앞뒤에 이어 붙을 때 감독을 따로 정할지 (FALSE = 그 묶음 감독이 이어서 맡음)
+DROP FUNCTION IF EXISTS sca.add_one_off_session(INTEGER, DATE, TEXT, TIME, TIME, TEXT);
 CREATE OR REPLACE FUNCTION sca.add_one_off_session(
-    p_zone_id INTEGER, p_date DATE, p_name TEXT, p_start TIME, p_end TIME, p_reason TEXT DEFAULT NULL
+    p_zone_id INTEGER, p_date DATE, p_name TEXT, p_start TIME, p_end TIME, p_reason TEXT DEFAULT NULL,
+    p_duty_separate BOOLEAN DEFAULT FALSE
 )
 RETURNS INTEGER LANGUAGE plpgsql SECURITY DEFINER SET search_path = sca, public AS $$
 DECLARE
@@ -565,10 +574,28 @@ BEGIN
         RAISE EXCEPTION '그날 운영하는 세션과 시간이 겹칩니다: %', v_conflict;
     END IF;
 
-    INSERT INTO sca.sessions (zone_id, name, start_time, end_time, one_off_date, one_off_reason)
-    VALUES (p_zone_id, TRIM(p_name), p_start, p_end, p_date, NULLIF(TRIM(COALESCE(p_reason, '')), ''))
+    INSERT INTO sca.sessions (zone_id, name, start_time, end_time, one_off_date, one_off_reason, duty_separate)
+    VALUES (p_zone_id, TRIM(p_name), p_start, p_end, p_date, NULLIF(TRIM(COALESCE(p_reason, '')), ''), COALESCE(p_duty_separate, FALSE))
     RETURNING id INTO v_id;
     RETURN v_id;
+END;
+$$;
+
+-- 7-4b. 이어 붙은 특별 세션의 감독 방식 바꾸기 (시간만 연장 ↔ 감독 따로)
+--   '시간만 연장'으로 바꾸면 따로 만든 감독 칸('x' + 세션 id)은 서명 전이면 지움 (서명했으면 기록으로 남김)
+CREATE OR REPLACE FUNCTION sca.one_off_set_duty_separate(p_session_id INTEGER, p_separate BOOLEAN)
+RETURNS VOID LANGUAGE plpgsql SECURITY DEFINER SET search_path = sca, public AS $$
+DECLARE s sca.sessions%ROWTYPE;
+BEGIN
+    IF NOT sca.is_admin() THEN RAISE EXCEPTION '관리자만 바꿀 수 있습니다.'; END IF;
+    SELECT * INTO s FROM sca.sessions WHERE id = p_session_id AND one_off_date IS NOT NULL;
+    IF NOT FOUND THEN RAISE EXCEPTION '특별 세션을 찾을 수 없습니다.'; END IF;
+    UPDATE sca.sessions SET duty_separate = COALESCE(p_separate, FALSE) WHERE id = p_session_id;
+    IF NOT COALESCE(p_separate, FALSE) THEN
+        DELETE FROM sca.supervision_assignments a
+        WHERE a.date = s.one_off_date AND a.zone_id = s.zone_id AND a.group_key = 'x' || s.id
+          AND a.signature_url IS NULL AND a.signed_at IS NULL;
+    END IF;
 END;
 $$;
 
@@ -1901,42 +1928,87 @@ $fn$;
 
 
 -- ── 11-7. 감독 배정 ────────────────────────────────────────────────
--- 기간 안의 감독 칸 (운영하는 날 × 학습 공간 × 세션 묶음). 학기는 운영 기간 기준(방학이면 NULL)
-CREATE OR REPLACE FUNCTION sca.duty_slots(p_from DATE, p_to DATE)
+-- 그날 한 학습 공간의 감독 칸 (내부용, 감독표·자동 배정·서명이 모두 이 기준을 씀)
+--   · 세션 묶음마다 1칸. 묶음 앞뒤에 이어 붙은 특별 세션은
+--       duty_separate = FALSE → 그 묶음 칸의 감독 시간이 늘어남 (is_extended)
+--       duty_separate = TRUE  → 감독 칸을 따로 만듦 (group_key 'x' + 세션 id, is_extra)
+--   · 단독 특별 세션('s' + 세션 id)은 원래 따로 1칸
+--   · duty_start/duty_end: 감독할 시간, base_start/base_end: 원래 묶음 시간(늘어나기 전)
+CREATE OR REPLACE FUNCTION sca._duty_day_slots(p_date DATE, p_zone_id INTEGER)
+RETURNS TABLE (
+    group_key TEXT, group_name TEXT, duty_start TIMESTAMPTZ, duty_end TIMESTAMPTZ,
+    base_start TIMESTAMPTZ, base_end TIMESTAMPTZ, is_extended BOOLEAN, is_extra BOOLEAN, session_ids INTEGER[]
+)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = sca, public AS $fn$
+    WITH w AS (SELECT * FROM sca.session_group_windows(p_date, p_zone_id)),
+    s AS (
+        SELECT w.group_key AS gkey, w.group_name AS gname, w.core_start, w.core_end, se.id AS sid, se.name AS sname,
+               (se.one_off_date IS NOT NULL AND se.duty_separate AND w.group_key <> 's' || se.id::TEXT) AS sep,
+               (p_date + se.start_time) AT TIME ZONE 'Asia/Seoul' AS st,
+               (p_date + se.end_time)   AT TIME ZONE 'Asia/Seoul' AS en
+        FROM w CROSS JOIN LATERAL unnest(w.session_ids) AS u(sid)
+        JOIN sca.sessions se ON se.id = u.sid
+    )
+    SELECT s.gkey, s.gname,
+           MIN(s.st) FILTER (WHERE NOT s.sep), MAX(s.en) FILTER (WHERE NOT s.sep),
+           s.core_start, s.core_end,
+           (MIN(s.st) FILTER (WHERE NOT s.sep) < s.core_start OR MAX(s.en) FILTER (WHERE NOT s.sep) > s.core_end),
+           FALSE,
+           ARRAY_AGG(s.sid ORDER BY s.st) FILTER (WHERE NOT s.sep)
+    FROM s
+    GROUP BY s.gkey, s.gname, s.core_start, s.core_end
+    HAVING COUNT(*) FILTER (WHERE NOT s.sep) > 0
+    UNION ALL
+    SELECT 'x' || s.sid::TEXT, s.sname || ' (' || s.gname || ' 연장)', s.st, s.en, s.st, s.en, FALSE, TRUE, ARRAY[s.sid]
+    FROM s WHERE s.sep
+    ORDER BY 3;
+$fn$;
+
+-- 기간 안의 감독 칸 (운영하는 날 × 학습 공간 × 감독 칸). 학기는 운영 기간 기준(방학이면 NULL)
+--   core_start/core_end = 감독할 시간 (이어 붙은 특별 세션으로 늘어났으면 늘어난 시간)
+DROP FUNCTION IF EXISTS sca.duty_slots(DATE, DATE);
+CREATE FUNCTION sca.duty_slots(p_from DATE, p_to DATE)
 RETURNS TABLE (
     slot_date DATE, zone_id INTEGER, zone_name TEXT, group_key TEXT, group_name TEXT,
-    core_start TIMESTAMPTZ, core_end TIMESTAMPTZ, session_ids INTEGER[], semester SMALLINT
+    core_start TIMESTAMPTZ, core_end TIMESTAMPTZ, session_ids INTEGER[], semester SMALLINT,
+    base_start TIMESTAMPTZ, base_end TIMESTAMPTZ, is_extended BOOLEAN, is_extra BOOLEAN
 )
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = sca, public AS $fn$
 BEGIN
     IF NOT sca.is_staff() THEN RAISE EXCEPTION '교사/관리자만 볼 수 있습니다.'; END IF;
     IF p_to - p_from > 400 THEN RAISE EXCEPTION '한 번에 400일까지만 계산할 수 있습니다.'; END IF;
     RETURN QUERY
-    SELECT d::DATE, z.id, z.name, w.group_key, w.group_name, w.core_start, w.core_end, w.session_ids,
-           (SELECT p.semester FROM sca.period_of_date(d::DATE) p)
+    SELECT d::DATE, z.id, z.name, w.group_key, w.group_name, w.duty_start, w.duty_end, w.session_ids,
+           (SELECT p.semester FROM sca.period_of_date(d::DATE) p),
+           w.base_start, w.base_end, w.is_extended, w.is_extra
     FROM generate_series(p_from, p_to, INTERVAL '1 day') d
     CROSS JOIN sca.zones z
-    CROSS JOIN LATERAL sca.session_group_windows(d::DATE, z.id) w
+    CROSS JOIN LATERAL sca._duty_day_slots(d::DATE, z.id) w
     WHERE z.is_active
-    ORDER BY 1, w.core_start, z.id;
+    ORDER BY 1, w.duty_start, z.id;
 END;
 $fn$;
 
--- 자동 배정 확정: 기간 안의 '서명 전' 칸을 지우고 새 배정으로 채움 (서명한 칸·지난 날짜는 그대로 둠)
+-- 자동 배정 확정
+--   p_fill_only = FALSE: 기간 안의 '서명 전' 칸을 지우고 새 배정으로 채움 (서명한 칸·지난 날짜·감독 없음 칸은 그대로)
+--   p_fill_only = TRUE : 이미 배정된 칸은 그대로 두고 빈 칸만 채움 (분기 중 특별 시간이 생겼을 때)
 --   p_rows: [{date, zone_id, group_key, group_name, slot_start, slot_end, duty_teacher_id, supervisor_name}]
-CREATE OR REPLACE FUNCTION sca.duty_assign_apply(p_year INTEGER, p_from DATE, p_to DATE, p_rows JSONB, p_reason TEXT)
+DROP FUNCTION IF EXISTS sca.duty_assign_apply(INTEGER, DATE, DATE, JSONB, TEXT);
+CREATE OR REPLACE FUNCTION sca.duty_assign_apply(p_year INTEGER, p_from DATE, p_to DATE, p_rows JSONB, p_reason TEXT, p_fill_only BOOLEAN DEFAULT FALSE)
 RETURNS INTEGER LANGUAGE plpgsql SECURITY DEFINER SET search_path = sca, public AS $fn$
-DECLARE v_removed INTEGER; v_count INTEGER;
+DECLARE v_removed INTEGER := 0; v_count INTEGER;
 BEGIN
     IF NOT sca.is_admin() THEN RAISE EXCEPTION '관리자만 확정할 수 있습니다.'; END IF;
     IF COALESCE(TRIM(p_reason), '') = '' THEN RAISE EXCEPTION '사유를 입력하세요.'; END IF;
     IF p_from IS NULL OR p_to IS NULL OR p_to < p_from THEN RAISE EXCEPTION '기간을 확인하세요.'; END IF;
 
-    DELETE FROM sca.supervision_assignments a
-    WHERE a.group_key IS NOT NULL AND a.date BETWEEN p_from AND p_to
-      AND a.signature_url IS NULL AND a.signed_at IS NULL
-      AND a.date >= (NOW() AT TIME ZONE 'Asia/Seoul')::DATE;
-    GET DIAGNOSTICS v_removed = ROW_COUNT;
+    IF NOT COALESCE(p_fill_only, FALSE) THEN
+        DELETE FROM sca.supervision_assignments a
+        WHERE a.group_key IS NOT NULL AND a.date BETWEEN p_from AND p_to
+          AND a.signature_url IS NULL AND a.signed_at IS NULL AND NOT a.no_duty
+          AND a.date >= (NOW() AT TIME ZONE 'Asia/Seoul')::DATE;
+        GET DIAGNOSTICS v_removed = ROW_COUNT;
+    END IF;
 
     INSERT INTO sca.supervision_assignments (date, zone_id, group_key, group_name, slot_start, slot_end,
         duty_teacher_id, supervisor_name, academic_year, source)
@@ -1945,13 +2017,15 @@ BEGIN
     FROM jsonb_to_recordset(p_rows) AS x(date DATE, zone_id INTEGER, group_key TEXT, group_name TEXT,
                                          slot_start TIMESTAMPTZ, slot_end TIMESTAMPTZ, duty_teacher_id UUID, supervisor_name TEXT)
     WHERE x.date BETWEEN p_from AND p_to AND x.date >= (NOW() AT TIME ZONE 'Asia/Seoul')::DATE
-    ON CONFLICT (date, zone_id, group_key) WHERE group_key IS NOT NULL DO NOTHING;   -- 서명한 칸은 건드리지 않음
+    ON CONFLICT (date, zone_id, group_key) WHERE group_key IS NOT NULL DO NOTHING;   -- 이미 있는 칸은 건드리지 않음
     GET DIAGNOSTICS v_count = ROW_COUNT;
 
     INSERT INTO sca.duty_change_log (academic_year, target, action, summary, detail, reason, changed_by, changed_by_name)
     VALUES (p_year, 'assignment', 'auto',
-            format('자동 배정 확정 %s ~ %s (%s칸 배정, 서명 전 %s칸 교체)', p_from, p_to, v_count, v_removed),
-            jsonb_build_object('from', p_from, 'to', p_to, 'count', v_count, 'removed', v_removed),
+            CASE WHEN COALESCE(p_fill_only, FALSE)
+                 THEN format('빈 칸 자동 배정 %s ~ %s (%s칸 배정, 기존 배정 유지)', p_from, p_to, v_count)
+                 ELSE format('자동 배정 확정 %s ~ %s (%s칸 배정, 서명 전 %s칸 교체)', p_from, p_to, v_count, v_removed) END,
+            jsonb_build_object('from', p_from, 'to', p_to, 'count', v_count, 'removed', v_removed, 'fill_only', COALESCE(p_fill_only, FALSE)),
             TRIM(p_reason), auth.uid(), sca._duty_actor_name());
     RETURN v_count;
 END;
@@ -1992,11 +2066,13 @@ BEGIN
             SELECT jsonb_agg(x ORDER BY x->>'core_start', (x->>'zone_id')::INT) FROM (
                 SELECT jsonb_build_object(
                     'zone_id', z.id, 'zone_name', z.name, 'group_key', w.group_key, 'group_name', w.group_name,
-                    'core_start', w.core_start, 'core_end', w.core_end,
-                    'assignment_id', a.id, 'assigned_name', a.supervisor_name,
+                    'core_start', w.duty_start, 'core_end', w.duty_end,
+                    'base_start', w.base_start, 'base_end', w.base_end, 'is_extended', w.is_extended, 'is_extra', w.is_extra,
+                    'no_duty', COALESCE(a.no_duty, FALSE), 'no_duty_reason', a.no_duty_reason,
+                    'assignment_id', a.id, 'assigned_name', NULLIF(a.supervisor_name, ''),
                     'signer_name', a.signer_name, 'signed_at', a.signed_at, 'signature_url', a.signature_url) AS x
                 FROM sca.zones z
-                CROSS JOIN LATERAL sca.session_group_windows(v_today, z.id) w
+                CROSS JOIN LATERAL sca._duty_day_slots(v_today, z.id) w
                 LEFT JOIN sca.supervision_assignments a ON a.date = v_today AND a.zone_id = z.id AND a.group_key = w.group_key
                 WHERE z.is_active
             ) t), '[]'::jsonb),
@@ -2044,7 +2120,7 @@ BEGIN
     IF v_today IS NULL OR v_today > (NOW() AT TIME ZONE 'Asia/Seoul')::DATE THEN RAISE EXCEPTION '앞으로 올 날짜에는 서명할 수 없습니다.'; END IF;
     IF v_name = '' THEN RAISE EXCEPTION '이름을 입력하세요.'; END IF;
     IF COALESCE(p_signature_url, '') = '' THEN RAISE EXCEPTION '서명이 없습니다.'; END IF;
-    SELECT * INTO w FROM sca.session_group_windows(v_today, p_zone_id) g WHERE g.group_key = p_group_key;
+    SELECT * INTO w FROM sca._duty_day_slots(v_today, p_zone_id) g WHERE g.group_key = p_group_key;
     IF NOT FOUND THEN RAISE EXCEPTION '그날 운영하는 감독 시간이 아닙니다.'; END IF;
 
     IF (SELECT count(*) FROM sca.duty_teachers d WHERE d.academic_year = v_year AND d.name = v_name) = 1 THEN
@@ -2056,12 +2132,15 @@ BEGIN
     IF v_id IS NULL THEN
         INSERT INTO sca.supervision_assignments (date, zone_id, group_key, group_name, slot_start, slot_end,
             supervisor_name, academic_year, source, signer_name, signer_teacher_id, signed_at, signature_url)
-        VALUES (v_today, p_zone_id, p_group_key, w.group_name, w.core_start, w.core_end,
+        VALUES (v_today, p_zone_id, p_group_key, w.group_name, w.duty_start, w.duty_end,
             v_name, v_year, p_source, v_name, v_tid, NOW(), p_signature_url)
         RETURNING id INTO v_id;
     ELSE
         UPDATE sca.supervision_assignments
-        SET signer_name = v_name, signer_teacher_id = v_tid, signed_at = NOW(), signature_url = p_signature_url, updated_at = NOW()
+        SET signer_name = v_name, signer_teacher_id = v_tid, signed_at = NOW(), signature_url = p_signature_url,
+            -- 감독 없음 칸에 서명 → 배정 없이 그 자리에서 서명한 칸과 같게 (배정·교대 통계에 넣지 않음)
+            source = CASE WHEN no_duty THEN p_source ELSE source END,
+            no_duty = FALSE, supervisor_name = COALESCE(NULLIF(supervisor_name, ''), v_name), updated_at = NOW()
         WHERE id = v_id;
     END IF;
     RETURN jsonb_build_object('id', v_id, 'old_signature_url', v_old, 'in_roster', v_tid IS NOT NULL);
@@ -2115,7 +2194,7 @@ BEGIN
         IF NOT FOUND THEN RAISE EXCEPTION '교사를 찾을 수 없습니다.'; END IF;
     END IF;
     SELECT * INTO a FROM sca.supervision_assignments x WHERE x.date = p_date AND x.zone_id = p_zone_id AND x.group_key = p_group_key;
-    SELECT * INTO w FROM sca.session_group_windows(p_date, p_zone_id) g WHERE g.group_key = p_group_key;
+    SELECT * INTO w FROM sca._duty_day_slots(p_date, p_zone_id) g WHERE g.group_key = p_group_key;
     IF a.id IS NULL AND w.group_key IS NULL THEN RAISE EXCEPTION '그날 운영하는 감독 시간이 아닙니다.'; END IF;
     v_label := sca._duty_slot_label(p_date, p_zone_id, COALESCE(a.group_name, w.group_name));
 
@@ -2123,14 +2202,16 @@ BEGIN
         IF p_teacher_id IS NULL THEN RETURN NULL; END IF;
         INSERT INTO sca.supervision_assignments (date, zone_id, group_key, group_name, slot_start, slot_end,
             duty_teacher_id, supervisor_name, academic_year, source)
-        VALUES (p_date, p_zone_id, p_group_key, w.group_name, w.core_start, w.core_end,
+        VALUES (p_date, p_zone_id, p_group_key, w.group_name, w.duty_start, w.duty_end,
             t.id, t.name, t.academic_year, 'manual')
         RETURNING id INTO v_id;
     ELSE
         v_before := to_jsonb(a);
         v_id := a.id;
         IF p_teacher_id IS NULL THEN
-            IF a.signature_url IS NOT NULL OR a.signed_at IS NOT NULL THEN
+            IF a.no_duty THEN
+                NULL;   -- 감독 없음 칸은 그대로 (해제는 duty_slot_none)
+            ELSIF a.signature_url IS NOT NULL OR a.signed_at IS NOT NULL THEN
                 UPDATE sca.supervision_assignments SET duty_teacher_id = NULL, supervisor_name = COALESCE(a.signer_name, a.supervisor_name),
                     source = 'manual', updated_at = NOW() WHERE id = a.id;
             ELSE
@@ -2138,7 +2219,9 @@ BEGIN
             END IF;
         ELSE
             UPDATE sca.supervision_assignments SET duty_teacher_id = t.id, supervisor_name = t.name,
-                academic_year = COALESCE(academic_year, t.academic_year), source = 'manual', updated_at = NOW()
+                academic_year = COALESCE(academic_year, t.academic_year), source = 'manual',
+                no_duty = FALSE, no_duty_reason = NULL,
+                slot_start = COALESCE(w.duty_start, slot_start), slot_end = COALESCE(w.duty_end, slot_end), updated_at = NOW()
             WHERE id = a.id;
         END IF;
     END IF;
@@ -2151,6 +2234,55 @@ BEGIN
             jsonb_build_object('before', v_before, 'date', p_date, 'zone_id', p_zone_id, 'group_key', p_group_key, 'teacher_id', p_teacher_id),
             TRIM(p_reason), auth.uid(), sca._duty_actor_name());
     RETURN v_id;
+END;
+$fn$;
+
+-- 감독 없음 표시/해제 (관리자): 이 칸은 감독 없이 운영 → 배정 없음·미서명으로 세지 않고, 자동 배정도 채우지 않음
+--   이미 서명한 칸은 감독 없음으로 바꿀 수 없음 (서명을 먼저 지움)
+CREATE OR REPLACE FUNCTION sca.duty_slot_none(p_date DATE, p_zone_id INTEGER, p_group_key TEXT, p_on BOOLEAN, p_reason TEXT)
+RETURNS UUID LANGUAGE plpgsql SECURITY DEFINER SET search_path = sca, public AS $fn$
+DECLARE
+    a sca.supervision_assignments%ROWTYPE;
+    w RECORD;
+    v_id UUID;
+    v_year INTEGER := (SELECT p.academic_year FROM sca.period_of_date(p_date) p);
+BEGIN
+    IF NOT sca.is_admin() THEN RAISE EXCEPTION '관리자만 바꿀 수 있습니다.'; END IF;
+    IF COALESCE(TRIM(p_reason), '') = '' THEN RAISE EXCEPTION '사유를 입력하세요.'; END IF;
+    SELECT * INTO a FROM sca.supervision_assignments x WHERE x.date = p_date AND x.zone_id = p_zone_id AND x.group_key = p_group_key;
+    SELECT * INTO w FROM sca._duty_day_slots(p_date, p_zone_id) g WHERE g.group_key = p_group_key;
+    IF a.id IS NULL AND w.group_key IS NULL THEN RAISE EXCEPTION '그날 운영하는 감독 시간이 아닙니다.'; END IF;
+
+    IF COALESCE(p_on, FALSE) THEN
+        IF a.signature_url IS NOT NULL OR a.signed_at IS NOT NULL THEN
+            RAISE EXCEPTION '이미 서명한 칸입니다. 감독 없음으로 바꾸려면 서명을 먼저 지우세요.';
+        END IF;
+        IF a.id IS NULL THEN
+            INSERT INTO sca.supervision_assignments (date, zone_id, group_key, group_name, slot_start, slot_end,
+                supervisor_name, academic_year, source, no_duty, no_duty_reason)
+            VALUES (p_date, p_zone_id, p_group_key, w.group_name, w.duty_start, w.duty_end,
+                '', v_year, 'none', TRUE, TRIM(p_reason))
+            RETURNING id INTO v_id;
+        ELSE
+            UPDATE sca.supervision_assignments SET duty_teacher_id = NULL, supervisor_name = '', source = 'none',
+                no_duty = TRUE, no_duty_reason = TRIM(p_reason), updated_at = NOW()
+            WHERE id = a.id;
+            v_id := a.id;
+        END IF;
+    ELSE
+        IF a.id IS NULL OR NOT a.no_duty THEN RETURN a.id; END IF;
+        DELETE FROM sca.supervision_assignments WHERE id = a.id;   -- 다시 '배정 없음' 칸으로
+    END IF;
+
+    INSERT INTO sca.duty_change_log (academic_year, target, target_id, action, summary, detail, reason, changed_by, changed_by_name)
+    VALUES (COALESCE(a.academic_year, v_year), 'assignment', COALESCE(v_id, a.id),
+            CASE WHEN COALESCE(p_on, FALSE) THEN 'none' ELSE 'none_off' END,
+            sca._duty_slot_label(p_date, p_zone_id, COALESCE(a.group_name, w.group_name)) || ': '
+                || CASE WHEN COALESCE(p_on, FALSE) THEN '감독 없음으로 정함' || COALESCE(' (배정: ' || NULLIF(a.supervisor_name, '') || ' → 해제)', '')
+                        ELSE '감독 없음 해제' END,
+            jsonb_build_object('before', to_jsonb(a), 'date', p_date, 'zone_id', p_zone_id, 'group_key', p_group_key),
+            TRIM(p_reason), auth.uid(), sca._duty_actor_name());
+    RETURN COALESCE(v_id, a.id);
 END;
 $fn$;
 
@@ -2391,6 +2523,7 @@ REVOKE EXECUTE ON FUNCTION sca._duty_actor_name() FROM anon, authenticated, publ
 REVOKE EXECUTE ON FUNCTION sca._kiosk_check(UUID, TEXT) FROM anon, authenticated, public;
 REVOKE EXECUTE ON FUNCTION sca._duty_slot_label(DATE, INTEGER, TEXT) FROM anon, authenticated, public;
 REVOKE EXECUTE ON FUNCTION sca._duty_today_data(DATE) FROM anon, authenticated, public;
+REVOKE EXECUTE ON FUNCTION sca._duty_day_slots(DATE, INTEGER) FROM anon, authenticated, public;
 REVOKE EXECUTE ON FUNCTION sca._duty_sign(DATE, INTEGER, TEXT, TEXT, TEXT, TEXT) FROM anon, authenticated, public;
 
 

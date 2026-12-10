@@ -260,7 +260,7 @@ export default function LivePresence({ mobile = false }) {
     //  · 서명 전이면 감독 서명부터 → 서명한 이름으로 처리. 다른 교사가 처리하면 그 교사가 서명(재서명)
     const pickSlot = (slots) => {
         const t = Date.now();
-        const mine = slots.filter((s) => s.zone_id === zoneId).sort((a, b) => String(a.core_start).localeCompare(String(b.core_start)));
+        const mine = slots.filter((s) => s.zone_id === zoneId && !s.no_duty).sort((a, b) => String(a.core_start).localeCompare(String(b.core_start)));
         return [...mine].reverse().find((s) => new Date(s.core_start).getTime() - 130 * 60000 <= t) || mine[0] || null;
     };
     const loadDuty = async () => {
