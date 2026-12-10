@@ -234,8 +234,25 @@ function App() {
     sessionStorage.removeItem('currentUser');
     sessionStorage.removeItem('activeTab');
     sessionStorage.removeItem('adminSubTab');
-    window.location.href = getKioskPath();
+    // replace: 방문 기록에서 관리 화면을 지움 → 키오스크에서 뒤로가기로 (로그아웃된) 관리 화면에 돌아오지 않음
+    window.location.replace(getKioskPath());
   };
+
+  // 뒤로가기로 브라우저가 저장해 둔 화면(bfcache)을 다시 보여 줄 때: 그 사이 로그아웃됐으면 새로 불러옴
+  //  (저장된 화면은 '관리자'로 보이지만 실제 로그인은 끝나 있어 자료가 0건으로 보이는 문제 방지)
+  useEffect(() => {
+    const onShow = (e) => {
+      if (!e.persisted) return;
+      const saved = sessionStorage.getItem('currentUser');
+      if (!saved) { window.location.reload(); return; }
+      let role = '';
+      try { role = JSON.parse(saved)?.role || ''; } catch (err) { /* ignore */ }
+      if (!['admin', 'teacher'].includes(role)) return;   // 학생·학부모는 로그인 세션을 쓰지 않음
+      supabase.auth.getSession().then(({ data: { session } }) => { if (!session) window.location.reload(); });
+    };
+    window.addEventListener('pageshow', onShow);
+    return () => window.removeEventListener('pageshow', onShow);
+  }, []);
 
   // 이 기기의 키오스크 등록 해제 (관리자만) → 일반 관리 화면으로 계속 사용
   const unregisterKioskDevice = async () => {
