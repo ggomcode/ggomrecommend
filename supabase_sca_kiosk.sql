@@ -625,13 +625,17 @@ CREATE TRIGGER trg_sca_override_overlap
     FOR EACH ROW EXECUTE FUNCTION sca.check_override_overlap();
 
 -- 방문의 퇴실 마감 시각 (입실 시각이 속한 묶음들 중 가장 늦은 퇴실 마감)
+--   어떤 경우에도 입실한 날 24:00(다음 날 00:00, 한국 시각)을 넘지 않음
 CREATE OR REPLACE FUNCTION sca.visit_deadline(p_check_in TIMESTAMPTZ, p_zone_id INTEGER)
 RETURNS TIMESTAMPTZ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = sca, public AS $$
-    SELECT COALESCE(
-        (SELECT MAX(w.exit_close)
-         FROM sca.session_group_windows((p_check_in AT TIME ZONE 'Asia/Seoul')::DATE, p_zone_id) w
-         WHERE p_check_in BETWEEN w.entry_open AND w.exit_close),
-        p_check_in + INTERVAL '12 hours'
+    SELECT LEAST(
+        COALESCE(
+            (SELECT MAX(w.exit_close)
+             FROM sca.session_group_windows((p_check_in AT TIME ZONE 'Asia/Seoul')::DATE, p_zone_id) w
+             WHERE p_check_in BETWEEN w.entry_open AND w.exit_close),
+            p_check_in + INTERVAL '12 hours'
+        ),
+        (((p_check_in AT TIME ZONE 'Asia/Seoul')::DATE + 1)::TIMESTAMP) AT TIME ZONE 'Asia/Seoul'
     );
 $$;
 
@@ -648,6 +652,25 @@ BEGIN
       AND NOW() > sca.visit_deadline(v.check_in_at, v.zone_id);
     GET DIAGNOSTICS v_count = ROW_COUNT;
     RETURN v_count;
+END;
+$$;
+
+-- 서버 자동 정리 (키오스크가 꺼져 있어도 동작, 맨 아래 pg_cron 예약으로 10분마다 실행)
+--   ① 퇴실 마감이 지난 '재실 중' 기록 → 퇴실 누락(스트라이크) + 좌석 반환 (늦어도 00:00 기준)
+--   ② 지난 날짜 출결 확정 (밀린 날만)
+CREATE OR REPLACE FUNCTION sca.auto_cleanup()
+RETURNS INTEGER LANGUAGE plpgsql SECURITY DEFINER SET search_path = sca, public AS $$
+DECLARE v_closed INTEGER; z RECORD;
+BEGIN
+    v_closed := sca.close_stale_visits(NULL, NULL);
+    FOR z IN SELECT id FROM sca.zones WHERE is_active LOOP
+        BEGIN
+            PERFORM sca._finalize_pending(z.id, 7);
+        EXCEPTION WHEN OTHERS THEN
+            RAISE WARNING 'sca.auto_cleanup: % 공간 출결 확정 실패: %', z.id, SQLERRM;
+        END;
+    END LOOP;
+    RETURN v_closed;
 END;
 $$;
 
@@ -2520,6 +2543,7 @@ REVOKE EXECUTE ON FUNCTION sca.close_stale_visits(INTEGER, UUID) FROM anon, auth
 REVOKE EXECUTE ON FUNCTION sca._attendance_report(DATE, DATE, INTEGER) FROM anon, authenticated, public;
 REVOKE EXECUTE ON FUNCTION sca.finalize_day(DATE, INTEGER) FROM anon, authenticated, public;
 REVOKE EXECUTE ON FUNCTION sca._finalize_pending(INTEGER, INTEGER) FROM anon, authenticated, public;
+REVOKE EXECUTE ON FUNCTION sca.auto_cleanup() FROM anon, authenticated, public;
 REVOKE EXECUTE ON FUNCTION sca._refinalize_if_done(DATE, INTEGER) FROM anon, authenticated, public;
 REVOKE EXECUTE ON FUNCTION sca._staff_note(TEXT, TEXT, TEXT, TEXT) FROM anon, authenticated, public;
 REVOKE EXECUTE ON FUNCTION sca._strike_list(UUID) FROM anon, authenticated, public;
@@ -2562,6 +2586,25 @@ BEGIN
     BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE sca.kiosk_signals;  EXCEPTION WHEN duplicate_object THEN NULL; END;
 EXCEPTION WHEN undefined_object THEN
     RAISE NOTICE 'supabase_realtime publication 이 없어 건너뜁니다.';
+END $$;
+
+
+-- ── 13-2. 서버 자동 정리 예약 (pg_cron, 10분마다 sca.auto_cleanup) ──────
+--  키오스크가 꺼져 있어도 퇴실 누락 처리(스트라이크)·좌석 반환·출결 확정이 늦어도 00:10 안에 끝남
+--  pg_cron 을 쓸 수 없으면 건너뜀 (Supabase → Database → Extensions 에서 pg_cron 을 켠 뒤 이 파일을 다시 실행)
+DO $$
+BEGIN
+    BEGIN
+        CREATE EXTENSION IF NOT EXISTS pg_cron WITH SCHEMA pg_catalog;   -- Supabase 권장 방식
+    EXCEPTION WHEN OTHERS THEN
+        RAISE NOTICE 'pg_cron 을 켤 수 없어 자동 정리 예약을 건너뜁니다: %', SQLERRM;
+        RETURN;
+    END;
+    PERFORM cron.unschedule(jobid) FROM cron.job WHERE jobname = 'sca-auto-cleanup';
+    PERFORM cron.schedule('sca-auto-cleanup', '*/10 * * * *', 'SELECT sca.auto_cleanup()');
+    RAISE NOTICE '자동 정리 예약 완료: 10분마다 sca.auto_cleanup()';
+EXCEPTION WHEN OTHERS THEN
+    RAISE NOTICE '자동 정리 예약을 건너뜁니다: %', SQLERRM;
 END $$;
 
 
