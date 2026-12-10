@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { Layout, Calendar, User, Settings, LogOut, Search, MapPin, ShieldCheck, Map, Users, RefreshCw, Printer, Box, QrCode, Unplug, CalendarDays, Clock, BarChart3, ChevronDown, Archive } from 'lucide-react'
 import FloorPlanEditor from './components/admin/FloorPlanEditor'
 import LivePresence from './components/admin/LivePresence'
@@ -187,7 +187,35 @@ function App() {
     return () => { cancelled = true; };
   }, [isCheckingStaffSession]);
 
+  // 교사/관리자로 기억된 상태라도 실제 로그인(서버 권한)이 살아 있는지 확인
+  //  · ggomsuite 에서 로그아웃·로그인 만료·다른 계정 로그인 → 화면은 '관리자'인데 서버는 거절하는 문제 방지
+  //  · 화면을 열 때 한 번 + 로그인 상태가 바뀔 때마다 확인, 권한이 없으면 로그인 화면으로
+  const leavingRef = useRef(false);   // 직접 로그아웃·키오스크 복귀 중에는 안내하지 않음
+  const isStaffUser = ['admin', 'teacher'].includes(currentUser?.role);
+  useEffect(() => {
+    if (!isStaffUser) return undefined;
+    leavingRef.current = false;   // 다시 로그인함
+    let cancelled = false;
+    const verify = async (reason) => {
+      const { data: { session } } = await supabase.auth.getSession();
+      const { data: ok } = session ? await supabase.rpc('is_staff') : { data: false };
+      if (cancelled || ok || leavingRef.current) return;
+      setCurrentUser(null);
+      sessionStorage.removeItem('currentUser');
+      alert(reason || (session
+        ? '이 계정은 교사/관리자 권한이 확인되지 않습니다. (ggomsuite 계정의 권한을 확인하세요)\n다시 로그인해 주세요.'
+        : '로그인이 끝났습니다. 다시 로그인해 주세요.'));
+    };
+    verify();
+    const { data: sub } = supabase.auth.onAuthStateChange((event) => {
+      if (event === 'SIGNED_OUT') verify('로그아웃되었습니다. 다시 로그인해 주세요.');
+      else if (event === 'SIGNED_IN' || event === 'USER_UPDATED') verify();
+    });
+    return () => { cancelled = true; sub?.subscription?.unsubscribe(); };
+  }, [isStaffUser]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const handleLogout = async () => {
+    leavingRef.current = true;
     if (['admin', 'teacher'].includes(currentUser?.role)) {
       await logoutStaff();
     }
@@ -201,6 +229,7 @@ function App() {
   // 이 기기가 키오스크 태블릿이면: 관리 화면을 쓰다가 나갈 때 로그아웃 후 QR 화면으로 복귀
   const isKioskDevice = Boolean(getKioskCredentials());
   const returnToKiosk = async () => {
+    leavingRef.current = true;
     await logoutStaff();
     sessionStorage.removeItem('currentUser');
     sessionStorage.removeItem('activeTab');
