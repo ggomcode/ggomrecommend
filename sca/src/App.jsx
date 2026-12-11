@@ -282,7 +282,7 @@ function App() {
 
   if (!currentUser && isCheckingStaffSession) {
     return (
-      <div className="min-h-[100dvh] flex items-center justify-center bg-[#F2F2F7]">
+      <div className="min-h-dvh flex items-center justify-center bg-[#F2F2F7]">
         <div className="w-10 h-10 border-4 border-ios-indigo/20 border-t-ios-indigo rounded-full animate-spin" />
       </div>
     );
@@ -374,7 +374,7 @@ function App() {
   }
 
   return (
-    <div className="flex flex-col h-[100dvh] bg-[#F2F2F7] text-[#1C1C1E] overflow-hidden font-sans selection:bg-ios-indigo/10">
+    <div className="flex flex-col h-dvh bg-[#F2F2F7] text-[#1C1C1E] overflow-hidden font-sans selection:bg-ios-indigo/10">
       {/* Top Header - Unified Glass Material */}
       <header className="glass-header px-4 py-2.5 lg:px-8 flex items-center justify-between shadow-xs">
         <div className="flex items-center gap-6">
