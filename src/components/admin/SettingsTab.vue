@@ -1134,7 +1134,7 @@
 
               <!-- 🔑 학교 관리자 Secret 접속경로 (비밀번호 없는 임시 게스트 열람) -->
               <div
-                v-if="m.id !== 'sca'"
+                v-if="m.id !== 'sca' && m.id !== 'kcue_result'"
                 class="mt-3 p-3 rounded-xl border transition-all"
                 :class="m.secretAccessEnabled
                   ? (isSecretExpired(m) 
@@ -1668,7 +1668,8 @@ import {
   BarChart3,
   GripVertical,
   Grid,
-  Coffee
+  Coffee,
+  Trophy
 } from 'lucide-vue-next'
 
 const auth = useAuthStore()
@@ -2389,7 +2390,8 @@ const iconMap = {
   junior_college: School,
   rollbook: BookOpen,
   stat: BarChart3,
-  sca: Coffee
+  sca: Coffee,
+  kcue_result: Trophy
 }
 
 function getModuleThemeClasses(m) {
@@ -2408,6 +2410,8 @@ function getModuleThemeClasses(m) {
       return { iconBox: 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300', categoryBadge: 'bg-slate-100 text-slate-700' }
     case 'sca':
       return { iconBox: 'bg-amber-50 text-amber-600 dark:bg-amber-900/30 dark:text-amber-400', categoryBadge: 'bg-amber-50 text-amber-700' }
+    case 'kcue_result':
+      return { iconBox: 'bg-rose-50 text-rose-600 dark:bg-rose-900/30 dark:text-rose-400', categoryBadge: 'bg-rose-50 text-rose-700' }
     default:
       return { iconBox: 'bg-slate-100 text-slate-700', categoryBadge: 'bg-slate-100 text-slate-700' }
   }

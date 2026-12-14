@@ -10,7 +10,8 @@ import {
   MODULE_ROUTE_MAP,
   verifySecretAccessToken,
   CODE_TO_MODULE_MAP,
-  fetchSealedStatSheetPassword
+  fetchSealedStatSheetPassword,
+  fetchSuiteModules
 } from '../api/suiteModulesApi.js'
 
 const routes = [
@@ -102,6 +103,16 @@ const routes = [
   {
     path: '/stat-simple',
     component: () => import('../views/StatSimpleView.vue'),
+    meta: { requiresTeacherOrAdmin: true },
+  },
+  {
+    path: '/kcue-result',
+    component: () => import('../views/KcueResultStudentView.vue'),
+    meta: { requiresStudent: true },
+  },
+  {
+    path: '/kcue-result-manage',
+    component: () => import('../views/KcueResultManageView.vue'),
     meta: { requiresTeacherOrAdmin: true },
   },
 {
@@ -234,7 +245,7 @@ router.beforeEach(async to => {
   }
 
   // Teacher 권한 격리: teacher는 출석관리(/rollbook) 및 포털(/select-system)만 접근 가능
-  if (auth.isTeacher && to.path !== '/rollbook' && to.path !== '/stat' && to.path !== '/select-system' && to.path !== '/login') {
+  if (auth.isTeacher && to.path !== '/rollbook' && to.path !== '/stat' && to.path !== '/kcue-result-manage' && to.path !== '/select-system' && to.path !== '/login') {
     return '/select-system'
   }
 
@@ -260,6 +271,13 @@ router.beforeEach(async to => {
     if (to.path === '/exam-intent' && auth.isStudent && !auth.isEnrolled) {
       return '/select-system'
     }
+  }
+
+  // 대입 합불 입력: 관리자 환경설정에서 대문이 꺼져 있으면 진입 차단 (실제 권한 검사는 서버 함수가 수행)
+  if (to.path === '/kcue-result' || to.path === '/kcue-result-manage') {
+    const mods = await fetchSuiteModules()
+    const kr = mods.find(m => m.id === 'kcue_result')
+    if (!kr || kr.isEnabled === false || kr.isEnabled === 'false') return '/select-system'
   }
 
   const routeModuleId = getModuleIdByPath(to.path)

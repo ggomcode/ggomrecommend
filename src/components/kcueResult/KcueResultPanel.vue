@@ -1,0 +1,503 @@
+<template>
+  <div class="space-y-4">
+    <!-- 1. 4년제 / 전문대 선택 -->
+    <div class="grid grid-cols-2 gap-2 p-1 bg-slate-100 rounded-2xl">
+      <button
+        v-for="t in typeTabs"
+        :key="t.key"
+        type="button"
+        @click="selectType(t.key)"
+        :class="[
+          'py-3 rounded-xl text-sm font-bold transition-all cursor-pointer',
+          kind === t.key ? 'bg-white text-indigo-700 shadow-sm' : 'text-slate-500'
+        ]"
+      >
+        <div>{{ t.label }}</div>
+        <div class="text-[11px] font-semibold mt-0.5" :class="kind === t.key ? 'text-indigo-500' : 'text-slate-400'">
+          {{ t.total }}건 · 입력 {{ t.done }}건
+        </div>
+      </button>
+    </div>
+
+    <!-- 2. 대학 + 전형 한 줄 드롭다운 -->
+    <div v-if="kindApps.length > 0">
+      <label class="block text-xs font-bold text-slate-600 mb-1.5">지원한 대학 · 전형 선택</label>
+      <select
+        v-model="selectedKey"
+        @change="onSelect"
+        class="w-full px-3 py-3 rounded-xl border border-slate-300 bg-white text-sm font-medium focus:outline-none focus:ring-2 focus:ring-indigo-500"
+      >
+        <option value="">— 선택하세요 —</option>
+        <option v-for="a in kindApps" :key="a.app_key" :value="a.app_key">
+          {{ optionText(a) }}
+        </option>
+      </select>
+      <p class="text-[11px] text-slate-500 mt-1.5">✅ 표시는 이미 합불이 입력된 지원입니다.</p>
+    </div>
+    <div v-else class="p-4 rounded-2xl bg-slate-50 border border-slate-200 text-sm text-slate-500 text-center">
+      {{ kind === 'college' ? '전문대' : '4년제' }} 지원 기록이 없습니다.
+    </div>
+
+    <!-- 3. 모집단위 확인 (학생: 후보가 여럿인 건만) -->
+    <div v-if="current && step === 'match'" class="p-4 rounded-2xl border-2 border-amber-300 bg-amber-50 space-y-3">
+      <div>
+        <p class="text-sm font-bold text-amber-900 m-0">모집단위를 확인해 주세요</p>
+        <p class="text-xs text-amber-800 m-0 mt-1 leading-relaxed">
+          <strong>{{ current.univ }}</strong> 지원 기록({{ current.eval_unit }}<span v-if="current.exam_no">, 수험번호 {{ current.exam_no }}</span>)이
+          담임 선생님이 입력한 내용 중 어느 것인지 골라 주세요.
+        </p>
+      </div>
+      <label
+        v-for="c in current.candidates || []"
+        :key="c.sig"
+        class="flex items-start gap-2.5 p-3 rounded-xl bg-white border cursor-pointer"
+        :class="matchChoice === c.sig ? 'border-indigo-500 ring-2 ring-indigo-200' : 'border-slate-200'"
+      >
+        <input type="radio" :value="c.sig" v-model="matchChoice" class="mt-0.5" />
+        <span class="text-sm text-slate-800">{{ c.dept || '(모집단위 없음)' }} <span class="text-slate-500">· {{ c.track }}</span></span>
+      </label>
+      <label
+        class="flex items-start gap-2.5 p-3 rounded-xl bg-white border cursor-pointer"
+        :class="matchChoice === NONE ? 'border-indigo-500 ring-2 ring-indigo-200' : 'border-slate-200'"
+      >
+        <input type="radio" :value="NONE" v-model="matchChoice" class="mt-0.5" />
+        <span class="text-sm text-slate-800">목록에 없어요</span>
+      </label>
+      <div class="flex gap-2">
+        <button type="button" @click="resetSelection" class="flex-1 py-3 rounded-xl border border-slate-300 bg-white text-sm font-bold text-slate-600 cursor-pointer">취소</button>
+        <button
+          type="button"
+          :disabled="!matchChoice || busy"
+          @click="saveMatch"
+          class="flex-1 py-3 rounded-xl bg-indigo-600 text-white text-sm font-bold disabled:bg-slate-300 cursor-pointer"
+        >확인</button>
+      </div>
+    </div>
+
+    <!-- 4. 합불 입력 폼 -->
+    <div v-if="current && step === 'form'" class="p-4 rounded-2xl border border-slate-200 bg-white shadow-sm space-y-4">
+      <div>
+        <div class="flex items-center gap-1.5 flex-wrap">
+          <span :class="['px-2 py-0.5 rounded-md text-[11px] font-bold', current.is_college ? 'bg-teal-100 text-teal-800' : 'bg-indigo-100 text-indigo-800']">
+            {{ current.is_college ? '전문대' : '4년제' }}
+          </span>
+          <span v-if="isReentry" class="px-2 py-0.5 rounded-md text-[11px] font-bold bg-amber-100 text-amber-800">다시 입력</span>
+        </div>
+        <p class="text-base font-bold text-slate-900 m-0 mt-1.5">{{ current.univ }}</p>
+        <p class="text-sm text-slate-600 m-0">{{ [current.track, current.dept].filter(Boolean).join(' · ') || current.eval_unit }}</p>
+        <p v-if="current.exam_no" class="text-xs text-slate-500 m-0 mt-0.5">수험번호 {{ current.exam_no }}</p>
+      </div>
+
+      <!-- 교사용: 담임 입력과의 연결 -->
+      <div v-if="mode === 'staff' && current.origin === 'transfer' && (current.candidates || []).length > 0" class="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+        <div class="flex items-center justify-between gap-2">
+          <p class="text-xs font-bold text-slate-700 m-0">담임 입력('2027수시') 연결</p>
+          <span class="text-[11px] font-bold" :class="matchStatusClass(current.match_status)">{{ matchStatusText(current.match_status) }}</span>
+        </div>
+        <select v-model="staffMatchChoice" class="w-full px-2.5 py-2 rounded-lg border border-slate-300 bg-white text-xs">
+          <option v-for="c in current.candidates" :key="c.sig" :value="c.sig">{{ c.dept || '(모집단위 없음)' }} · {{ c.track }}</option>
+          <option :value="NONE">연결 안 함 (전송 기록만 사용)</option>
+        </select>
+        <button
+          type="button"
+          :disabled="busy || staffMatchChoice === currentSigOrNone"
+          @click="saveStaffMatch"
+          class="w-full py-2 rounded-lg bg-slate-700 text-white text-xs font-bold disabled:bg-slate-300 cursor-pointer"
+        >연결 저장</button>
+      </div>
+
+      <!-- 1단계 -->
+      <div>
+        <p class="text-xs font-bold text-slate-700 mb-1.5">1단계 결과 <span class="font-normal text-slate-400">(단계별 전형만)</span></p>
+        <div class="grid grid-cols-3 gap-1.5">
+          <button v-for="o in stage1Choices" :key="o.v" type="button" @click="setStage1(o.v)" :class="choiceClass(form.stage1 === o.v)">{{ o.t }}</button>
+        </div>
+      </div>
+
+      <!-- 최종 -->
+      <div>
+        <p class="text-xs font-bold text-slate-700 mb-1.5">최종 결과</p>
+        <div class="grid grid-cols-2 gap-1.5">
+          <button v-for="o in finalChoices" :key="o.v" type="button" @click="setFinal(o.v)" :class="choiceClass(form.final === o.v)">{{ o.t }}</button>
+        </div>
+      </div>
+
+      <!-- 불합격 사유 -->
+      <div v-if="form.final === '불합격'">
+        <p class="text-xs font-bold text-slate-700 mb-1.5">불합격 사유</p>
+        <div class="grid grid-cols-3 gap-1.5">
+          <button v-for="o in failChoices" :key="o.v" type="button" @click="form.fail_reason = o.v" :class="choiceClass(form.fail_reason === o.v)">{{ o.t }}</button>
+        </div>
+      </div>
+
+      <!-- 최초 후보순위 -->
+      <div v-if="showWait">
+        <p class="text-xs font-bold text-slate-700 mb-1.5">최초 후보(예비) 순위</p>
+        <div class="grid grid-cols-2 gap-1.5">
+          <button type="button" @click="setWait('후보순위없음')" :class="choiceClass(form.wait_type === '후보순위없음')">후보순위 없음</button>
+          <button type="button" @click="setWait('직접입력')" :class="choiceClass(form.wait_type === '직접입력')">예비 번호 있음</button>
+        </div>
+        <input
+          v-if="form.wait_type === '직접입력'"
+          v-model="form.wait_rank"
+          type="text"
+          inputmode="numeric"
+          maxlength="5"
+          placeholder="예비 번호 (숫자)"
+          class="mt-2 w-full px-3 py-3 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+        />
+      </div>
+
+      <!-- 등록 -->
+      <div v-if="form.final === '합격' || form.final === '충원합격'">
+        <p class="text-xs font-bold text-slate-700 mb-1.5">등록 여부</p>
+        <div class="grid grid-cols-2 gap-1.5">
+          <button type="button" @click="form.register = 'Y'" :class="choiceClass(form.register === 'Y')">등록함</button>
+          <button type="button" @click="form.register = ''" :class="choiceClass(form.register === '')">등록 안 함 / 미정</button>
+        </div>
+      </div>
+
+      <p v-if="formError" class="text-xs font-bold text-rose-600 m-0 p-2.5 rounded-xl bg-rose-50 border border-rose-200">{{ formError }}</p>
+
+      <div class="flex gap-2 pt-1">
+        <button type="button" @click="resetSelection" class="flex-1 py-3 rounded-xl border border-slate-300 bg-white text-sm font-bold text-slate-600 cursor-pointer">취소</button>
+        <button
+          type="button"
+          :disabled="busy"
+          @click="submit"
+          class="flex-[2] py-3 rounded-xl bg-indigo-600 text-white text-sm font-bold disabled:bg-slate-300 cursor-pointer"
+        >{{ busy ? '저장 중...' : (isReentry ? '다시 저장' : '저장') }}</button>
+      </div>
+    </div>
+
+    <!-- 5. 지원 목록 (입력 여부 표시) -->
+    <div v-if="kindApps.length > 0" class="space-y-2">
+      <p class="text-xs font-bold text-slate-500 m-0">{{ kind === 'college' ? '전문대' : '4년제' }} 지원 목록</p>
+      <button
+        v-for="a in kindApps"
+        :key="a.app_key"
+        type="button"
+        @click="pickFromList(a)"
+        :class="[
+          'w-full text-left p-3 rounded-xl border transition-all cursor-pointer',
+          a.app_key === selectedKey ? 'border-indigo-500 ring-2 ring-indigo-100 bg-indigo-50/40' :
+            (hasEntered(a.effective) ? 'border-emerald-200 bg-emerald-50/50' : 'border-slate-200 bg-white')
+        ]"
+      >
+        <div class="flex items-start justify-between gap-2">
+          <div class="min-w-0">
+            <p class="text-sm font-bold text-slate-900 m-0 truncate">{{ a.univ }}</p>
+            <p class="text-xs text-slate-600 m-0 truncate">{{ [a.track, a.dept].filter(Boolean).join(' · ') || a.eval_unit }}</p>
+            <p v-if="a.exam_no" class="text-[11px] text-slate-400 m-0">수험번호 {{ a.exam_no }}</p>
+            <p v-if="a.origin === 'susi_only'" class="text-[11px] text-amber-700 m-0">담임 입력 · 전송기록 없음</p>
+          </div>
+          <span v-if="hasEntered(a.effective)" class="shrink-0 px-2 py-1 rounded-lg text-[11px] font-bold bg-emerald-100 text-emerald-800">✅ 입력됨</span>
+          <span v-else class="shrink-0 px-2 py-1 rounded-lg text-[11px] font-bold bg-slate-100 text-slate-500">미입력</span>
+        </div>
+        <p v-if="hasEntered(a.effective)" class="text-xs text-emerald-800 m-0 mt-1.5">
+          {{ summarizeValues(effectiveToValues(a.effective)) }}
+          <span class="text-[11px] text-slate-500"> · {{ entryByText(a.effective) }}</span>
+        </p>
+      </button>
+    </div>
+  </div>
+</template>
+
+<script setup>
+import { ref, computed, watch } from 'vue'
+import { dialog } from '../common/dialog'
+import {
+  RESULT_FIELDS,
+  SOURCE_LABELS,
+  emptyResult,
+  effectiveToValues,
+  hasEntered,
+  latestEntry,
+  formatDateTime,
+  summarizeValues
+} from '../../api/kcueResultApi'
+
+const props = defineProps({
+  apps: { type: Array, default: () => [] },
+  mode: { type: String, default: 'student' }, // 'student' | 'staff'
+  submitFn: { type: Function, required: true }, // (appKey, vals, confirm) => { status, existing?, effective? }
+  matchFn: { type: Function, required: true } // (appKey, sigOrNull) => any
+})
+const emit = defineEmits(['changed'])
+
+const NONE = '__none__'
+
+const kind = ref('univ') // 'univ' | 'college'
+const selectedKey = ref('')
+const step = ref('') // '' | 'match' | 'form'
+const isReentry = ref(false)
+const matchChoice = ref('')
+const staffMatchChoice = ref('')
+const form = ref(emptyResult())
+const formError = ref('')
+const busy = ref(false)
+
+const univApps = computed(() => props.apps.filter(a => !a.is_college))
+const collegeApps = computed(() => props.apps.filter(a => a.is_college))
+const kindApps = computed(() => (kind.value === 'college' ? collegeApps.value : univApps.value))
+
+const typeTabs = computed(() => [
+  { key: 'univ', label: '4년제', total: univApps.value.length, done: univApps.value.filter(a => hasEntered(a.effective)).length },
+  { key: 'college', label: '전문대', total: collegeApps.value.length, done: collegeApps.value.filter(a => hasEntered(a.effective)).length }
+])
+
+const current = computed(() => props.apps.find(a => a.app_key === selectedKey.value) || null)
+const currentSigOrNone = computed(() => (current.value?.match_override ? (current.value.match_override.sig || NONE) : (current.value?.susi_sig || NONE)))
+
+// 처음 열 때 4년제가 없으면 전문대 탭으로
+watch(
+  () => props.apps,
+  () => {
+    if (univApps.value.length === 0 && collegeApps.value.length > 0) kind.value = 'college'
+    if (selectedKey.value && !current.value) resetSelection()
+  },
+  { immediate: true }
+)
+
+const stage1Choices = [
+  { v: '합격', t: '합격' },
+  { v: '불합격', t: '불합격' },
+  { v: '', t: '해당 없음' }
+]
+const finalChoices = [
+  { v: '합격', t: '최초 합격' },
+  { v: '충원합격', t: '충원(추가) 합격' },
+  { v: '불합격', t: '불합격' },
+  { v: '', t: '발표 전' }
+]
+const failChoices = [
+  { v: '불합격', t: '불합격' },
+  { v: '1단계 불합격', t: '1단계 불합격' },
+  { v: '미응시', t: '미응시' }
+]
+
+const showWait = computed(() => form.value.final === '충원합격' || (form.value.final === '불합격' && form.value.fail_reason === '불합격'))
+
+function choiceClass(active) {
+  return [
+    'py-2.5 px-2 rounded-xl text-sm font-bold border transition-all cursor-pointer',
+    active ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-slate-700 border-slate-300'
+  ]
+}
+
+function optionText(a) {
+  const mark = hasEntered(a.effective) ? '✅ ' : ''
+  const segs = [a.univ, a.track, a.dept && a.dept !== a.track ? a.dept : ''].filter(Boolean).join(' · ')
+  let s = mark + segs
+  if (a.exam_no) s += ` [${a.exam_no}]`
+  if (a.origin === 'susi_only') s += ' (담임 입력 · 전송기록 없음)'
+  if (a.needs_confirm) s += ' (모집단위 확인 필요)'
+  return s
+}
+
+function entryByText(eff) {
+  const e = latestEntry(eff)
+  if (!e) return ''
+  return `${e.by || SOURCE_LABELS[e.src] || ''} ${formatDateTime(e.at)}`.trim()
+}
+
+function matchStatusText(s) {
+  return {
+    auto: '자동 연결', check: '확인 필요', ambiguous: '후보 여럿', manual: '교사 확정',
+    student: '학생 확정', transfer_only: '연결 없음', susi_only: '담임 입력만', graduate: '졸업생'
+  }[s] || s
+}
+function matchStatusClass(s) {
+  if (s === 'check' || s === 'ambiguous') return 'text-amber-700'
+  if (s === 'manual' || s === 'student' || s === 'auto') return 'text-emerald-700'
+  return 'text-slate-500'
+}
+
+function existingMessage(eff) {
+  const vals = effectiveToValues(eff)
+  const lines = []
+  const summary = summarizeValues(vals)
+  if (summary) lines.push(`• ${summary}`)
+  for (const f of RESULT_FIELDS) {
+    if (f.key === 'wait_rank') continue
+    const v = vals[f.key]
+    if (!v) continue
+    const shown = f.key === 'wait_type' && v === '직접입력' ? `${vals.wait_rank}번` : (f.key === 'register' && v === 'Y' ? '등록함' : v)
+    lines.push(`   - ${f.label}: ${shown}`)
+  }
+  const e = latestEntry(eff)
+  if (e) lines.push(`\n마지막 입력: ${e.by || SOURCE_LABELS[e.src] || ''} (${formatDateTime(e.at)})`)
+  return lines.join('\n')
+}
+
+function selectType(k) {
+  if (kind.value === k) return
+  kind.value = k
+  resetSelection()
+}
+
+function resetSelection() {
+  selectedKey.value = ''
+  step.value = ''
+  isReentry.value = false
+  matchChoice.value = ''
+  formError.value = ''
+  form.value = emptyResult()
+}
+
+function pickFromList(a) {
+  selectedKey.value = a.app_key
+  onSelect()
+}
+
+async function onSelect() {
+  const a = current.value
+  step.value = ''
+  formError.value = ''
+  if (!a) return resetSelection()
+  const key = a.app_key
+
+  // 이미 입력된 건: 기존 내용을 보여주고 다시 입력할지 확인
+  if (hasEntered(a.effective)) {
+    const ok = await dialog.confirm({
+      title: '이미 입력된 지원입니다',
+      message: `${a.univ} ${[a.track, a.dept].filter(Boolean).join(' · ')}${a.exam_no ? `\n수험번호 ${a.exam_no}` : ''}\n\n현재 입력된 내용\n${existingMessage(a.effective)}\n\n정말 다시 입력하시겠습니까?`,
+      confirmText: '다시 입력',
+      cancelText: '취소',
+      level: 'warn'
+    })
+    if (selectedKey.value !== key) return
+    if (!ok) return resetSelection()
+    isReentry.value = true
+    form.value = effectiveToValues(a.effective)
+  } else {
+    isReentry.value = false
+    form.value = emptyResult()
+  }
+
+  staffMatchChoice.value = currentSigOrNone.value
+  step.value = props.mode === 'student' && a.needs_confirm ? 'match' : 'form'
+}
+
+async function saveMatch() {
+  const a = current.value
+  if (!a || !matchChoice.value) return
+  busy.value = true
+  try {
+    const sig = matchChoice.value === NONE ? null : matchChoice.value
+    await props.matchFn(a.app_key, sig)
+    const c = (a.candidates || []).find(x => x.sig === sig)
+    a.needs_confirm = false
+    a.match_override = { sig, source: props.mode }
+    if (c) {
+      a.track = c.track || a.track
+      a.dept = c.dept || a.dept
+    }
+    step.value = 'form'
+  } catch (e) {
+    await dialog.alert({ title: '저장 실패', message: e.message, level: 'error' })
+    if (e.sessionExpired) emit('changed', { sessionExpired: true })
+  } finally {
+    busy.value = false
+  }
+}
+
+async function saveStaffMatch() {
+  const a = current.value
+  if (!a) return
+  busy.value = true
+  try {
+    const sig = staffMatchChoice.value === NONE ? null : staffMatchChoice.value
+    await props.matchFn(a.app_key, sig)
+    a.match_override = { sig, source: 'staff' }
+    a.match_status = 'manual'
+    await dialog.alert({ title: '연결 저장', message: '저장했습니다. 1분 안에 통계에 반영됩니다.' })
+  } catch (e) {
+    await dialog.alert({ title: '저장 실패', message: e.message, level: 'error' })
+  } finally {
+    busy.value = false
+  }
+}
+
+function setStage1(v) {
+  form.value.stage1 = v
+  if (v === '불합격') {
+    form.value.final = '불합격'
+    form.value.fail_reason = '1단계 불합격'
+    form.value.wait_type = ''
+    form.value.wait_rank = ''
+    form.value.register = ''
+  }
+}
+
+function setFinal(v) {
+  form.value.final = v
+  if (v === '합격' || v === '충원합격' || v === '') form.value.fail_reason = ''
+  if (v === '불합격' && !form.value.fail_reason) form.value.fail_reason = form.value.stage1 === '불합격' ? '1단계 불합격' : '불합격'
+  if (v !== '합격' && v !== '충원합격') form.value.register = ''
+  if (v === '합격' || v === '') { form.value.wait_type = ''; form.value.wait_rank = '' }
+}
+
+function setWait(v) {
+  form.value.wait_type = v
+  if (v !== '직접입력') form.value.wait_rank = ''
+}
+
+/** 화면에 보이지 않는 항목은 비워서 보낸다 */
+function cleanedValues() {
+  const v = { ...form.value }
+  v.wait_rank = String(v.wait_rank || '').replace(/\D/g, '')
+  if (v.final !== '불합격') v.fail_reason = ''
+  if (v.final !== '합격' && v.final !== '충원합격') v.register = ''
+  const waitVisible = v.final === '충원합격' || (v.final === '불합격' && v.fail_reason === '불합격')
+  if (!waitVisible) { v.wait_type = ''; v.wait_rank = '' }
+  if (v.wait_type !== '직접입력') v.wait_rank = ''
+  return v
+}
+
+async function submit() {
+  const a = current.value
+  if (!a) return
+  formError.value = ''
+  const vals = cleanedValues()
+  if (!Object.values(vals).some(x => x !== '')) {
+    formError.value = '입력한 내용이 없습니다. 결과를 하나 이상 선택하세요.'
+    return
+  }
+  if (vals.wait_type === '직접입력' && !vals.wait_rank) {
+    formError.value = '예비 번호를 숫자로 입력하세요.'
+    return
+  }
+
+  busy.value = true
+  try {
+    let res = await props.submitFn(a.app_key, vals, isReentry.value)
+    if (res?.status === 'confirm_required') {
+      // 화면을 연 뒤 다른 사람이 먼저 입력한 경우
+      const ok = await dialog.confirm({
+        title: '방금 다른 입력이 있었습니다',
+        message: `이 지원에 이미 입력된 내용이 있습니다.\n\n${existingMessage(res.existing)}\n\n지금 입력한 내용으로 바꾸시겠습니까?`,
+        confirmText: '바꾸기',
+        cancelText: '취소',
+        level: 'warn'
+      })
+      if (!ok) return
+      res = await props.submitFn(a.app_key, vals, true)
+    }
+    if (res?.status === 'saved') {
+      a.effective = res.effective
+      await dialog.alert({ title: '저장 완료', message: `${a.univ}\n${summarizeValues(vals) || '입력 내용'}\n\n저장했습니다.` })
+      resetSelection()
+      emit('changed', {})
+    }
+  } catch (e) {
+    if (e.sessionExpired) {
+      emit('changed', { sessionExpired: true })
+      return
+    }
+    formError.value = e.message || '저장 중 오류가 발생했습니다.'
+  } finally {
+    busy.value = false
+  }
+}
+</script>

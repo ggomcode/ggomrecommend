@@ -153,6 +153,27 @@ export const DEFAULT_SUITE_MODULES = [
     simpleSecretAccessToken: ''
   },
   {
+    // 대입 합불 입력: 학생(모바일)·교사가 수시 지원 건의 합격/불합격을 입력. 데이터는 Supabase 서버 함수로만 처리
+    id: 'kcue_result',
+    name: '대입 합불 입력',
+    category: '진학 관리',
+    badge: '수시 결과 입력',
+    description: '원서 접수 기록(수험번호) 기준으로 지원한 대학·전형을 골라 1단계·최종 합격, 충원 순위, 등록 여부를 입력',
+    icon: 'Trophy',
+    colorTheme: 'rose',
+    isEnabled: false,
+    alwaysOpen: true,
+    startAt: '',
+    endAt: '',
+    sortOrder: 8,
+    targetRoles: ['student', 'teacher', 'admin'],
+    secretAccessEnabled: false,
+    secretAccessExpireDate: '',
+    secretAccessExpiresAt: null,
+    secretAccessDate: '',
+    secretAccessToken: ''
+  },
+  {
     // 꼼스카(ggomsca): 별도 React 앱(/sca/)으로 이동. 대문 제목은 extraConfig.cafeName (없으면 '꼼스카')
     id: 'sca',
     name: '학교 스터디카페',
@@ -562,6 +583,7 @@ export function getModuleIdByPath(path) {
   if (cleanPath === '/rollbook') return 'rollbook'
   if (cleanPath === '/rural') return 'rural'
   if (cleanPath === '/junior-college') return 'junior_college'
+  if (cleanPath === '/kcue-result' || cleanPath === '/kcue-result-manage') return 'kcue_result'
   if (cleanPath === '/exam-intent' || cleanPath === '/exam-intent-manage') return 'exam_intent'
   if (cleanPath === '/admin' || cleanPath === '/teacher' || cleanPath === '/student') return 'principal'
   if (cleanPath.startsWith('/guest/')) {

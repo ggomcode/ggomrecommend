@@ -437,6 +437,53 @@
           </div>
         </div>
 
+        <!-- 카드 9: 대입 합불 입력 (학생: 본인 입력 / 교사·관리자: 학생별 입력·매칭 점검) -->
+        <div
+          v-else-if="mod.id === 'kcue_result' && isModuleVisible('kcue_result')"
+          @click="enterKcueResultSystem"
+          class="group relative bg-white rounded-3xl p-6 sm:p-7 border border-slate-200/80 shadow-md hover:shadow-xl hover:border-rose-500 transition-all duration-300 cursor-pointer flex flex-col justify-between overflow-hidden"
+        >
+          <div class="absolute -top-20 -right-20 w-40 h-40 bg-rose-500/10 rounded-full blur-2xl group-hover:scale-150 transition-transform duration-500"></div>
+
+          <div>
+            <div class="flex items-center justify-between gap-3 mb-6">
+              <div class="w-13 h-13 rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center shrink-0 group-hover:bg-rose-600 group-hover:text-white transition-all duration-300 shadow-xs border border-rose-100">
+                <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/>
+                  <path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/>
+                  <path d="M4 22h16"/>
+                  <path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/>
+                  <path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/>
+                  <path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/>
+                </svg>
+              </div>
+              <span class="-mr-6 sm:-mr-7 pl-3.5 pr-5 sm:pr-6 py-1.5 rounded-l-full rounded-r-none text-xs font-bold shadow-xs whitespace-nowrap shrink-0 bg-rose-100 text-rose-800 border-y border-l border-r-0 border-rose-200">
+                {{ mod.badge || '수시 결과 입력' }}
+              </span>
+            </div>
+
+            <div class="inline-block px-2.5 py-1 rounded-md text-xs font-extrabold bg-rose-100 text-rose-700 mb-3">
+              {{ mod.category || '진학 관리' }}
+            </div>
+
+            <h3 class="text-xl sm:text-2xl font-bold text-slate-900 group-hover:text-rose-600 transition-colors mb-3">
+              {{ mod.name || '대입 합불 입력' }}
+            </h3>
+
+            <p class="text-xs sm:text-sm text-slate-600 leading-relaxed">
+              <template v-if="auth.isStudent">지원한 대학·전형을 골라 합격·불합격, 충원 순위, 등록 여부를 입력합니다.</template>
+              <template v-else>{{ mod.description }}</template>
+            </p>
+          </div>
+
+          <div class="mt-8 pt-6 border-t border-slate-100 flex items-center justify-between text-sm font-bold text-rose-600">
+            <span>{{ auth.isStudent ? '합불 입력하기' : '입력 · 점검 바로가기' }}</span>
+            <svg class="w-5 h-5 group-hover:translate-x-1.5 transition-transform" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M14 5l7 7m0 0l-7 7m7-7H3" />
+            </svg>
+          </div>
+        </div>
+
         <!-- 카드 8: 꼼스카 - 학교 스터디카페 (현재는 상단 '☕ 카페 이름' 버튼으로 진입. 큰 카드는 SHOW_SCA_CARD 로 다시 켤 수 있음) -->
         <div
           v-else-if="mod.id === 'sca' && SHOW_SCA_CARD && isModuleVisible('sca')"
@@ -808,6 +855,7 @@ const portalGridClass = computed(() => {
   if (isModuleVisible('junior_college')) cardCount++
   if (isModuleVisible('rollbook')) cardCount++
   if (isModuleVisible('stat')) cardCount++
+  if (isModuleVisible('kcue_result')) cardCount++
   if (SHOW_SCA_CARD && isModuleVisible('sca')) cardCount++
 
   if (cardCount >= 6) return 'grid-cols-1 md:grid-cols-2 lg:grid-cols-3 max-w-7xl'
@@ -934,6 +982,12 @@ async function submitStatPassword() {
   } finally {
     isVerifyingPassword.value = false
   }
+}
+
+function enterKcueResultSystem() {
+  if (!checkModuleScheduleAccess('kcue_result')) return
+  if (auth.isStudent) router.push('/kcue-result')
+  else router.push('/kcue-result-manage')
 }
 
 function enterRollbookSystem() {
