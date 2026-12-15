@@ -109,7 +109,7 @@
               activeBandId === band.id ? 'bg-indigo-500/60 text-white' : 'bg-slate-200/70 text-slate-600'
             ]"
           >
-            {{ band.stats.total }}건
+            {{ band.stats.applyTotal ?? band.stats.total }}건
           </span>
         </button>
       </div>
@@ -168,7 +168,7 @@
               <span class="text-lg font-black text-indigo-600">
                 {{ activeBand.stats.overallRate }}%
               </span>
-              <span class="text-[10px] text-slate-600 ml-1">({{ activeBand.stats.passed }}/{{ activeBand.stats.total }}건)</span>
+              <span class="text-[10px] text-slate-600 ml-1">({{ activeBand.stats.passed }}/{{ activeBand.stats.total }}건 · 입력률 {{ activeBand.stats.inputRate ?? 0 }}%)</span>
             </div>
           </div>
 
@@ -254,7 +254,7 @@
           <div>
             <h4 class="text-xs font-bold text-slate-700 m-0 mb-2 flex items-center justify-between">
               <span>전형 세부 유형별 합격률 상세 비교</span>
-              <span class="text-[10px] text-slate-600 font-normal">합격률(합격/지원)</span>
+              <span class="text-[10px] text-slate-600 font-normal">합격률(합격/합불 입력)</span>
             </h4>
             
             <div class="overflow-x-auto">
@@ -307,6 +307,7 @@ import {
 } from 'chart.js'
 import { Radar } from 'vue-chartjs'
 import { useData } from '../composables/useStatData'
+import { onlyEntered, inputRateOf } from '../utils/passRate'
 
 // Register Chart.js Radar components
 ChartJS.register(
@@ -398,12 +399,16 @@ const aggregatedStats = computed(() => {
 
   GRADE_BANDS_CONFIG.forEach(cfg => {
     // Filter apps in this band
-    const bandApps = cfg.id === 'ALL' 
-      ? apps 
+    const allBandApps = cfg.id === 'ALL'
+      ? apps
       : apps.filter(a => {
           const g = a.allSubjectGrade ?? a.score9Grade
           return g !== null && g !== undefined && g >= cfg.min && g <= cfg.max
         })
+    // 합격률은 합불이 입력된 지원만으로 계산 (미입력 제외)
+    const bandApps = onlyEntered(allBandApps)
+    const applyTotal = allBandApps.length
+    const inputRate = inputRateOf(allBandApps)
 
     const total = bandApps.length
     const passed = bandApps.filter(isPass).length
@@ -448,6 +453,8 @@ const aggregatedStats = computed(() => {
 
     statsMap[cfg.id] = {
       total,
+      applyTotal,
+      inputRate,
       passed,
       overallRate,
       metroRate,
@@ -587,7 +594,7 @@ const bandInsightComment = computed(() => {
 
   return sentences.length > 0
     ? `${band.label}(${band.rangeText}) 분석: ${sentences.join(' ')}`
-    : `${band.label} 수시 지원 ${stats.total}건 중 ${stats.passed}건 합격(합격률 ${overallRate}%)입니다.`
+    : `${band.label} 수시 합불 입력 ${stats.total}건 중 ${stats.passed}건 합격(합격률 ${overallRate}%, 입력률 ${stats.inputRate ?? 0}%)입니다.`
 })
 
 // Gemini AI 심층 분석 인사이트 (전체 대입통계 AI 분석 연동)

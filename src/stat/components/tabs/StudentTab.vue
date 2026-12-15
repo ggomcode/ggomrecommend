@@ -631,6 +631,15 @@
                   <span class="text-[11px] font-medium px-2 py-0.5 rounded-full bg-slate-100 text-slate-700">
                     {{ card.region }}
                   </span>
+                  <span
+                    v-if="univKindLabel(card)"
+                    :class="[
+                      'text-[11px] font-medium px-2 py-0.5 rounded-full',
+                      univKindLabel(card) === '전문대' ? 'bg-orange-50 text-orange-700' : 'bg-slate-100 text-slate-600'
+                    ]"
+                  >
+                    {{ univKindLabel(card) }}
+                  </span>
                   <span :class="[
                     'text-[11px] font-medium px-2 py-0.5 rounded-full',
                     card.admissionType.includes('교과') ? 'bg-indigo-50 text-indigo-700' :
@@ -1487,6 +1496,13 @@ const effectiveStudentApps = computed(() => {
 const hasSwappedCards = computed(() => {
   return Object.keys(swappedCards.value).length > 0
 })
+
+// 카드 대학구분 표시: 시트 '학교유형'(일반대/전문대) → 4년제/전문대, 모르면 표시 안 함
+const univKindLabel = (card) => {
+  const t = String(card?.schoolType || '').trim()
+  if (!t) return ''
+  return t.includes('전문') ? '전문대' : '4년제'
+}
 
 // 6장 포트폴리오 밸런스 종합 분석 객체
 const portfolioAnalysis = computed(() => {

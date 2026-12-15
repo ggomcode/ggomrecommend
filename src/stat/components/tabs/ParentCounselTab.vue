@@ -870,7 +870,7 @@
           <div class="flex items-center justify-between mb-2">
             <span class="font-extrabold text-indigo-900 flex items-center gap-1.5">
               <span>📊</span>
-              <span>유사 내신 선배 입결 빅데이터 (표본: {{ similarSeniorStats.sampleRange }} 선배 지원 {{ similarSeniorStats.total }}건 분석)</span>
+              <span>유사 내신 선배 입결 빅데이터 (표본: {{ similarSeniorStats.sampleRange }} 선배 지원 {{ similarSeniorStats.total }}건 분석 · 합불 입력률 {{ similarSeniorStats.inputRate }}%, 합격률은 미입력 제외)</span>
             </span>
             <span class="text-[10px] font-bold px-2 py-0.5 rounded bg-indigo-100 text-indigo-800">{{ displaySchoolName }} 누적 실데이터</span>
           </div>
@@ -1214,6 +1214,7 @@
 import { ref, computed, watch, onMounted } from 'vue'
 import { useAuthStore } from '../../../stores/auth'
 import { useData, maskName, formatGrade, studentMockExamsMap, loadMockExamData, getSeniorApplications } from '../../composables/useStatData'
+import { isResultEntered } from '../../utils/passRate'
 
 const auth = useAuthStore()
 import { schoolName } from '../../../utils/schoolConfig'
@@ -1883,10 +1884,11 @@ const similarSeniorStats = computed(() => {
   }
 
   const total = pool.length
-  let gyogwaCount = 0, gyogwaPass = 0
-  let jonghabCount = 0, jonghabPass = 0
-  let ruralCount = 0, ruralPass = 0
-  let otherCount = 0, otherPass = 0
+  let gyogwaCount = 0, gyogwaPass = 0, gyogwaEntered = 0
+  let jonghabCount = 0, jonghabPass = 0, jonghabEntered = 0
+  let ruralCount = 0, ruralPass = 0, ruralEntered = 0
+  let otherCount = 0, otherPass = 0, otherEntered = 0
+  let enteredTotal = 0
   const univMap = {}
   const passedUnivMap = {}
 
@@ -1895,22 +1897,29 @@ const similarSeniorStats = computed(() => {
     const isGyo = t.includes('교과')
     const isJong = t.includes('종합')
     const isRur = Boolean(a.isRural)
-    const isP = evaluateAppPass(a, gpa)
+    // 합격률은 합불이 입력된 지원만으로 계산 (미입력은 추정하지 않고 제외)
+    const entered = isResultEntered(a)
+    const isP = entered && evaluateAppPass(a, gpa)
+    if (entered) enteredTotal++
 
     if (isGyo) {
       gyogwaCount++
+      if (entered) gyogwaEntered++
       if (isP) gyogwaPass++
     }
     if (isJong) {
       jonghabCount++
+      if (entered) jonghabEntered++
       if (isP) jonghabPass++
     }
     if (isRur) {
       ruralCount++
+      if (entered) ruralEntered++
       if (isP) ruralPass++
     }
     if (!isGyo && !isJong) {
       otherCount++
+      if (entered) otherEntered++
       if (isP) otherPass++
     }
 
@@ -1945,22 +1954,24 @@ const similarSeniorStats = computed(() => {
   return {
     sampleRange: `${minRange} ~ ${maxRange}등급`,
     total,
+    enteredTotal,
+    inputRate: total ? Math.round((enteredTotal / total) * 100) : 0,
     gyogwaCount,
     gyogwaPass,
     gyogwaPct: total ? Math.round((gyogwaCount / total) * 100) : 0,
-    gyogwaPassRate: gyogwaCount ? Math.round((gyogwaPass / gyogwaCount) * 100) : 0,
+    gyogwaPassRate: gyogwaEntered ? Math.round((gyogwaPass / gyogwaEntered) * 100) : 0,
     jonghabCount,
     jonghabPass,
     jonghabPct: total ? Math.round((jonghabCount / total) * 100) : 0,
-    jonghabPassRate: jonghabCount ? Math.round((jonghabPass / jonghabCount) * 100) : 0,
+    jonghabPassRate: jonghabEntered ? Math.round((jonghabPass / jonghabEntered) * 100) : 0,
     ruralCount,
     ruralPass,
     ruralPct: total ? Math.round((ruralCount / total) * 100) : 0,
-    ruralPassRate: ruralCount ? Math.round((ruralPass / ruralCount) * 100) : 0,
+    ruralPassRate: ruralEntered ? Math.round((ruralPass / ruralEntered) * 100) : 0,
     otherCount,
     otherPass,
     otherPct: total ? Math.round((otherCount / total) * 100) : 0,
-    otherPassRate: otherCount ? Math.round((otherPass / otherCount) * 100) : 0,
+    otherPassRate: otherEntered ? Math.round((otherPass / otherEntered) * 100) : 0,
     topUnivs,
     topPassedUnivs
   }
@@ -2026,8 +2037,9 @@ const universityLines = computed(() => {
         generalRate = 0
         ruralRate = 0
       } else {
-        const genApps = tierApps.filter(a => !a.isRural)
-        const rurApps = tierApps.filter(a => a.isRural)
+        // 합격률은 합불이 입력된 지원만으로 계산 (미입력 제외)
+        const genApps = tierApps.filter(a => !a.isRural && isResultEntered(a))
+        const rurApps = tierApps.filter(a => a.isRural && isResultEntered(a))
 
         if (genApps.length >= 2) {
           const passC = genApps.filter(a => evaluateAppPass(a, gpa)).length
@@ -2099,8 +2111,9 @@ const universityLines = computed(() => {
         gyogwaRate = 0
         jonghabRate = 0
       } else {
-        const gyoApps = tierApps.filter(a => String(a.admissionType || '').includes('교과'))
-        const jongApps = tierApps.filter(a => String(a.admissionType || '').includes('종합'))
+        // 합격률은 합불이 입력된 지원만으로 계산 (미입력 제외)
+        const gyoApps = tierApps.filter(a => String(a.admissionType || '').includes('교과') && isResultEntered(a))
+        const jongApps = tierApps.filter(a => String(a.admissionType || '').includes('종합') && isResultEntered(a))
 
         if (gyoApps.length >= 2) {
           const passC = gyoApps.filter(a => evaluateAppPass(a, gpa)).length
@@ -2661,7 +2674,19 @@ function enrichResultDetail(app, targetGpaVal) {
     }
   }
 
-  // 3) 대교협 엑셀 원본에 결과가 비어있는 경우 (현역 지원자이거나 결과 발표 전인 경우만 현실적 추정)
+  // 3) 합불이 입력되지 않은 지원: 결과를 지어내지 않고 '결과 미입력'으로 표시
+  if (!isResultEntered(app)) {
+    return {
+      isPass: false,
+      isUnentered: true,
+      resultText: '결과 미입력',
+      resultBadgeClass: 'bg-slate-50 text-slate-400 border border-dashed border-slate-300',
+      subResultText: '합불 결과가 아직 입력되지 않음',
+      isRegistered: false
+    }
+  }
+
+  // 4) 입력은 되었으나 판정 칸이 애매한 경우 (기존 추정 규칙 유지)
   const u = String(app.univName || '')
   const g = Number(app.allSubjectGrade || app.score9Grade || app.mainSubjectGrade || targetGpaVal)
   const isPass = evaluateAppPass(app, targetGpaVal)
@@ -2724,6 +2749,9 @@ const peerApplications = computed(() => {
   if (appsSource.length === 0 && applications.value && applications.value.length > 0) {
     appsSource = applications.value.filter(a => (a.isGraduate || a.isSenior) && (a.academicYear && parseInt(String(a.academicYear).replace(/[^0-9]/g, ''), 10) < currentAcademicYearNum))
   }
+
+  // 선배 실적 사례는 합불이 입력된 지원만 사용 (미입력 제외)
+  appsSource = (appsSource || []).filter(isResultEntered)
 
   if (!appsSource || appsSource.length === 0) return []
   const gpa = targetGpa.value

@@ -1486,7 +1486,7 @@ export function findDoppelgangerSeniors(student, allApplications = []) {
       let badgeClass = 'bg-slate-100 text-slate-600'
 
       // Case A: 실제 원장에 합불 결과(finalStage / registerStatus / candidateRank / failReason)가 명시된 경우
-      const hasExplicitResult = stage !== '' || reg !== '' || (cand !== '' && cand !== '0' && cand !== '-') || failR !== ''
+      const hasExplicitResult = (stage !== '' || reg !== '' || (cand !== '' && cand !== '0' && cand !== '-') || failR !== '') && a.hasResult !== false
 
       if (hasExplicitResult) {
         if (stage.includes('최초') || (stage.includes('합격') && !stage.includes('불합')) || reg === 'Y') {
@@ -1503,75 +1503,9 @@ export function findDoppelgangerSeniors(student, allApplications = []) {
           failCount++
         }
       } else {
-        // Case B: 아직 원장에 합불 결과가 비어있는 경우 (현 수시 접수 원장)
-        // 객관적 대학 70% 컷(getHistoricalPassCut)과 학생 내신의 실질 격차(ΔGPA)로 실제 합불 결과 정밀 판정!
-        const passCut = getHistoricalPassCut(a, allApplications)
-        // delta: 학생 내신 - 대학 합격선 (음수면 학생 내신 숫자가 작음 = 학생이 더 우수함!)
-        const delta = Number((senior.gpa - passCut).toFixed(2))
-        const aType = String(a.admissionType || '')
-
-        if (/논술|실기/.test(aType)) {
-          // 논술/실기 전형: 경쟁률 변수가 크므로 보수적 판정
-          if (delta <= -0.40) {
-            resultBadge = '최초합격'
-            badgeClass = 'bg-emerald-100 text-emerald-800 font-bold'
-            passCount++
-          } else if (delta <= 0.15) {
-            resultBadge = '충원합격'
-            badgeClass = 'bg-indigo-100 text-indigo-800 font-bold'
-            reserveCount++
-          } else {
-            resultBadge = '불합격'
-            badgeClass = 'bg-slate-100 text-slate-600'
-            failCount++
-          }
-        } else if (aType.includes('종합') || aType.includes('서류') || aType.includes('면접')) {
-          // 학생부종합 전형: 정성평가 및 경쟁률을 고려한 정밀 판정
-          if (delta <= -0.15) {
-            resultBadge = '최초합격'
-            badgeClass = 'bg-emerald-100 text-emerald-800 font-bold'
-            passCount++
-          } else if (delta <= 0.10) {
-            const estCand = Math.max(1, Math.round((delta + 0.15) * 15))
-            resultBadge = `추합(예비${estCand})`
-            badgeClass = 'bg-indigo-100 text-indigo-800 font-bold'
-            reserveCount++
-          } else if (delta <= 0.28) {
-            resultBadge = '추합(후순위)'
-            badgeClass = 'bg-indigo-100 text-indigo-800 font-bold'
-            reserveCount++
-          } else {
-            resultBadge = '불합격'
-            badgeClass = 'bg-slate-100 text-slate-600'
-            failCount++
-          }
-        } else {
-          // 일반 학생부교과 전형: 정량 컷 중심 판정
-          if (delta <= -0.10) {
-            resultBadge = '최초합격'
-            badgeClass = 'bg-emerald-100 text-emerald-800 font-bold'
-            passCount++
-          } else if (delta <= 0.10) {
-            if (delta <= 0.00) {
-              resultBadge = '최초합격'
-              badgeClass = 'bg-emerald-100 text-emerald-800 font-bold'
-              passCount++
-            } else {
-              const estCand = Math.max(1, Math.round(delta * 20))
-              resultBadge = `추합(예비${estCand})`
-              badgeClass = 'bg-indigo-100 text-indigo-800 font-bold'
-              reserveCount++
-            }
-          } else if (delta <= 0.30) {
-            resultBadge = '추합(후순위)'
-            badgeClass = 'bg-indigo-100 text-indigo-800 font-bold'
-            reserveCount++
-          } else {
-            resultBadge = '불합격'
-            badgeClass = 'bg-slate-100 text-slate-600'
-            failCount++
-          }
-        }
+        // Case B: 합불 결과가 입력되지 않은 경우 → 결과를 추정하지 않고 '결과 미입력'으로 표시 (합격률 계산에서도 제외)
+        resultBadge = '결과 미입력'
+        badgeClass = 'bg-slate-50 text-slate-400'
       }
 
       return {
@@ -1592,7 +1526,11 @@ export function findDoppelgangerSeniors(student, allApplications = []) {
       passCount,
       reserveCount,
       failCount,
-      passRate: senior.apps.length > 0 ? Math.round(((passCount + reserveCount) / senior.apps.length) * 100) : 0,
+      // 합격률 = (최초+충원) ÷ 합불이 입력된 지원 (미입력 제외)
+      passRate: (passCount + reserveCount + failCount) > 0
+        ? Math.round(((passCount + reserveCount) / (passCount + reserveCount + failCount)) * 100)
+        : 0,
+      unenteredCount: senior.apps.length - (passCount + reserveCount + failCount),
       apps: formattedApps
     }
   })

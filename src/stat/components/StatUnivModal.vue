@@ -34,7 +34,7 @@
                 <span class="inline-flex items-center gap-1">
                   최종 합격: 
                   <strong class="text-emerald-400 font-extrabold font-mono">
-                    {{ univStats.finalPassCount }}건 ({{ univStats.passRate }}%)
+                    {{ univStats.finalPassCount }}건 ({{ univStats.passRate }}%, 입력률 {{ univStats.inputRate }}%)
                   </strong>
                 </span>
                 <template v-if="univStats.stage1PassCount > 0">
@@ -312,6 +312,7 @@
 import { ref, computed } from 'vue'
 import * as XLSX from 'xlsx'
 import { maskName, maskShortClassNum, isFullMaskActive, formatGrade } from '../composables/useStatData'
+import { isResultEntered } from '../utils/passRate'
 
 const props = defineProps({
   univ: {
@@ -476,7 +477,10 @@ const univStats = computed(() => {
   })
 
   const total = apps.length
-  const passRate = total > 0 ? ((finalPassCount / total) * 100).toFixed(1) : '0.0'
+  // 합격률은 합불이 입력된 지원만으로 계산 (미입력 제외)
+  const enteredCount = apps.filter(isResultEntered).length
+  const passRate = enteredCount > 0 ? ((finalPassCount / enteredCount) * 100).toFixed(1) : '0.0'
+  const inputRate = total > 0 ? ((enteredCount / total) * 100).toFixed(0) : '0'
   const avgPassedGrade = passedGrades.length > 0 
     ? (passedGrades.reduce((a, b) => a + b, 0) / passedGrades.length).toFixed(2)
     : null
@@ -487,6 +491,8 @@ const univStats = computed(() => {
     stage1PassCount,
     failCount,
     passRate,
+    inputRate,
+    enteredCount,
     avgPassedGrade,
     passedGrades
   }

@@ -21,11 +21,15 @@
       <div class="flex items-center gap-2 shrink-0 self-start md:self-center">
         <div class="bg-slate-50 border border-slate-200 px-3 py-1.5 rounded-xl text-right">
           <span class="text-[10px] text-slate-600 block">선택 그룹 총 지원</span>
-          <span class="text-sm font-black text-indigo-700 font-mono">{{ activeGroupStats.total }}건</span>
+          <span class="text-sm font-black text-indigo-700 font-mono">{{ activeGroupStats.applyTotal ?? activeGroupStats.total }}건</span>
         </div>
         <div class="bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-xl text-right">
-          <span class="text-[10px] text-emerald-800 block">최종 합격률</span>
+          <span class="text-[10px] text-emerald-800 block">최종 합격률 (미입력 제외)</span>
           <span class="text-sm font-black text-emerald-700 font-mono">{{ activeGroupStats.overallRate }}%</span>
+        </div>
+        <div class="bg-amber-50 border border-amber-200 px-3 py-1.5 rounded-xl text-right">
+          <span class="text-[10px] text-amber-800 block">합불 입력률</span>
+          <span class="text-sm font-black text-amber-700 font-mono">{{ activeGroupStats.inputRate ?? 0 }}%</span>
         </div>
       </div>
     </div>
@@ -72,7 +76,7 @@
                   activeGroupId === group.id ? 'bg-white/20 text-white' : 'bg-slate-200 text-slate-600'
                 ]"
               >
-                {{ groupStatsMap[group.id]?.total || 0 }}건
+                {{ groupStatsMap[group.id]?.applyTotal || 0 }}건
               </span>
             </div>
             <div class="font-black text-xs tracking-tight leading-tight">{{ group.title }}</div>
@@ -93,7 +97,7 @@
               activeGroupId === group.id ? 'border-white/20 text-white' : 'border-slate-200 text-slate-600'
             ]"
           >
-            <span>합격률</span>
+            <span>합격률 <span class="font-medium opacity-75">(입력 {{ groupStatsMap[group.id]?.inputRate || 0 }}%)</span></span>
             <span class="font-mono text-xs font-black">{{ groupStatsMap[group.id]?.overallRate || 0 }}%</span>
           </div>
         </button>
@@ -340,6 +344,7 @@ import {
 import { Bar } from 'vue-chartjs'
 import { useData } from '../composables/useStatData'
 import { isMedicalDept } from '../utils/medicalDept'
+import { onlyEntered, inputRateOf } from '../utils/passRate'
 
 ChartJS.register(
   CategoryScale,
@@ -497,11 +502,15 @@ const groupStatsMap = computed(() => {
   const result = {}
 
   UNIV_GROUPS_CONFIG.forEach(cfg => {
-    const groupApps = cfg.id === 'ALL'
+    const allGroupApps = cfg.id === 'ALL'
       ? apps
       : apps.filter(a => cfg.matcher(a.univName, a.dept))
+    // 합격률은 합불이 입력된 지원만으로 계산 (미입력 제외)
+    const groupApps = onlyEntered(allGroupApps)
 
     const total = groupApps.length
+    const applyTotal = allGroupApps.length
+    const inputRate = inputRateOf(allGroupApps)
     const passedApps = groupApps.filter(isPass)
     const passed = passedApps.length
     const overallRate = calcRate(passed, total)
@@ -560,6 +569,8 @@ const groupStatsMap = computed(() => {
 
     result[cfg.id] = {
       total,
+      applyTotal,
+      inputRate,
       passed,
       overallRate,
       general: { total: generalApps.length, passed: generalPassed, rate: generalRate },
@@ -697,7 +708,7 @@ const groupInsightComment = computed(() => {
 
   return parts.length > 0
     ? `${groupTitle} 분석: ${parts.join(' ')}`
-    : `${groupTitle} 전체 합격률은 ${stats.overallRate}%(지원 ${stats.total}건 중 ${stats.passed}건 합격)입니다.`
+    : `${groupTitle} 전체 합격률은 ${stats.overallRate}%(합불 입력 ${stats.total}건 중 ${stats.passed}건 합격, 입력률 ${stats.inputRate ?? 0}%)입니다.`
 })
 
 // Gemini AI 심층 분석 인사이트 (전체 대입통계 AI 분석 연동)

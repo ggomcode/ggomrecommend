@@ -212,8 +212,12 @@ returns text[] language sql immutable set search_path = '' as $$
     case when p ~ '면접' then '면접' end,
     case when p ~ '서류' then '서류' end,
     case when p ~ '농어촌' then '농어촌' end,
-    case when p ~ '(기회균형|고른기회|사회배려|기초생활|차상위|보훈|사배)' then '기회' end,
-    case when p ~ '(지역균형|지균|학교장|고교추천|추천형)' then '지균' end
+    case when p ~ '(기회균형|기균|고른기회|사회배려|기초생활|차상위|보훈|사배)' then '기회' end,
+    case when p ~ '(지역균형|지균|학교장|고교추천|추천형)' then '지균' end,
+    case when p ~ '(만학도|성인학습자|재직자)' then '성인' end,
+    case when p ~ '(장애인|특수교육대상)' then '장애' end,
+    case when p ~ '특성화고' then '특성화' end,
+    case when p ~ '(외국인|재외국민)' then '외국' end
   ], null);
 $$;
 

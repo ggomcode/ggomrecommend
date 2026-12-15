@@ -4,6 +4,7 @@ import rawAppsData from '../data/applications.json'
 export { rawAppsData }
 import { SENIOR_BENCHMARK_APPLICATIONS } from '../data/seniorBenchmarkApplications.js'
 import { MULTI_YEAR_STATS, computeYearMultiYearStats } from '../data/multiYearStats.js'
+import { onlyEntered, inputRateOf } from '../utils/passRate.js'
 import { 
   getKcueSheetId,
   extractSheetId, 
@@ -841,14 +842,22 @@ export async function compileComprehensiveStatPayload(academicYear) {
   const sName = (schoolName.value && schoolName.value !== '우리학교') ? schoolName.value : '우리고등학교'
 
   // 1. 해당 학년도 applications 데이터 가져오기
-  const apps = await getApplicationsForAcademicYear(yr)
+  const allApps = await getApplicationsForAcademicYear(yr)
+  // 합격률은 합불이 입력된 지원만으로 계산 (미입력 제외)
+  const apps = onlyEntered(allApps)
 
   // 2. 수시 지원 통계 요약 집계
-  const totalApps = apps.length
-  const isPass = (a) => String(a.result || a.passStatus || '').includes('합격')
+  const totalApps = allApps.length
+  const enteredApps = apps.length
+  const inputRate = inputRateOf(allApps)
+  const isPass = (a) => {
+    const final = String(a.finalStage || a.result || a.passStatus || '').trim()
+    if (final.includes('불합')) return false
+    return final.includes('합격') || final.includes('충원') || final.includes('최초') || String(a.registerStatus || '').trim() === 'Y'
+  }
   const passedApps = apps.filter(isPass)
   const totalPassed = passedApps.length
-  const overallPassRate = totalApps > 0 ? Number(((totalPassed / totalApps) * 100).toFixed(1)) : 0
+  const overallPassRate = enteredApps > 0 ? Number(((totalPassed / enteredApps) * 100).toFixed(1)) : 0
 
   // 전형유형별 (교과 vs 종합)
   const gyogwaApps = apps.filter(a => String(a.admissionType || '').includes('교과'))
@@ -888,7 +897,7 @@ export async function compileComprehensiveStatPayload(academicYear) {
 
   const groupStats = {
     ALL: {
-      total: totalApps,
+      total: enteredApps,
       passed: totalPassed,
       passRate: overallPassRate,
       gyogwaRate,
@@ -934,7 +943,7 @@ export async function compileComprehensiveStatPayload(academicYear) {
   ]
   const bandStats = {
     ALL: {
-      total: totalApps,
+      total: enteredApps,
       passed: totalPassed,
       passRate: overallPassRate,
       gyogwaRate,
@@ -1010,6 +1019,8 @@ export async function compileComprehensiveStatPayload(academicYear) {
     schoolName: sName,
     summary: {
       totalApps,
+      enteredApps,
+      inputRate,
       totalPassed,
       overallPassRate,
       gyogwa: { total: gyogwaApps.length, passed: gyogwaPassed, passRate: gyogwaRate },

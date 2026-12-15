@@ -667,10 +667,10 @@
           <div>
             <div class="flex items-center gap-2">
               <span class="flex items-center justify-center w-6 h-6 rounded-lg bg-indigo-50 text-indigo-700 text-xs font-black border border-indigo-200">📈</span>
-              <h4 class="text-base font-black text-slate-900 m-0">{{ academicYearLabel }} 모의고사 회차별 성적 추이 (3월 ➔ 10월)</h4>
+              <h4 class="text-base font-black text-slate-900 m-0">{{ academicYearLabel }} {{ mockTrendTitle }}</h4>
             </div>
             <p class="text-xs text-slate-500 m-0 mt-1">
-              {{ hasCsatData ? '3월~10월 모의고사 및 수능 실채점에 따른' : '3월·5월·6월·7월·9월·10월 모의고사 회차에 따른' }} 영역별 평균 등급과 응시 인원수 변화 추이를 종합 분석합니다.
+              {{ mockTrendRangeText }}에 따른 영역별 평균 등급과 응시 인원수 변화 추이를 종합 분석합니다.
             </p>
           </div>
 
@@ -698,6 +698,7 @@
             <!-- 추이 보기 모드 탭 (선택과목 분리 / 5개영역 통합 / 응시 인원수) -->
             <div class="inline-flex rounded-xl bg-slate-100 p-0.5 border border-slate-200 text-xs">
               <button
+                v-if="hasElectiveSubjects"
                 type="button"
                 @click="mockTrendViewMode = 'SPLIT'"
                 :class="[
@@ -2463,7 +2464,7 @@ import {
   STANDARD_SOCIAL_SUBJECTS,
   normalizeSubject
 } from '../utils/satamRunCalculator.js'
-import { fetchAndParseKcueMockData, DEFAULT_CSAT_PASS_RATE_BENCHMARK, OFFICIAL_CSAT_PASS_RATE_SUMMARY } from '../../api/statApi.js'
+import { fetchAndParseKcueMockData, getKcueSheetId, getActualGoogleSheetTabs, DEFAULT_CSAT_PASS_RATE_BENCHMARK, OFFICIAL_CSAT_PASS_RATE_SUMMARY } from '../../api/statApi.js'
 import { schoolName } from '../../utils/schoolConfig'
 import { useStatData, maskName, maskClassBadge } from '../composables/useStatData.js'
 
@@ -2620,6 +2621,43 @@ const {
 } = useStatData()
 
 const localCustomMockRecords = ref([])
+
+// 같은 학생들의 고1·고2 성적 (성적 추이 그래프 앞부분에 이어 붙임)
+//  - 고2 성적: 1년 전 'YYYY모의결과' 시트의 2학년 성적
+//  - 고1 성적: 2년 전 'YYYY모의결과' 시트의 1학년 성적
+const prevGradeMockRecords = ref({ 1: [], 2: [] })
+let prevGradeLoadSeq = 0
+watch(selectedAcademicYear, async (yr) => {
+  const seq = ++prevGradeLoadSeq
+  prevGradeMockRecords.value = { 1: [], 2: [] }
+  const year = Number(yr)
+  if (!year) return
+  try {
+    const sheetId = await getKcueSheetId()
+    const tabs = await getActualGoogleSheetTabs(sheetId)
+    const result = { 1: [], 2: [] }
+    for (const grade of [2, 1]) {
+      const sheetYear = String(year - (3 - grade)) // 고2: 1년 전, 고1: 2년 전
+      // 해당 연도 결과 탭이 실제로 있을 때만 읽음 (없으면 로더가 다른 연도 탭으로 대체해 다른 학생 성적이 섞이므로)
+      const hasTab = (tabs || []).some(t => t.includes(sheetYear) && (t.includes('모의결과') || (t.includes('모의') && t.includes('결과'))))
+      if (!hasTab) continue
+      try {
+        const records = await fetchAndParseKcueMockData(sheetId, null, null, false, sheetYear)
+        result[grade] = (records || []).filter(r => Number(r.grade) === grade)
+      } catch {
+        // 이 학년 시트를 읽지 못하면 건너뜀
+      }
+      if (seq !== prevGradeLoadSeq) return
+    }
+    if (seq !== prevGradeLoadSeq) return
+    prevGradeMockRecords.value = result
+  } catch {
+    // 시트 목록을 읽지 못하면 고3 성적만 표시
+  }
+}, { immediate: true })
+
+// 2028학년도(현재 고2)부터는 수능 개편으로 국어·수학 선택과목이 없음
+const hasElectiveSubjects = computed(() => Number(selectedAcademicYear.value) <= 2027)
 
 onMounted(() => {
   if (Number(selectedAcademicYear.value) >= 2027 && (!mockExamRecords.value || mockExamRecords.value.length === 0)) {
@@ -2958,6 +2996,20 @@ function extractExamMonth(r) {
   const name = String(r.examName || '').trim()
   if (/^(10|[3-9])$/.test(name)) return name
   const match = name.match(/(10|[3-9])\s*월?/)
+  if (match) return match[1]
+  return null
+}
+
+// 고1·고2 학평 회차 추출 (11월 학평이 있으므로 3~11월 인정, 수능 없음)
+function extractLowerGradeExamMonth(r) {
+  if (!r) return null
+  if (r.monthOrder) {
+    const mo = Number(r.monthOrder)
+    if (mo >= 3 && mo <= 11) return String(mo)
+  }
+  const name = String(r.examName || '').trim()
+  if (/^(1[01]|[3-9])$/.test(name)) return name
+  const match = name.match(/(1[01]|[3-9])\s*월/)
   if (match) return match[1]
   return null
 }
@@ -3661,12 +3713,41 @@ const currentSatAnalysis = computed(() => {
 const mockExamTrendSeries = computed(() => {
   const records = highSchoolMockRecords.value
 
-  // 표준 회차 순서 (3월, 5월, 6월, 7월, 9월, 10월)
-  const standardMonths = ['3', '5', '6', '7', '9', '10']
+  const lowerRecords = prevGradeMockRecords.value || { 1: [], 2: [] }
 
-  return standardMonths.map(mKey => {
-    const meta = MOCK_EXAM_MONTH_META.find(m => m.key === mKey)
-    const monthRecords = records.filter(r => extractExamMonth(r) === mKey)
+  // x축 = 실제로 성적이 입력된 회차 (고1 회차 ➔ 고2 회차 ➔ 고3 회차 ➔ 11월 수능 순서)
+  // 고3 성적이 아직 없으면 표준 회차(3·5·6·7·9·10월) 틀만 보여줌
+  const sortMonths = (keys) => {
+    const list = [...keys].filter(k => k !== 'CSAT').sort((a, b) => Number(a) - Number(b))
+    if (keys.has('CSAT')) list.push('CSAT')
+    return list
+  }
+  const g3Months = sortMonths(new Set(records.map(r => extractExamMonth(r)).filter(Boolean)))
+  const g1Months = sortMonths(new Set((lowerRecords[1] || []).map(r => extractLowerGradeExamMonth(r)).filter(Boolean)))
+  const g2Months = sortMonths(new Set((lowerRecords[2] || []).map(r => extractLowerGradeExamMonth(r)).filter(Boolean)))
+  const hasLower = g1Months.length > 0 || g2Months.length > 0
+
+  const axis = [
+    ...g1Months.map(mKey => ({ grade: 1, mKey })),
+    ...g2Months.map(mKey => ({ grade: 2, mKey })),
+    ...(g3Months.length > 0 ? g3Months : ['3', '5', '6', '7', '9', '10']).map(mKey => ({ grade: 3, mKey }))
+  ]
+
+  return axis.map(({ grade, mKey }) => {
+    let meta
+    if (grade < 3) {
+      meta = { label: `고${grade} ${mKey}월 학평`, shortLabel: `고${grade} ${mKey}월` }
+    } else if (mKey === 'CSAT') {
+      meta = { label: '11월 수능 (실채점)', shortLabel: '11월 수능' }
+    } else {
+      const base = MOCK_EXAM_MONTH_META.find(m => m.key === mKey)
+      meta = base
+        ? { label: hasLower ? `고3 ${base.label}` : base.label, shortLabel: hasLower ? `고3 ${base.shortLabel}` : base.shortLabel }
+        : { label: `${hasLower ? '고3 ' : ''}${mKey}월 모의고사`, shortLabel: `${hasLower ? '고3 ' : ''}${mKey}월` }
+    }
+    const monthRecords = grade < 3
+      ? (lowerRecords[grade] || []).filter(r => extractLowerGradeExamMonth(r) === mKey)
+      : records.filter(r => extractExamMonth(r) === mKey)
     const analysis = computeMockRecordAnalysis(monthRecords, mKey, false)
     const mathDet = analysis.subjectsDetail?.math || {}
     const korDet = analysis.subjectsDetail?.kor || {}
@@ -3678,8 +3759,19 @@ const mockExamTrendSeries = computed(() => {
     const countLabel = hasData ? ` (${analysis.studentCount}명)` : ''
     const shortLabel = meta ? meta.shortLabel : `${mKey}월`
 
+    // 고1·고2는 국어·수학 선택과목이 없어 공통 평균을 따로 그림 (선택과목 분리 보기용)
+    const unmae = hasData ? (Number(korDet.unmaeAvg) || null) : null
+    const hwajak = hasData ? (Number(korDet.hwajakAvg) || null) : null
+    const mijuk = hasData ? (Number(mathDet.mijukAvg) || null) : null
+    const hwaktong = hasData ? (Number(mathDet.hwaktongAvg) || null) : null
+    const korTotal = hasData ? (Number(korDet.totalAvg) || analysis.grades[0]) : null
+    const mathTotal = hasData ? (Number(mathDet.totalAvg) || analysis.grades[1]) : null
+
     return {
-      monthKey: mKey,
+      grade,
+      monthKey: grade < 3 ? `G${grade}-${mKey}` : mKey,
+      korCommonAvg: grade < 3 && unmae == null && hwajak == null ? (Number(korTotal) || null) : null,
+      mathCommonAvg: grade < 3 && mijuk == null && hwaktong == null ? (Number(mathTotal) || null) : null,
       label: hasData ? `${shortLabel}${countLabel}` : shortLabel,
       fullName: meta ? meta.label : `${mKey}월 모의고사`,
       studentCount: analysis.studentCount,
@@ -3712,6 +3804,36 @@ const mockExamTrendSeries = computed(() => {
   })
 })
 
+// 그래프 제목·설명: 실제 x축 처음·끝 회차로 표시
+const mockTrendTitle = computed(() => {
+  const series = mockExamTrendSeries.value || []
+  const firstGrade = series.find(s => s.grade < 3)?.grade
+  const hasCsat = series.some(s => s.monthKey === 'CSAT')
+  const first = series[0]?.fullName?.replace(/\s*\(.*\)$/, '') || '3월'
+  const last = series[series.length - 1]?.fullName?.replace(/\s*\(.*\)$/, '') || '10월'
+  const kind = firstGrade ? `고${firstGrade} ➔ 고3 모의고사` + (hasCsat ? '·수능' : '') : '모의고사' + (hasCsat ? '·수능' : '')
+  return `${kind} 회차별 성적 추이 (${first} ➔ ${last})`
+})
+
+const mockTrendRangeText = computed(() => {
+  const series = mockExamTrendSeries.value || []
+  const firstGrade = series.find(s => s.grade < 3)?.grade
+  const hasCsat = series.some(s => s.monthKey === 'CSAT')
+  if (firstGrade) return `같은 학생들의 고${firstGrade} 학평부터 고3 모의고사${hasCsat ? ' 및 수능 실채점' : ''}까지 회차`
+  return hasCsat ? '3월~10월 모의고사 및 수능 실채점' : '모의고사 회차'
+})
+
+// 선택과목 분리 보기의 '공통' 선 이름 (예: '고1·고2 공통')
+const lowerGradeCommonLabel = computed(() => {
+  const grades = [...new Set((mockExamTrendSeries.value || []).filter(s => s.grade < 3).map(s => s.grade))].sort()
+  return grades.map(g => `고${g}`).join('·') + ' 공통'
+})
+
+// 선택과목이 없는 학년도(2028~)는 '선택과목 분리' 보기를 쓰지 않고 '5개 영역 통합'으로 표시
+watch(hasElectiveSubjects, (has) => {
+  if (!has && mockTrendViewMode.value === 'SPLIT') mockTrendViewMode.value = 'COMBINED'
+}, { immediate: true })
+
 const mockExamTrendChartData = computed(() => {
   const series = mockExamTrendSeries.value
   const labels = series.map(s => s.label)
@@ -3735,9 +3857,38 @@ const mockExamTrendChartData = computed(() => {
 
   // 1. 선택과목 분리 모드 (SPLIT) - 기본 및 강력 추천
   if (mockTrendViewMode.value === 'SPLIT') {
+    // 고2 회차(선택과목 없음)의 국어·수학 공통 평균 — 값이 있을 때만 범례에 표시
+    const g2CommonDatasets = []
+    if (series.some(s => s.korCommonAvg != null)) {
+      g2CommonDatasets.push({
+        label: `국어 (${lowerGradeCommonLabel.value})`,
+        data: series.map(s => s.korCommonAvg),
+        borderColor: '#94a3b8',
+        backgroundColor: '#1d4ed8',
+        borderWidth: 2,
+        tension: 0.3,
+        pointRadius: 4.5,
+        pointHoverRadius: 6.5,
+        pointStyle: 'rect'
+      })
+    }
+    if (series.some(s => s.mathCommonAvg != null)) {
+      g2CommonDatasets.push({
+        label: `수학 (${lowerGradeCommonLabel.value})`,
+        data: series.map(s => s.mathCommonAvg),
+        borderColor: '#94a3b8',
+        backgroundColor: '#7c3aed',
+        borderWidth: 2,
+        tension: 0.3,
+        pointRadius: 5,
+        pointHoverRadius: 7,
+        pointStyle: 'circle'
+      })
+    }
     return {
       labels,
       datasets: [
+        ...g2CommonDatasets,
         {
           label: '수학 (미적분/기하)',
           data: series.map(s => s.mijukAvg),
@@ -4627,7 +4778,8 @@ const currentSchoolName = computed(() => (schoolName.value && schoolName.value !
 
 // 4~5등급 최저 반영 vs 미반영 합격률 실측 계산
 const grade4to5MinVsNoMinPassStats = computed(() => {
-  const apps = applications.value || []
+  // 합격률은 합불이 입력된 지원만으로 계산 (미입력 제외)
+  const apps = (applications.value || []).filter(a => a && a.hasResult !== false)
   let minTotal = 0, minPassed = 0
   let noMinTotal = 0, noMinPassed = 0
 

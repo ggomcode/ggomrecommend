@@ -267,6 +267,8 @@ const scatterLayoutData = computed(() => {
     const uName = (app.univName || '').trim()
     if (!activeUnivSet.has(uName)) continue
 
+    // 합불이 입력되지 않은 지원은 합격/불합격 점으로 찍지 않음 (미입력을 불합격으로 보이지 않게)
+    if (app.hasResult === false) continue
     const rawGrade = app.allSubjectGrade || app.score9Grade || app.mainSubjectGrade
     if (rawGrade == null || isNaN(rawGrade)) continue
     const appYear = String(app.academicYear || props.baseAcademicYear || '2027')

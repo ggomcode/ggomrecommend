@@ -17,7 +17,7 @@
                   : 'bg-teal-500/20 text-teal-200 border-teal-400/40'
               ]"
             >
-              {{ selectedAcademicYear }}학년도 {{ is2027Mode ? '농어촌 시스템 실시간 연동' : '대교협 결과 분석' }}
+              {{ selectedAcademicYear }}학년도 {{ is2027Mode ? '농어촌 시스템 실시간 연동' : (isCurrentResultView ? '대교협 지원 · 합불 입력 분석' : '대교협 결과 분석') }}
             </span>
           </div>
           <h1 class="text-xl sm:text-2xl font-black text-white m-0 tracking-tight">
@@ -34,14 +34,30 @@
         <div class="bg-white/10 backdrop-blur-md rounded-2xl p-4 border border-white/15 flex flex-col items-end shrink-0 text-right">
           <span class="text-[11px] text-slate-300 font-medium">분석 데이터 출처</span>
           <span class="text-sm font-black text-emerald-300 mt-0.5">
-            {{ is2027Mode ? `${schoolName} 농어촌 통합 시스템 (DB)` : `구글 스프레드시트 (${selectedAcademicYear}수시)` }}
+            {{ is2027Mode ? `${schoolName} 농어촌 통합 시스템 (DB)` : (isCurrentResultView ? `대교협 ${selectedAcademicYear}수시 지원 + 합불 입력` : `구글 스프레드시트 (${selectedAcademicYear}수시)`) }}
           </span>
           <span v-if="is2027Mode" class="text-[10px] text-emerald-300 mt-1 font-semibold">
-            💡 2027 대입은 지망 접수 진행 중 (합불 결과는 추후 반영)
+            💡 농어촌 시스템 1~6지망 신청 현황
+          </span>
+          <span v-else-if="isCurrentResultView" class="text-[10px] text-amber-300 mt-1 font-semibold">
+            📝 합불 입력 진행 중 (입력률 {{ kpi.inputRate ?? 0 }}%, 합격률은 미입력 제외)
           </span>
           <span v-else class="text-[10px] text-teal-200 mt-1 font-semibold">
             🎯 대입 전형 종료 완료 데이터 (합불·등록 포함)
           </span>
+          <!-- 2027: 결과 / 지망 보기 전환 -->
+          <div v-if="is2027Year" class="mt-2 inline-flex rounded-lg bg-white/10 p-0.5 border border-white/20 text-[11px]">
+            <button
+              type="button"
+              @click="view2027 = 'result'"
+              :class="['px-2.5 py-1 rounded-md font-bold cursor-pointer border-none transition-colors', view2027 === 'result' ? 'bg-white text-emerald-900' : 'bg-transparent text-emerald-100 hover:text-white']"
+            >지원·합불 결과</button>
+            <button
+              type="button"
+              @click="view2027 = 'choice'"
+              :class="['px-2.5 py-1 rounded-md font-bold cursor-pointer border-none transition-colors', view2027 === 'choice' ? 'bg-white text-emerald-900' : 'bg-transparent text-emerald-100 hover:text-white']"
+            >지망 현황</button>
+          </div>
         </div>
       </div>
     </div>
@@ -76,7 +92,8 @@
           </p>
           <p class="text-[11px] text-slate-500 mt-1 m-0">
             <template v-if="!is2027Mode">
-              합격률 <strong class="text-emerald-600 font-black">{{ kpi.passRate }}%</strong> 
+              합격률 <strong class="text-emerald-600 font-black">{{ kpi.passRate }}%</strong>
+              · 입력률 <strong class="text-amber-600 font-bold">{{ kpi.inputRate }}%</strong>
               (최종등록 <strong class="text-teal-600 font-bold">{{ kpi.registeredCount }}</strong>건)
             </template>
             <template v-else>
@@ -171,6 +188,7 @@
                   <template v-if="!is2027Mode">
                     <span class="text-slate-300">|</span>
                     <span class="font-bold text-emerald-600">{{ u.passCount }}건 합격 ({{ u.passRate }}%)</span>
+                    <span class="text-slate-400 font-medium">입력 {{ u.inputRate }}%</span>
                   </template>
                   <template v-else>
                     <span class="text-slate-300">|</span>
@@ -237,7 +255,7 @@
 
               <div class="flex items-center justify-between text-[11px] text-slate-500 font-medium">
                 <template v-if="!is2027Mode">
-                  <span>합격: <strong class="text-emerald-600 font-bold">{{ t.passCount }}건</strong> ({{ t.passRate }}%)</span>
+                  <span>합격: <strong class="text-emerald-600 font-bold">{{ t.passCount }}건</strong> ({{ t.passRate }}%, 입력 {{ t.inputRate }}%)</span>
                   <span>평균내신: <strong class="text-slate-800 font-mono">{{ t.avgGrade }}등급</strong></span>
                 </template>
                 <template v-else>
@@ -491,7 +509,7 @@
               class="hover:bg-slate-50/80 transition-colors"
             >
               <td class="py-2 px-3 text-center text-slate-400 font-mono">{{ idx + 1 }}</td>
-              <td class="py-2 px-3 text-center font-mono font-semibold">{{ st.classNum }}반 {{ st.studentNum }}번</td>
+              <td class="py-2 px-3 text-center font-mono font-semibold">{{ String(st.classNum).includes('졸업') ? st.classNum : `${st.classNum}반` }} {{ st.studentNum }}번</td>
               <td class="py-2 px-3 font-bold text-slate-900">{{ maskName(st.name) }}</td>
               <td class="py-2 px-4 font-semibold text-slate-800">{{ st.univName }}</td>
               <td class="py-2 px-4 text-slate-600">{{ st.dept || '-' }}</td>
@@ -530,6 +548,7 @@ import { useAuthStore } from '../../../stores/auth'
 import { schoolName } from '../../../utils/schoolConfig'
 import { getAllRuralApplications, getRuralEligibilityList, getRuralTracks } from '../../../api/ruralApi'
 import { decryptText } from '../../../utils/cryptoUtils'
+import { isResultEntered } from '../../utils/passRate'
 
 const auth = useAuthStore()
 const { selectedAcademicYear, applications } = useStatData()
@@ -559,9 +578,13 @@ const sys2027Students = ref([])
 const sys2027Tracks = ref([])
 const isLoadingSys2027 = ref(false)
 
-const is2027Mode = computed(() => {
-  return String(selectedAcademicYear.value) === '2027'
-})
+// 2027학년도는 두 가지 보기: 'result' = 대교협 지원 + 합불 입력 결과(기본), 'choice' = 농어촌 시스템 1~6지망 현황
+const is2027Year = computed(() => String(selectedAcademicYear.value) === '2027')
+const view2027 = ref('result')
+// 아래 화면 분기에서 쓰는 '지망 현황 모드' 여부
+const is2027Mode = computed(() => is2027Year.value && view2027.value === 'choice')
+// 2027 결과 보기 (진행 중인 학년도라 문구를 다르게 표시)
+const isCurrentResultView = computed(() => is2027Year.value && view2027.value === 'result')
 
 // 2027학년도 농어촌 시스템 데이터 로드
 async function load2027RuralData() {
@@ -655,11 +678,12 @@ const rawRuralList = computed(() => {
       region: app.region,
       finalStage: app.finalStage,
       registerStatus: app.registerStatus,
+      hasResult: isResultEntered(app),
       isPass,
       isFail,
       isReg,
       isChoice: false,
-      statusText: isReg ? '최종 등록' : (isPass ? '최종 합격' : (isFail ? '불합격' : (finalSt || '결과 미등록')))
+      statusText: isReg ? '최종 등록' : (isPass ? '최종 합격' : (isFail ? '불합격' : (finalSt || '결과 미입력')))
     }
   })
 })
@@ -710,7 +734,10 @@ const kpi = computed(() => {
   // 2025/2026 모드
   const finalPassCount = list.filter(a => a.isPass).length
   const registeredCount = list.filter(a => a.isReg).length
-  const passRate = totalCount > 0 ? Math.round((finalPassCount / totalCount) * 100) : 0
+  // 합격률은 합불이 입력된 지원만으로 계산 (미입력 제외)
+  const enteredCount = list.filter(isResultEntered).length
+  const passRate = enteredCount > 0 ? Math.round((finalPassCount / enteredCount) * 100) : 0
+  const inputRate = totalCount > 0 ? Math.round((enteredCount / totalCount) * 100) : 0
 
   const passGrades = list.filter(a => a.isPass).map(a => parseFloat(a.grade)).filter(n => !isNaN(n))
   const avgPassGrade = passGrades.length > 0 ? (passGrades.reduce((a, b) => a + b, 0) / passGrades.length).toFixed(2) : '-'
@@ -725,6 +752,8 @@ const kpi = computed(() => {
     finalPassCount,
     registeredCount,
     passRate,
+    inputRate,
+    enteredCount,
     avgPassGrade,
     minPassGrade,
     maxPassGrade,
@@ -742,10 +771,12 @@ const topUnivsList = computed(() => {
         univName: a.univName,
         region: a.region,
         count: 0,
+        enteredCount: 0,
         passCount: 0
       }
     }
     map[a.univName].count++
+    if (isResultEntered(a)) map[a.univName].enteredCount++
     if (a.isPass) map[a.univName].passCount++
   })
 
@@ -755,7 +786,8 @@ const topUnivsList = computed(() => {
     .map(u => ({
       ...u,
       shareRatio: Math.round((u.count / total) * 100),
-      passRate: u.count > 0 ? Math.round((u.passCount / u.count) * 100) : 0
+      passRate: u.enteredCount > 0 ? Math.round((u.passCount / u.enteredCount) * 100) : 0,
+      inputRate: u.count > 0 ? Math.round((u.enteredCount / u.count) * 100) : 0
     }))
 })
 
@@ -782,7 +814,9 @@ const typeStats = computed(() => {
     const count = items.length
     const ratio = Math.round((count / total) * 100)
     const passCount = items.filter(a => a.isPass).length
-    const passRate = count > 0 ? Math.round((passCount / count) * 100) : 0
+    const enteredCount = items.filter(isResultEntered).length
+    const passRate = enteredCount > 0 ? Math.round((passCount / enteredCount) * 100) : 0
+    const inputRate = count > 0 ? Math.round((enteredCount / count) * 100) : 0
     const grades = items.map(a => parseFloat(a.grade)).filter(n => !isNaN(n))
     const avgGrade = grades.length > 0 ? (grades.reduce((a, b) => a + b, 0) / grades.length).toFixed(2) : '-'
     const uniqueStudents = new Set(items.map(a => a.name)).size
@@ -793,6 +827,7 @@ const typeStats = computed(() => {
       ratio,
       passCount,
       passRate,
+      inputRate,
       avgGrade,
       uniqueStudents
     }
@@ -814,11 +849,13 @@ const filteredUnivRows = computed(() => {
         dept: a.dept,
         region: a.region,
         applyCount: 0,
+        enteredCount: 0,
         passCount: 0,
         grades: []
       }
     }
     map[key].applyCount++
+    if (isResultEntered(a)) map[key].enteredCount++
     if (a.isPass) map[key].passCount++
     const g = parseFloat(a.grade)
     if (!isNaN(g)) map[key].grades.push(g)
@@ -828,7 +865,7 @@ const filteredUnivRows = computed(() => {
     const avgGrade = r.grades.length > 0 ? (r.grades.reduce((a, b) => a + b, 0) / r.grades.length).toFixed(2) : '-'
     const minGrade = r.grades.length > 0 ? Math.min(...r.grades).toFixed(2) : '-'
     const maxGrade = r.grades.length > 0 ? Math.max(...r.grades).toFixed(2) : '-'
-    const passRateNum = r.applyCount > 0 ? Math.round((r.passCount / r.applyCount) * 100) : 0
+    const passRateNum = r.enteredCount > 0 ? Math.round((r.passCount / r.enteredCount) * 100) : 0
     const shareRatio = Math.round((r.applyCount / total) * 100)
 
     return {
@@ -861,7 +898,7 @@ const filteredUnivRows = computed(() => {
   } else if (sortBy.value === 'gradeAsc') {
     rows.sort((a, b) => a.avgGradeNum - b.avgGradeNum)
   } else if (sortBy.value === 'univName') {
-    rows.sort((a, b) => a.univName.localeCompare(r.univName, 'ko'))
+    rows.sort((a, b) => a.univName.localeCompare(b.univName, 'ko'))
   }
 
   return rows
@@ -916,7 +953,7 @@ watch(selectedAcademicYear, (newYear) => {
 })
 
 onMounted(() => {
-  if (is2027Mode.value) {
+  if (is2027Year.value) {
     load2027RuralData()
   }
 })

@@ -471,18 +471,22 @@
           <div class="flex items-center justify-between">
             <span class="text-[11px] font-bold text-slate-300 flex items-center gap-1.5">
               <span class="w-2 h-2 rounded-full bg-blue-500 inline-block shrink-0"></span>
-              <span>1. 전체 최종 합격률 (지원자 대비)</span>
+              <span>1. 전체 최종 합격률 (합불 입력 대비)</span>
             </span>
             <span class="text-base font-black text-blue-400 font-mono">
               {{ hoveredUnivData.stats.finalPassRate }}
             </span>
           </div>
-          
+
           <div class="flex items-center justify-between text-[11px] text-slate-400">
-            <span>최종합격 / 전체지원:</span>
+            <span>최종합격 / 합불 입력:</span>
             <span class="font-bold text-white font-mono">
-              <strong class="text-blue-400 font-black">{{ hoveredUnivData.stats.finalPassCount }}</strong>건 / {{ hoveredUnivData.stats.totalApplyCount }}건
+              <strong class="text-blue-400 font-black">{{ hoveredUnivData.stats.finalPassCount }}</strong>건 / {{ hoveredUnivData.stats.enteredCount ?? hoveredUnivData.stats.totalApplyCount }}건
             </span>
+          </div>
+          <div class="flex items-center justify-between text-[11px] text-slate-400">
+            <span>입력률 (전체 지원 {{ hoveredUnivData.stats.totalApplyCount }}건):</span>
+            <span class="font-bold text-amber-300 font-mono">{{ hoveredUnivData.stats.inputRate ?? '-' }}</span>
           </div>
 
           <!-- Progress Bar -->
@@ -560,6 +564,7 @@
 import { ref, computed, watch } from 'vue'
 import { useAuthStore } from '../../../stores/auth'
 import { useData } from '../../composables/useStatData'
+import { isResultEntered } from '../../utils/passRate'
 import { schoolName } from '../../../utils/schoolConfig'
 import ScatterPlotGrid from './ScatterPlotGrid.vue'
 import {
@@ -1057,10 +1062,14 @@ function getUnivAdmissionStats(univName) {
     }
   }
 
-  // 지표 1: 전체 최종 합격률 = 최종합격 / 지원자
-  const finalPassRate = totalApplyCount > 0
-    ? ((finalPassCount / totalApplyCount) * 100).toFixed(1) + '%'
+  // 지표 1: 전체 최종 합격률 = 최종합격 / 합불이 입력된 지원 (미입력 제외)
+  const enteredCount = univApps.filter(isResultEntered).length
+  const finalPassRate = enteredCount > 0
+    ? ((finalPassCount / enteredCount) * 100).toFixed(1) + '%'
     : '0.0%'
+  const inputRate = totalApplyCount > 0
+    ? ((enteredCount / totalApplyCount) * 100).toFixed(0) + '%'
+    : '0%'
 
   // 지표 2: 1차 합격자 중 최종 합격자 비율 = 최종합격 / 1차합격
   const stage1ToFinalPassRate = stage1PassCount > 0
@@ -1088,6 +1097,8 @@ function getUnivAdmissionStats(univName) {
     totalApplyCount,
     finalPassCount,
     finalPassRate,
+    enteredCount,
+    inputRate,
     registeredCount,
     hasStage1Track: stage1ApplyCount > 0 || stage1PassCount > 0,
     stage1ApplyCount,

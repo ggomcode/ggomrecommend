@@ -508,13 +508,16 @@
                 <template v-if="byYear[y]?.essayPassRate != null">
                   <div>{{ byYear[y].essayPassRate }}%</div>
                   <div v-if="byYear[y]?.essayPassApps != null" class="text-[10.5px] text-rose-500 font-normal">
-                    ({{ byYear[y].essayPassApps }}/{{ byYear[y].essayApps }}건)
+                    ({{ byYear[y].essayPassApps }}/{{ byYear[y].essayEnteredApps ?? byYear[y].essayApps }}건)
                   </div>
                 </template>
                 <template v-else class="text-slate-300 font-bold">-</template>
               </td>
               <td class="py-2.5 px-3 text-center whitespace-nowrap font-bold text-emerald-700">
-                {{ byYear[y]?.finalPassRate != null ? `${byYear[y].finalPassRate}%` : '-' }}
+                <div>{{ byYear[y]?.finalPassRate != null ? `${byYear[y].finalPassRate}%` : '-' }}</div>
+                <div v-if="byYear[y]?.resultInputRate != null" class="text-[10.5px] text-amber-600 font-normal">
+                  (입력률 {{ byYear[y].resultInputRate }}%)
+                </div>
               </td>
             </tr>
           </tbody>
@@ -1009,7 +1012,8 @@ function exportMultiYearExcel() {
       '논술전형 비중(%)': (essay != null && tot) ? Number(((essay / tot) * 100).toFixed(1)) : '-',
       '논술전형 합격 건수(건)': byYear[y]?.essayPassApps != null ? byYear[y].essayPassApps : '-',
       '논술전형 합격률(%)': byYear[y]?.essayPassRate != null ? byYear[y].essayPassRate : '-',
-      '최종 합격률(%)': byYear[y]?.finalPassRate != null ? byYear[y].finalPassRate : '-'
+      '최종 합격률(%)': byYear[y]?.finalPassRate != null ? byYear[y].finalPassRate : '-',
+      '합불 입력률(%)': byYear[y]?.resultInputRate != null ? byYear[y].resultInputRate : '-'
     }
   })
 

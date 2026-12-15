@@ -49,13 +49,14 @@
                 최초합 <strong class="text-emerald-700">{{ senior.passCount }}건</strong> / 
                 추합 <strong class="text-indigo-700">{{ senior.reserveCount }}건</strong> / 
                 불합격 <span class="text-slate-500">{{ senior.failCount }}건</span>
+                <template v-if="senior.unenteredCount > 0"> / 미입력 <span class="text-slate-400">{{ senior.unenteredCount }}건</span></template>
               </div>
             </div>
           </div>
 
           <div class="flex items-center space-x-2">
             <span class="text-xs font-bold px-3 py-1 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-100">
-              최종 합격률: {{ Math.round(((senior.passCount + senior.reserveCount) / senior.apps.length) * 100) }}%
+              최종 합격률: {{ senior.passRate }}%<template v-if="senior.unenteredCount > 0"> (미입력 제외)</template>
             </span>
           </div>
         </div>

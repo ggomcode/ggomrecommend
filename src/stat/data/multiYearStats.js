@@ -4,6 +4,7 @@
  */
 
 import { isMedicalDept } from '../utils/medicalDept.js'
+import { isResultEntered } from '../utils/passRate.js'
 
 export const MULTI_YEAR_STATS = {
   // 연도 목록 (오름차순)
@@ -248,6 +249,8 @@ export function computeYearMultiYearStats(year, rows, totalStudents = null) {
   let csatMinPassCount = 0
   let finalPassCount = 0
   let registerCount = 0
+  let enteredCount = 0
+  let essayEnteredCount = 0
 
   const types = { '학생부교과': 0, '학생부종합': 0, '논술위주': 0, '실기/실적': 0 }
   const bands = { '1~2등급': 0, '2~3등급': 0, '3~4등급': 0, '4~5등급': 0, '5~6등급': 0, '6등급이하': 0 }
@@ -281,6 +284,8 @@ export function computeYearMultiYearStats(year, rows, totalStudents = null) {
     else if (aType.includes('논술')) {
       types['논술위주']++
       essayCount++
+      // 논술 합격률은 합불이 입력된 지원만으로 계산 (미입력 제외)
+      if (isResultEntered(r)) essayEnteredCount++
       const final = String(r.finalStage || '')
       const reg = String(r.registerStatus || '')
       if ((final.includes('합격') || final.includes('충원') || final.includes('최초') || reg === 'Y') && !final.includes('불합')) {
@@ -321,6 +326,7 @@ export function computeYearMultiYearStats(year, rows, totalStudents = null) {
       finalPassCount++
     }
     if (reg === 'Y') registerCount++
+    if (isResultEntered(r)) enteredCount++
 
     // Target university groups (정밀 본교 매칭)
     const u = String(r.univName || '').trim()
@@ -422,12 +428,16 @@ export function computeYearMultiYearStats(year, rows, totalStudents = null) {
     ruralApps: ruralCount,
     essayApps: essayCount,
     essayPassApps: essayPassCount,
-    essayPassRate: essayCount > 0 ? Number(((essayPassCount / essayCount) * 100).toFixed(1)) : null,
+    essayEnteredApps: essayEnteredCount,
+    essayPassRate: essayEnteredCount > 0 ? Number(((essayPassCount / essayEnteredCount) * 100).toFixed(1)) : null,
     csatMinApps: csatMinCount,
     csatMinPassApps: csatMinPassCount,
     csatMinPassRate: csatMinCount > 0 ? Number(((csatMinPassCount / csatMinCount) * 100).toFixed(1)) : null,
-    finalPassRate: totalApps > 0 ? Number(((finalPassCount / totalApps) * 100).toFixed(1)) : null,
-    registerRate: totalApps > 0 ? Number(((registerCount / totalApps) * 100).toFixed(1)) : null,
+    // 최종 합격률·등록률: 합불이 입력된 지원 대비 (미입력 제외), 입력률 함께 제공
+    finalPassRate: enteredCount > 0 ? Number(((finalPassCount / enteredCount) * 100).toFixed(1)) : null,
+    registerRate: enteredCount > 0 ? Number(((registerCount / enteredCount) * 100).toFixed(1)) : null,
+    resultEnteredApps: enteredCount,
+    resultInputRate: totalApps > 0 ? Number(((enteredCount / totalApps) * 100).toFixed(1)) : null,
     gradeDistribution: bands,
     admissionTypes: types,
     targetUnivSummary

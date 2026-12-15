@@ -52,7 +52,16 @@ const KCUE_SB_CONFIG = Object.freeze({
   LEGACY_PROP_KEY: 'KCUE_SB_ANON_KEY',
   LEGACY_PROP_TOKEN: 'KCUE_SB_SYNC_TOKEN',
   MENU_HANDLER: 'kcueSbOnOpen',
-  SCHEDULE_HANDLER: 'kcueSbScheduledSync'
+  SCHEDULE_HANDLER: 'kcueSbScheduledSync',
+  // 대입 경쟁률 자료 (별도 스프레드시트, 읽기만 함). 서버에도 같은 학년도:ID 목록이 있어야 받아 줌
+  COMP_SOURCES: [
+    { year: 2027, id: '1Ca-XYbbwY0zYGfIlg-meGAe_Uz5x8MoL' },
+    { year: 2026, id: '1ErHNAikfZntqvatkDXs6H6U4He_DRlek' },
+    { year: 2025, id: '1xncObsqZabYoDbp-0NyucMDqlb1YfxyX' }
+  ],
+  COMP_CHUNK_MAX_ROWS: 2500,
+  COMP_CHUNK_MAX_BYTES: 3000000,
+  PROP_COMP_DONE: 'KCUE_SB_COMP_DONE'
 });
 
 // ==========================================================
@@ -79,6 +88,7 @@ function kcueSbOnOpen() {
     .addSeparator()
     .addItem('③ 전체 시트 동기화 (전체 대상)', 'kcueSbSyncAllMenu')
     .addItem('④ 현재 시트만 동기화 (전체 대상)', 'kcueSbSyncActiveMenu')
+    .addItem('⑤ 경쟁률 자료 동기화 (2025~2027, 전체 대상)', 'kcueSbCompSyncMenu')
     .addSeparator()
     .addItem('연결 대상 목록', 'kcueSbListTargetsMenu')
     .addItem('연결 대상 삭제', 'kcueSbRemoveTargetMenu')
@@ -524,6 +534,144 @@ function kcueSbChunk_(rows) {
   }
   if (cur.length > 0) chunks.push(cur);
   return chunks;
+}
+
+// ==========================================================
+// 대입 경쟁률 자료 동기화 (다른 스프레드시트 → Supabase, 읽기만 함)
+// ==========================================================
+
+function kcueSbCompSyncMenu() {
+  const ui = SpreadsheetApp.getUi();
+  let targets;
+  try { targets = kcueSbLoadTargets_(); } catch (e) { ui.alert(e.message); return; }
+  const ok = ui.alert('경쟁률 자료 동기화',
+    KCUE_SB_CONFIG.COMP_SOURCES.map(function (s) { return s.year + '학년도'; }).join(', ') +
+    ' 경쟁률 자료를 아래 Supabase 에 올립니다.\n• ' +
+    targets.map(function (t) { return t.name; }).join('\n• ') +
+    '\n\n(경쟁률 스프레드시트는 읽기만 하며 변경하지 않습니다)\n진행할까요?',
+    ui.ButtonSet.YES_NO);
+  if (ok !== ui.Button.YES) return;
+  try {
+    ui.alert(kcueSbCompSyncCore_());
+  } catch (e) {
+    ui.alert('❌ 경쟁률 자료 동기화 중단\n\n' + e.message);
+  }
+}
+
+function kcueSbCompSyncCore_() {
+  const targets = kcueSbLoadTargets_();
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(15000)) {
+    throw new Error('다른 동기화가 실행 중입니다. 잠시 후 다시 시도하세요.');
+  }
+  try {
+    const started = Date.now();
+    const tz = Session.getScriptTimeZone();
+    const lines = [];
+    const props = PropertiesService.getUserProperties();
+    let done = {};
+    try { done = JSON.parse(props.getProperty(KCUE_SB_CONFIG.PROP_COMP_DONE) || '{}') || {}; } catch (e) { done = {}; }
+    const recent = function (key) { return done[key] && Date.now() - done[key] < 60 * 60 * 1000; };
+    let pending = 0;
+
+    KCUE_SB_CONFIG.COMP_SOURCES.forEach(function (src) {
+      // 1시간 안에 이미 올린 학년도·대상은 건너뜀 (시간 초과 후 다시 실행할 때 이어서 진행)
+      const todo = targets.filter(function (t) { return !recent(t.url + '|' + src.year); });
+      if (todo.length === 0) {
+        lines.push('• ' + src.year + ' — 1시간 안에 이미 올림 (건너뜀)');
+        return;
+      }
+      if (Date.now() - started > KCUE_SB_CONFIG.TIME_BUDGET_MS) {
+        lines.push('• ' + src.year + ' — 시간 초과로 미실행');
+        pending++;
+        return;
+      }
+      let data;
+      try {
+        data = kcueSbBuildCompSheet_(src, tz);
+      } catch (e) {
+        lines.push('• ' + src.year + ' — [실패] 읽기: ' + e.message);
+        return;
+      }
+      todo.forEach(function (t) {
+        if (Date.now() - started > KCUE_SB_CONFIG.TIME_BUDGET_MS) {
+          lines.push('• ' + src.year + ' [' + t.name + '] — 시간 초과로 미실행');
+          pending++;
+          return;
+        }
+        try {
+          const res = kcueSbCompSyncOne_(t, src, data);
+          lines.push('• ' + src.year + ' [' + t.name + '] — ' + (res && res.rows) + '행');
+          done[t.url + '|' + src.year] = Date.now();
+          props.setProperty(KCUE_SB_CONFIG.PROP_COMP_DONE, JSON.stringify(done));
+        } catch (e) {
+          lines.push('• ' + src.year + ' [' + t.name + '] — [실패] ' + e.message + ' (기존 자료 유지)');
+        }
+      });
+    });
+
+    return '경쟁률 자료 동기화 결과 (' + Math.round((Date.now() - started) / 1000) + '초)\n\n' + lines.join('\n') +
+      (pending > 0 ? '\n\n⏱ 시간이 부족해 남은 것이 있습니다. ⑤를 한 번 더 실행하면 이어서 올립니다.' : '');
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/** 경쟁률 스프레드시트에서 '대학명·지역·모집단위' 머리글이 있는 첫 시트를 읽음 */
+function kcueSbBuildCompSheet_(src, tz) {
+  const ss = SpreadsheetApp.openById(src.id);
+  const sheets = ss.getSheets();
+  for (let s = 0; s < sheets.length; s++) {
+    const sh = sheets[s];
+    const lastRow = sh.getLastRow();
+    const lastCol = sh.getLastColumn();
+    if (lastRow < 2 || lastCol < 1) continue;
+    const header = sh.getRange(1, 1, 1, lastCol).getValues()[0].map(function (v) { return String(v || '').trim(); });
+    const has = function (n) { return header.indexOf(n) !== -1; };
+    if (!has('대학명') || !has('지역') || !has('모집단위')) continue;
+
+    const values = sh.getRange(2, 1, lastRow - 1, lastCol).getValues();
+    const rows = [];
+    for (let i = 0; i < values.length; i++) {
+      const c = values[i].map(function (v) { return kcueSbNorm_(v, tz); });
+      if (!c.some(function (v) { return v !== ''; })) continue;
+      rows.push({ r: i + 2, c: c });
+    }
+    if (rows.length === 0) throw new Error('자료 행이 없습니다.');
+    return { header: header, rows: rows };
+  }
+  throw new Error("'대학명·지역·모집단위' 머리글이 있는 시트를 찾지 못했습니다.");
+}
+
+function kcueSbCompSyncOne_(target, src, data) {
+  const batchId = kcueSbRpc_(target, 'kcue_comp_begin', {
+    p_spreadsheet_id: src.id,
+    p_year: src.year,
+    p_header: data.header,
+    p_expected_rows: data.rows.length
+  });
+  if (typeof batchId !== 'string' || !batchId) {
+    throw new Error('배치 시작 응답이 올바르지 않습니다.');
+  }
+  try {
+    let cur = [];
+    let bytes = 2;
+    for (let i = 0; i < data.rows.length; i++) {
+      const size = JSON.stringify(data.rows[i]).length * 3 + 1; // UTF-8 최대 3바이트로 넉넉히 추정
+      if (cur.length > 0 && (cur.length >= KCUE_SB_CONFIG.COMP_CHUNK_MAX_ROWS || bytes + size > KCUE_SB_CONFIG.COMP_CHUNK_MAX_BYTES)) {
+        kcueSbRpc_(target, 'kcue_comp_push', { p_batch_id: batchId, p_rows: cur });
+        cur = [];
+        bytes = 2;
+      }
+      cur.push(data.rows[i]);
+      bytes += size;
+    }
+    if (cur.length > 0) kcueSbRpc_(target, 'kcue_comp_push', { p_batch_id: batchId, p_rows: cur });
+    return kcueSbRpc_(target, 'kcue_comp_commit', { p_batch_id: batchId });
+  } catch (e) {
+    try { kcueSbRpc_(target, 'kcue_comp_abort', { p_batch_id: batchId }); } catch (ignore) { /* 서버가 1시간 뒤 자동 정리 */ }
+    throw e;
+  }
 }
 
 // ==========================================================

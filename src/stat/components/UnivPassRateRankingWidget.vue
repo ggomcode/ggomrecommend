@@ -13,7 +13,7 @@
           대학별 최종 합격률 순위 (상위 1위 ~ 60위)
         </h3>
         <p class="text-xs text-slate-500 m-0 mt-1 leading-relaxed">
-          지원 건수 대비 최종 합격률이 높은 대학교 순위입니다. (구간별 20개교씩 선택 조회)
+          합불이 입력된 지원 건수 대비 최종 합격률이 높은 대학교 순위입니다. 미입력 건은 합격률에서 제외합니다. (구간별 20개교씩 선택 조회)
         </p>
       </div>
 
@@ -21,7 +21,7 @@
       <div class="flex flex-wrap items-center gap-2 shrink-0">
         <!-- Min Applications Filter -->
         <div class="flex items-center bg-slate-50 rounded-xl p-1 border border-slate-200 text-xs">
-          <span class="text-[11px] text-slate-500 font-medium px-2">최소 지원:</span>
+          <span class="text-[11px] text-slate-500 font-medium px-2">최소 입력 건수:</span>
           <button
             v-for="opt in minAppsOptions"
             :key="opt.value"
@@ -116,7 +116,7 @@
                   </span>
                 </div>
                 <div class="text-[11px] text-slate-400 mt-0.5">
-                  {{ item.passCount }}건 합격 / 총 {{ item.totalApps }}건 지원
+                  {{ item.passCount }}건 합격 / 입력 {{ item.enteredApps }}건 (지원 {{ item.totalApps }}건 · 입력률 {{ item.inputRate.toFixed(0) }}%)
                 </div>
               </div>
             </div>
@@ -177,6 +177,7 @@
 <script setup>
 import { ref, computed } from 'vue'
 import { useData } from '../composables/useStatData'
+import { isResultEntered } from '../utils/passRate'
 
 const emit = defineEmits(['select-univ'])
 
@@ -221,6 +222,7 @@ const rankedUnivList = computed(() => {
         name,
         region: app.region || '기타',
         totalApps: 0,
+        enteredApps: 0,
         passCount: 0,
         passedGrades: [],
         rawUniv: app
@@ -229,6 +231,9 @@ const rankedUnivList = computed(() => {
 
     const item = univMap.get(name)
     item.totalApps++
+    // 합격률은 합불이 입력된 지원만으로 계산 (미입력 제외)
+    if (!isResultEntered(app)) return
+    item.enteredApps++
 
     const isPass = evaluateResult(app)
     if (isPass) {
@@ -242,9 +247,10 @@ const rankedUnivList = computed(() => {
 
   // Filter by min applications and compute pass rate
   let list = Array.from(univMap.values())
-    .filter(u => u.totalApps >= minApps.value)
+    .filter(u => u.enteredApps >= minApps.value)
     .map(u => {
-      const passRate = u.totalApps > 0 ? (u.passCount / u.totalApps) * 100 : 0
+      const passRate = u.enteredApps > 0 ? (u.passCount / u.enteredApps) * 100 : 0
+      const inputRate = u.totalApps > 0 ? (u.enteredApps / u.totalApps) * 100 : 0
       const avgPassedGrade = u.passedGrades.length > 0 
         ? (u.passedGrades.reduce((a, b) => a + b, 0) / u.passedGrades.length).toFixed(2)
         : null
@@ -252,6 +258,7 @@ const rankedUnivList = computed(() => {
       return {
         ...u,
         passRate,
+        inputRate,
         avgPassedGrade
       }
     })
