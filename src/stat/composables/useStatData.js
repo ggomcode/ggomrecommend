@@ -1382,27 +1382,36 @@ export function useStatData() {
   }
 
   // Filtered applications
+  // Scope filter (모집시기 및 대학구분)
+  const isInSelectedScope = (app) => {
+    const p = app.period ? String(app.period).trim() : ''
+    const isJungsi = p.includes('정시') || p.includes('추가')
+    const isSusi = !isJungsi // 정시/추가가 아니면 수시 탭 데이터이므로 기본 수시로 판정 (수시, 수시1차, 수시2차 포함)
+    const isCollege = app.schoolType === '전문대'
+
+    if (selectedScope.value === 'SUSI_ALL') return isSusi
+    if (selectedScope.value === 'JUNGSI_ALL') return isJungsi
+    if (selectedScope.value === 'SUSI_UNIV') return isSusi && !isCollege
+    if (selectedScope.value === 'JUNGSI_UNIV') return isJungsi && !isCollege
+    if (selectedScope.value === 'SUSI_COLLEGE') return isSusi && isCollege
+    if (selectedScope.value === 'JUNGSI_COLLEGE') return isJungsi && isCollege
+    return true
+  }
+
+  const isGraduateApp = (app) => app.isGraduate || app.classNum === '졸업생'
+
+  // 현재 범위(수시/정시·4년제/전문대)에 지원한 졸업생 수 (재학생+졸업생 선택 시 대상 인원에 더함)
+  const scopeGraduateCount = computed(() => {
+    const keys = new Set()
+    for (const app of applications.value || []) {
+      if (isGraduateApp(app) && isInSelectedScope(app)) keys.add(app.studentKey)
+    }
+    return keys.size
+  })
+
   const filteredApplications = computed(() => {
     return applications.value.filter(app => {
-      // Scope filter (모집시기 및 대학구분)
-      const p = app.period ? String(app.period).trim() : ''
-      const isJungsi = p.includes('정시') || p.includes('추가')
-      const isSusi = !isJungsi // 정시/추가가 아니면 수시 탭 데이터이므로 기본 수시로 판정 (수시, 수시1차, 수시2차 포함)
-      const isCollege = app.schoolType === '전문대'
-
-      if (selectedScope.value === 'SUSI_ALL') {
-        if (!isSusi) return false
-      } else if (selectedScope.value === 'JUNGSI_ALL') {
-        if (!isJungsi) return false
-      } else if (selectedScope.value === 'SUSI_UNIV') {
-        if (!isSusi || isCollege) return false
-      } else if (selectedScope.value === 'JUNGSI_UNIV') {
-        if (!isJungsi || isCollege) return false
-      } else if (selectedScope.value === 'SUSI_COLLEGE') {
-        if (!isSusi || !isCollege) return false
-      } else if (selectedScope.value === 'JUNGSI_COLLEGE') {
-        if (!isJungsi || !isCollege) return false
-      }
+      if (!isInSelectedScope(app)) return false
 
       // Class filter
       if (selectedClass.value === 'ENROLLED') {
@@ -1478,12 +1487,20 @@ export function useStatData() {
     if (selectedClass.value === '졸업생' || selectedClass.value === 'GRADUATE') {
       return currentStats.value.totalStudents
     }
-    // 구글 시트 '기본통계' 탭의 3학년 학생 수 우선 사용
+    const enrolled = currentEnrolledTotal.value
+    if (selectedClass.value === 'ALL') {
+      return enrolled + scopeGraduateCount.value
+    }
+    return enrolled
+  })
+
+  // 3학년 재학생 총원: 구글 시트 '기본통계' 탭의 3학년 학생 수 우선 사용
+  const currentEnrolledTotal = computed(() => {
     const basic = basicSchoolStats.value?.[selectedAcademicYear.value]
     if (basic && basic.totalStudents) {
-      return basic.totalStudents
+      return Number(basic.totalStudents)
     }
-    return officialStats.value?.totalStudents || 334
+    return Number(officialStats.value?.totalStudents) || 334
   })
 
   // Dynamic label for enrolled card
@@ -1497,6 +1514,9 @@ export function useStatData() {
     }
     if (selectedClass.value === '졸업생' || selectedClass.value === 'GRADUATE') {
       return '졸업생 지원자'
+    }
+    if (selectedClass.value === 'ALL' && scopeGraduateCount.value > 0) {
+      return '재학생+졸업생'
     }
     return '3학년 재학생'
   })
@@ -1525,6 +1545,9 @@ export function useStatData() {
     }
     if (selectedClass.value === '졸업생' || selectedClass.value === 'GRADUATE') {
       return '수시 지원 졸업생 총원'
+    }
+    if (selectedClass.value === 'ALL' && scopeGraduateCount.value > 0) {
+      return `3학년 ${currentEnrolledTotal.value}명 + 지원 졸업생 ${scopeGraduateCount.value}명`
     }
     return `${sName} 3학년 총원`
   })
