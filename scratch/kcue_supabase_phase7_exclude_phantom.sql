@@ -1,0 +1,386 @@
+-- =====================================================================
+-- KCUE 대입통계 Supabase · 7단계: 허수(전송 기록 없는 담임 입력) 통계 제외
+-- ---------------------------------------------------------------------
+-- 전제   : phase5_year_rollover 실행 완료
+-- 실행   : Supabase SQL Editor 에서 전체 실행 (재실행 안전)
+-- 변경   : build_stat_rows 만 다시 정의 (phase5 정의 + 아래 규칙)
+-- 규칙
+--   · 'YYYY수시' 시트(담임 입력)에만 있고 '대입전형자료전송' 에 원서 기록이 없는 건(susi_only)은
+--     실제로 지원하지 않은 허수로 보고 통계 행에서 뺌
+--     (확인 결과: 2027 의 18건 모두 같은 대학 전송 기록이 다른 행과 이미 짝지어졌거나, 그 대학 전송 기록 자체가 없음)
+--   · 재요청(재전송)은 원래부터 집계 안 함 (최초요청만 1건)
+--   · 원서접수 기간에는 전송 기록이 늦게 들어오므로, 올해는 수시 원서접수 마감일 + 3일 뒤부터 적용
+--   · 합불 입력 화면에는 그대로 보이고 '전송기록 없음 (통계 제외)' 로 표시됨
+--   · 이름·대학명이 빈 시트 행(빈 줄)도 통계에서 뺌
+-- =====================================================================
+
+begin;
+
+create or replace function kcue_private.build_stat_rows(p_year text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_apps_year text;
+  v_hide_susi_only boolean;
+  v_batch     uuid;
+  v_rows      jsonb;
+  v_extra     jsonb;
+  v_reg_exact jsonb;
+  v_reg_base  jsonb;
+  v_reg_seed  jsonb;
+  v_reg_name  jsonb;
+  v_reg_dtrk  jsonb;
+  v_reg_dept  jsonb;
+  v_reg_college jsonb;
+  v_reg_dept_cy jsonb;
+  v_reg_manual  jsonb;
+  v_type_map  jsonb;
+  v_type_kw   jsonb;
+begin
+  select value into v_apps_year from kcue_private.settings where key = 'apps:year';
+
+  -- 허수 제외: '수시' 시트(담임 입력)에만 있고 원서 전송 기록이 없는 건(susi_only)은 통계에서 뺌
+  --  · 그 학년도 전송 기록이 들어와 있을 때만
+  --  · 올해 학년도는 수시 원서접수 마감일(config.susi_apply_end_date) + 3일이 지난 뒤부터
+  --    (접수 기간에는 전송 기록이 아직 덜 들어와 실제 지원이 빠질 수 있으므로)
+  v_hide_susi_only :=
+    exists (select 1 from kcue_private.applications ap1 where ap1.year = p_year and ap1.origin = 'transfer')
+    and (
+      p_year is distinct from v_apps_year
+      or coalesce((
+           select (btrim(c.value)::date + 3) < (now() at time zone 'Asia/Seoul')::date
+           from public.config c
+           where c.key = 'susi_apply_end_date' and btrim(coalesce(c.value, '')) ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+         ), true)
+    );
+
+  select sc.batch_id into v_batch
+  from kcue_private.sheet_current sc
+  where sc.sheet_name = p_year || '수시';
+
+  if v_batch is null then
+    return '[]'::jsonb;
+  end if;
+
+  if p_year is distinct from v_apps_year
+     and not exists (select 1 from kcue_private.applications ap0 where ap0.year = p_year) then
+    -- 지난 학년도 (합불 입력 앱을 쓰지 않았던 해): 시트 그대로
+    --  (앱을 쓴 해는 3월 1일에 학년도가 넘어가도 아래 경로로 앱 입력 결과를 계속 반영)
+    select coalesce(jsonb_agg(r.o || kcue_private.sheet_entered(r.o)
+                              || jsonb_build_object('_student_type', '재학생', '_origin', 'susi') order by r.row_no), '[]'::jsonb)
+      into v_rows
+    from kcue_private.sync_rows r
+    where r.batch_id = v_batch and r.o is not null;
+    return v_rows;
+  end if;
+
+  -- 올해: '2027수시' 행 + 경쟁률 자동 매칭(시트 CE:DR 대신) + 합불 유효값
+  --  (전송 기록에만 있는 지원도 매칭하려고, 그 행을 먼저 만든 뒤 아래 끝부분에서 매칭·붙이기)
+
+  -- 보충용 지도: 모든 학년도 수시·정시 시트 + 대입 경쟁률 자료(2025~2027)
+  --  nk = 대학명 그대로(정리), ub = 대학 기본명, dc = 모집단위 핵심어, k1/k2 = 전형명(대)/세부유형
+  create temp table if not exists pg_temp.kcue_region_src2 (
+    nk text, ub text, dc text, k1 text, k2 text, reg text, typ text, cy boolean) on commit drop;
+  truncate pg_temp.kcue_region_src2;
+
+  insert into pg_temp.kcue_region_src2
+  select nullif(kcue_private.clean_text(x.u), ''), nullif(kcue_private.univ_base(x.u), ''),
+         nullif(kcue_private.dept_core(x.d), ''),
+         nullif(kcue_private.clean_text(x.t1), ''), nullif(kcue_private.clean_text(x.t2), ''),
+         x.reg, x.typ, false
+  from (
+    select kcue_private.okey(r.o, '대학명') u,
+           kcue_private.okey(r.o, '지역') reg,
+           kcue_private.okey(r.o, '전형유형') typ,
+           kcue_private.okey(r.o, '전형명(대)') t1,
+           kcue_private.okey(r.o, '세부유형') t2,
+           coalesce(kcue_private.okey(r.o, '모집단위'), kcue_private.okey(r.o, '학과')) d
+    from kcue_private.sheet_current sc
+    join kcue_private.sync_rows r on r.batch_id = sc.batch_id
+    where sc.sheet_name ~ '^[0-9]{4}(수시|정시)$'
+      and r.o is not null
+  ) x
+  where x.u is not null;
+
+  -- 경쟁률 자료: 학과명 그대로 + 괄호 부분을 뗀 학과명('유토피아 정보기술 (주)' → 유토피아정보기술)
+  --  cy = 이 학년도 자료 (같은 이름 학과가 해마다 캠퍼스를 옮기는 경우 올해 자료를 먼저 봄)
+  insert into pg_temp.kcue_region_src2
+  select distinct z.nk, z.ub, z.dc, z.tk, null::text, z.region, null::text, z.cy
+  from (
+    select cr.nk, cr.ub, cr.dc, cr.tk, cr.region, (cc.year::text = p_year) as cy
+    from kcue_private.comp_current cc
+    join kcue_private.comp_rows cr on cr.batch_id = cc.batch_id
+    where cr.ub is not null and cr.region is not null
+    union all
+    select cr.nk, cr.ub,
+           nullif(kcue_private.dept_core(regexp_replace(cr.dept, '\([^)]*\)', '', 'g')), ''),
+           cr.tk, cr.region, (cc.year::text = p_year)
+    from kcue_private.comp_current cc
+    join kcue_private.comp_rows cr on cr.batch_id = cc.batch_id
+    where cr.ub is not null and cr.region is not null and cr.dept like '%(%'
+  ) z;
+
+  -- 1) 대학명(캠퍼스 포함) 그대로, 지역이 하나로만 나오는 경우
+  select coalesce(jsonb_object_agg(k, reg), '{}'::jsonb) into v_reg_exact
+  from (
+    select nk k, min(reg) reg
+    from pg_temp.kcue_region_src2
+    where nk is not null and reg is not null
+    group by 1
+    having count(distinct reg) = 1
+  ) t;
+
+  -- 2) 대학 기본명, 지역이 하나로만 나오는 경우
+  select coalesce(jsonb_object_agg(k, reg), '{}'::jsonb) into v_reg_base
+  from (
+    select ub k, min(reg) reg
+    from pg_temp.kcue_region_src2
+    where ub is not null and reg is not null
+    group by 1
+    having count(distinct reg) = 1
+  ) t;
+
+  -- 2-1) 같은 대학 + 같은 학과(모집단위) + 같은 전형 (다른 학생·지난 학년도·경쟁률 자료), 지역이 하나일 때
+  select coalesce(jsonb_object_agg(k, reg), '{}'::jsonb) into v_reg_dtrk
+  from (
+    select k, min(reg) reg
+    from (
+      select ub || '|' || dc || '|' || k1 k, reg
+        from pg_temp.kcue_region_src2 where ub is not null and dc is not null and k1 is not null and reg is not null
+      union all
+      select ub || '|' || dc || '|' || k2 k, reg
+        from pg_temp.kcue_region_src2 where ub is not null and dc is not null and k2 is not null and reg is not null
+    ) x
+    group by k
+    having count(distinct reg) = 1
+  ) t;
+
+  -- 2-2) 같은 대학 + 같은 학과(모집단위), 지역이 하나일 때
+  select coalesce(jsonb_object_agg(k, reg), '{}'::jsonb) into v_reg_dept
+  from (
+    select ub || '|' || dc k, min(reg) reg
+    from pg_temp.kcue_region_src2
+    where ub is not null and dc is not null and reg is not null
+    group by 1
+    having count(distinct reg) = 1
+  ) t;
+
+  -- 2-3) 같은 대학 + 같은 학과, 올해 경쟁률 자료만 (지역이 하나일 때)
+  select coalesce(jsonb_object_agg(k, reg), '{}'::jsonb) into v_reg_dept_cy
+  from (
+    select ub || '|' || dc k, min(reg) reg
+    from pg_temp.kcue_region_src2
+    where cy and ub is not null and dc is not null and reg is not null
+    group by 1
+    having count(distinct reg) = 1
+  ) t;
+
+  -- 사용자가 직접 정한 대학+학과 지역
+  select coalesce(jsonb_object_agg(ub || '|' || dc, region), '{}'::jsonb) into v_reg_manual
+  from kcue_private.univ_dept_region_manual;
+
+  -- 1-2) 전문대학 목록 (이름이 정확히 같을 때만)
+  select coalesce(jsonb_object_agg(name_key, region), '{}'::jsonb) into v_reg_college
+  from kcue_private.college_list;
+
+  -- 3) 기본표
+  select coalesce(jsonb_object_agg(base, region), '{}'::jsonb) into v_reg_seed
+  from kcue_private.univ_region_seed;
+
+  -- 3-0) 전송 시트 대학명 그대로 표 (기본명 추정보다 우선)
+  select coalesce(jsonb_object_agg(name_key, region), '{}'::jsonb) into v_reg_name
+  from kcue_private.univ_region_exact;
+
+  -- 전형유형: 같은 대학 기본명 + 같은 전형명(대 또는 세부유형)
+  select coalesce(jsonb_object_agg(k, typ), '{}'::jsonb) into v_type_map
+  from (
+    select k, mode() within group (order by typ) typ
+    from (
+      select ub || '|' || k1 k, typ
+        from pg_temp.kcue_region_src2 where ub is not null and k1 is not null and typ is not null
+      union all
+      select ub || '|' || k2 k, typ
+        from pg_temp.kcue_region_src2 where ub is not null and k2 is not null and typ is not null
+    ) x
+    group by k
+  ) t;
+
+  -- 전형명 속 단어 → 시트에서 가장 많이 쓰인 전형유형 값
+  select coalesce(jsonb_object_agg(kw, typ), '{}'::jsonb) into v_type_kw
+  from (
+    select distinct on (k.kw) k.kw, t.typ
+    from (values ('교과'), ('종합'), ('논술'), ('실기')) k(kw)
+    join (select typ, count(*) c from pg_temp.kcue_region_src2 where typ is not null group by typ) t
+      on t.typ like '%' || k.kw || '%'
+    order by k.kw, t.c desc
+  ) t;
+
+  -- '2027수시'에 없는 지원 (전송 기록만 있는 4년제, 전문대, 졸업생)
+  select coalesce(jsonb_agg(
+           jsonb_build_object(
+             '학년',       '3',
+             '반',         case when a.student_type = '졸업생'
+                                then coalesce(a.grad_year::text, '') || '졸업'
+                                else coalesce(a.class_no::text, '') end,
+             '번호',       coalesce(a.student_no::text, ''),
+             '이름',       a.name,
+             '학교유형',   case when a.is_college then '전문대' else '일반대' end,
+             '대학명',     a.univ_name,
+             '지역',       coalesce(same_st.reg,
+                                    -- 직접 지정 (학과 후보 중 하나라도 지정돼 있으면 사용)
+                                    (select min(v_reg_manual ->> (kcue_private.univ_base(a.univ_name) || '|' || dm.k))
+                                       from unnest(kcue_private.dept_cands(a.label_dept) || kcue_private.dept_cands(a.eval_unit)) dm(k)
+                                      where v_reg_manual ? (kcue_private.univ_base(a.univ_name) || '|' || dm.k)),
+                                    v_reg_exact ->> kcue_private.clean_text(a.univ_name),
+                                    -- '한양대학교ERICA캠퍼스' ↔ 경쟁률 자료 '한양대학교(ERICA)'
+                                    v_reg_exact ->> regexp_replace(kcue_private.clean_text(a.univ_name), '캠퍼스$', ''),
+                                    v_reg_college ->> kcue_private.college_key(a.univ_name),
+                                    case when coalesce(a.label_dept, '') <> '' and coalesce(a.label_track, '') <> '' then
+                                      v_reg_dtrk ->> (kcue_private.univ_base(a.univ_name) || '|' || kcue_private.dept_core(a.label_dept)
+                                                      || '|' || kcue_private.clean_text(a.label_track)) end,
+                                    -- 모집단위가 '논술우수자_경영학부', '학생부종합(…)-관광컨벤션학과' 처럼 전형명이 붙어 있어도
+                                    -- 학과 부분만 떼어 맞춤. 맞은 후보들의 지역이 하나일 때만 사용. 올해 경쟁률 자료 먼저.
+                                    (select min(v_reg_dept_cy ->> (kcue_private.univ_base(a.univ_name) || '|' || dc.k))
+                                       from unnest(kcue_private.dept_cands(a.label_dept) || kcue_private.dept_cands(a.eval_unit)) dc(k)
+                                      where v_reg_dept_cy ? (kcue_private.univ_base(a.univ_name) || '|' || dc.k)
+                                     having count(distinct v_reg_dept_cy ->> (kcue_private.univ_base(a.univ_name) || '|' || dc.k)) = 1),
+                                    (select min(v_reg_dept ->> (kcue_private.univ_base(a.univ_name) || '|' || dc.k))
+                                       from unnest(kcue_private.dept_cands(a.label_dept) || kcue_private.dept_cands(a.eval_unit)) dc(k)
+                                      where v_reg_dept ? (kcue_private.univ_base(a.univ_name) || '|' || dc.k)
+                                     having count(distinct v_reg_dept ->> (kcue_private.univ_base(a.univ_name) || '|' || dc.k)) = 1),
+                                    v_reg_name  ->> kcue_private.clean_text(a.univ_name),
+                                    v_reg_base  ->> kcue_private.univ_base(a.univ_name),
+                                    v_reg_seed  ->> kcue_private.univ_base(a.univ_name),
+                                    ''),
+             '모집시기',   coalesce(nullif(a.period, ''), '수시'),
+             '전형유형',   coalesce(v_type_map ->> (kcue_private.univ_base(a.univ_name) || '|' || kcue_private.clean_text(a.label_track)),
+                                    case when a.label_track like '%교과%' then v_type_kw ->> '교과'
+                                         when a.label_track like '%종합%' then v_type_kw ->> '종합'
+                                         when a.label_track like '%논술%' then v_type_kw ->> '논술'
+                                         when a.label_track ~ '(실기|실적)' then v_type_kw ->> '실기' end,
+                                    ''),
+             '전형명(대)', coalesce(a.label_track, ''),
+             '세부유형',   coalesce(a.label_track, ''),
+             '모집단위',   coalesce(a.label_dept, ''),
+             '평가단위명', coalesce(a.eval_unit, '')
+           )
+           || kcue_private.result_to_sheet(kcue_private.effective_values(a.app_key))
+           || jsonb_build_object('_student_type', a.student_type, '_origin', 'transfer', '_app_key', a.app_key)
+           order by a.student_type desc, a.grad_year, a.class_no, a.student_no, a.univ_name), '[]'::jsonb)
+    into v_extra
+  from kcue_private.applications a
+  -- 0) 같은 학생이 '2027수시'에 적은 같은 대학 행 → 학과·전형이 가장 잘 맞는 행의 지역 (그 행들의 지역이 하나일 때만)
+  left join lateral (
+    select min(z.region) as reg
+    from (
+      select y.region, y.sc, max(y.sc) over () as best
+      from (
+        select s.region,
+               case when coalesce(a.label_dept, '') <> ''
+                     and kcue_private.dept_core(s.dept) = kcue_private.dept_core(a.label_dept) then 2 else 0 end
+             + case when coalesce(a.label_track, '') <> ''
+                     and kcue_private.clean_text(a.label_track) in (kcue_private.clean_text(s.track_big),
+                                                                    kcue_private.clean_text(s.track_detail)) then 1 else 0 end as sc
+        from kcue_private.applications s
+        where a.student_type = '재학생'
+          and s.year = p_year
+          and s.susi_sig is not null
+          and s.student_type = '재학생'
+          and s.student_code = a.student_code
+          and s.name_hash = a.name_hash
+          and s.univ_base = a.univ_base
+          and nullif(btrim(s.region), '') is not null
+      ) y
+    ) z
+    where z.sc = z.best
+    having count(distinct z.region) = 1
+  ) same_st on true
+  where a.year = p_year
+    and a.origin = 'transfer'
+    and a.susi_sig is null;
+
+  -- 전송 기록에만 있는 4년제 수시 지원도 경쟁률 매칭 대상에 넣음
+  --  (경쟁률 자료에 전문대·정시는 없음. 평가단위명이 '수시모집'처럼 학과가 없으면 미매칭으로 남음)
+  create temp table if not exists kcue_cm_extra (app_key text, mkey text, o jsonb) on commit drop;
+  truncate pg_temp.kcue_cm_extra;
+  insert into pg_temp.kcue_cm_extra (app_key, o)
+  select e ->> '_app_key',
+         jsonb_build_object(
+           '대학명',     e ->> '대학명',
+           '지역',       e ->> '지역',
+           '학교유형',   e ->> '학교유형',
+           '전형명(대)', e ->> '전형명(대)',
+           '세부유형',   e ->> '평가단위명',
+           '모집단위',   e ->> '모집단위',
+           '평가단위명', e ->> '평가단위명')
+  from jsonb_array_elements(v_extra) e
+  where e ->> '학교유형' = '일반대'
+    and e ->> '모집시기' = '수시'
+    and coalesce(e ->> '대학명', '') <> ''
+    and coalesce(e ->> '_app_key', '') <> '';
+  update pg_temp.kcue_cm_extra set mkey = kcue_private.comp_match_key(p_year, o);
+
+  --  매칭은 한 번에 40초까지만. 남은 행이 있으면 '다시 계산 필요'를 다시 켜서 다음 1분 주기에 이어감
+  --  (그동안 아직 매칭 안 된 행은 경쟁률 칸만 비어 있음)
+  if not kcue_private.comp_match_fill(p_year, interval '40 seconds') then
+    insert into kcue_private.settings (key, value, updated_at)
+    values ('stat:dirty', clock_timestamp()::text, clock_timestamp())
+    on conflict (key) do update set value = excluded.value, updated_at = excluded.updated_at;
+  end if;
+
+  with s as materialized (
+    select r.row_no, r.o, kcue_private.comp_match_key(p_year, r.o) as mkey
+    from kcue_private.sync_rows r
+    where r.batch_id = v_batch and r.o is not null
+  )
+  select coalesce(jsonb_agg(
+           kcue_private.strip_cedr(r.o)
+           || coalesce(cm.res, '{}'::jsonb)
+           || case when a.app_key is null then kcue_private.sheet_entered(r.o)
+                   else kcue_private.result_to_sheet(kcue_private.effective_values(a.app_key)) end
+           || jsonb_build_object('_student_type', '재학생', '_origin', 'susi', '_app_key', coalesce(a.app_key, ''))
+           order by r.row_no), '[]'::jsonb)
+    into v_rows
+  from s r
+  left join lateral (
+    select ap.app_key, ap.origin
+    from kcue_private.applications ap
+    where ap.year = p_year and ap.susi_row = r.row_no and ap.susi_sig is not null
+    order by case when ap.origin = 'transfer' then 0 else 1 end
+    limit 1
+  ) a on true
+  left join kcue_private.comp_match_cache cm on cm.mkey = r.mkey
+  where not (v_hide_susi_only and coalesce(a.origin, '') = 'susi_only')
+    -- 이름이나 대학명이 빈 행(지원 건으로 만들어지지 않은 빈 줄)은 통계에서 뺌
+    and not (a.app_key is null
+             and (coalesce(kcue_private.okey(r.o, '이름'), kcue_private.okey(r.o, '성명')) is null
+                  or coalesce(kcue_private.okey(r.o, '대학명'), kcue_private.okey(r.o, '대학')) is null));
+
+  -- 전송 기록 행에 매칭 결과 붙이기 (같은 순서 유지)
+  select coalesce(jsonb_agg(t.e || coalesce(cm.res, '{}'::jsonb) order by t.ord), '[]'::jsonb)
+    into v_extra
+  from jsonb_array_elements(v_extra) with ordinality t(e, ord)
+  left join pg_temp.kcue_cm_extra x on x.app_key = t.e ->> '_app_key'
+  left join kcue_private.comp_match_cache cm on cm.mkey = x.mkey;
+
+  return v_rows || v_extra;
+end;
+$$;
+
+revoke execute on function kcue_private.build_stat_rows(text) from public, anon, authenticated;
+
+commit;
+
+-- 통계 다시 계산 표시 (실제 계산은 1분마다 도는 자동 재계산이 함)
+insert into kcue_private.settings (key, value, updated_at)
+values ('stat:dirty', clock_timestamp()::text, clock_timestamp())
+on conflict (key) do update set value = excluded.value, updated_at = excluded.updated_at;
+
+-- =====================================================================
+-- [실행 후 확인] 1~2분 뒤
+--   select year, audience, row_count, built_at from kcue_private.stat_cache where year = '2027' order by audience;
+--   → row_count 가 2582 (담임 입력 허수 18건 + 빈 줄 제외)
+-- =====================================================================

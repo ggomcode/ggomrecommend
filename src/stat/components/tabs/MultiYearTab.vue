@@ -46,6 +46,18 @@
       </div>
     </div>
 
+    <!-- 필터 적용 안내: 상단 드롭다운(학급·계열·전형·세부전형·지역)에 따라 연도별 통계를 재집계 -->
+    <div
+      v-if="isDropdownFilterActive"
+      class="px-4 py-3 rounded-2xl text-xs font-semibold border"
+      :class="unfilteredYears.length ? 'bg-amber-50 text-amber-800 border-amber-200' : 'bg-indigo-50 text-indigo-800 border-indigo-200'"
+    >
+      <div>🔎 상단 필터가 적용된 5개년 통계입니다. (연도별 원자료를 같은 조건으로 다시 집계)</div>
+      <div v-if="unfilteredYears.length" class="mt-1">
+        ⚠️ {{ unfilteredYears.join(', ') }}학년도는 원자료를 불러오지 못해 필터가 반영되지 않은 전체 통계입니다.
+      </div>
+    </div>
+
     <!-- 2. 3 Key Metric Summary Cards -->
     <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
       <!-- KPI 1: 5개년 총 누적 지원 -->
@@ -537,15 +549,20 @@ const auth = useAuthStore()
 import * as XLSX from 'xlsx'
 import { useStatData } from '../../composables/useStatData'
 
-const { 
-  multiYearStats, 
-  syncAllAvailableSheetYears 
+const {
+  multiYearStats,
+  filteredMultiYear,
+  isDropdownFilterActive,
+  syncAllAvailableSheetYears
 } = useStatData()
 const window = globalThis.window
 
 const years = multiYearStats.years
-const byYear = multiYearStats.byYear
-const targetUnivComparison = multiYearStats.targetUnivComparison
+// 상단 드롭다운 필터(학급·계열·전형·세부전형·지역)에 따라 재집계된 연도별 통계
+const byYear = computed(() => filteredMultiYear.value.byYear)
+const targetUnivComparison = computed(() => filteredMultiYear.value.targetUnivComparison)
+// 원자료를 못 불러와 필터를 반영하지 못한 연도 (저장된 전체 통계로 표시됨)
+const unfilteredYears = computed(() => isDropdownFilterActive.value ? filteredMultiYear.value.unfilteredYears : [])
 
 // 탭 진입 시 구글 시트에 존재하는 모든 학년도(2027수시, 2026수시, 2025수시 등)를 실시간 자동 감지하여 5개년 통계 자동 갱신
 onMounted(async () => {
@@ -556,7 +573,7 @@ onMounted(async () => {
   }
 })
 
-const availableYearsWithData = computed(() => years.filter(y => byYear[y]?.hasData))
+const availableYearsWithData = computed(() => years.filter(y => byYear.value[y]?.hasData))
 const latestYearKey = computed(() => {
   const list = availableYearsWithData.value
   return list.length > 0 ? list[list.length - 1] : '2027'
@@ -566,8 +583,8 @@ const previousYearKey = computed(() => {
   return list.length >= 2 ? list[list.length - 2] : null
 })
 
-const latestYearData = computed(() => byYear[latestYearKey.value] || byYear['2027'])
-const previousYearData = computed(() => previousYearKey.value ? byYear[previousYearKey.value] : null)
+const latestYearData = computed(() => byYear.value[latestYearKey.value] || byYear.value['2027'])
+const previousYearData = computed(() => previousYearKey.value ? byYear.value[previousYearKey.value] : null)
 
 // 실제 등록된 연도가 2개 이상일 때만 과거 대비 증감 비교를 표시 (허수 방지)
 const hasMultiYearComparison = computed(() => {
@@ -594,33 +611,33 @@ const gradeDiff = computed(() => {
 
 
 const total5YearApps = computed(() => {
-  return years.reduce((acc, y) => acc + (byYear[y]?.totalApplications || 0), 0)
+  return years.reduce((acc, y) => acc + (byYear.value[y]?.totalApplications || 0), 0)
 })
 
 // 5개년 전체 평균 재학생 수시 지원율 (가중 평균: 총 수시 지원자 수 / 총 재학생 수)
 const avg5YearApplicantRate = computed(() => {
-  const validYears = years.filter(y => byYear[y]?.hasData && byYear[y]?.applicantRate != null)
+  const validYears = years.filter(y => byYear.value[y]?.hasData && byYear.value[y]?.applicantRate != null)
   if (validYears.length === 0) return null
 
-  const totalAppStu = validYears.reduce((sum, y) => sum + (byYear[y]?.applicantStudents || 0), 0)
-  const totalStu = validYears.reduce((sum, y) => sum + (byYear[y]?.totalStudents || 0), 0)
+  const totalAppStu = validYears.reduce((sum, y) => sum + (byYear.value[y]?.applicantStudents || 0), 0)
+  const totalStu = validYears.reduce((sum, y) => sum + (byYear.value[y]?.totalStudents || 0), 0)
   if (totalStu > 0 && totalAppStu > 0) {
     return Number(((totalAppStu / totalStu) * 100).toFixed(1))
   }
-  const sumRate = validYears.reduce((sum, y) => sum + byYear[y].applicantRate, 0)
+  const sumRate = validYears.reduce((sum, y) => sum + byYear.value[y].applicantRate, 0)
   return Number((sumRate / validYears.length).toFixed(1))
 })
 
 // 5개년 전체 평균 지원자 내신 (가중 평균: 연도별 지원 건수 가중 평균)
 const avg5YearGrade = computed(() => {
-  const validYears = years.filter(y => byYear[y]?.hasData && byYear[y]?.avgGrade != null)
+  const validYears = years.filter(y => byYear.value[y]?.hasData && byYear.value[y]?.avgGrade != null)
   if (validYears.length === 0) return null
 
   let totalApps = 0
   let weightedSum = 0
   validYears.forEach(y => {
-    const apps = byYear[y]?.totalApplications || 0
-    const grade = byYear[y]?.avgGrade
+    const apps = byYear.value[y]?.totalApplications || 0
+    const grade = byYear.value[y]?.avgGrade
     if (apps > 0 && grade != null) {
       totalApps += apps
       weightedSum += (grade * apps)
@@ -629,7 +646,7 @@ const avg5YearGrade = computed(() => {
   if (totalApps > 0 && weightedSum > 0) {
     return Number((weightedSum / totalApps).toFixed(2))
   }
-  const sumGrade = validYears.reduce((sum, y) => sum + byYear[y].avgGrade, 0)
+  const sumGrade = validYears.reduce((sum, y) => sum + byYear.value[y].avgGrade, 0)
   return Number((sumGrade / validYears.length).toFixed(2))
 })
 
@@ -640,7 +657,7 @@ const volumeChartData = computed(() => ({
     {
       type: 'bar',
       label: '총 지원 건수 (건)',
-      data: years.map(y => byYear[y]?.totalApplications ?? null),
+      data: years.map(y => byYear.value[y]?.totalApplications ?? null),
       backgroundColor: 'rgba(99, 102, 241, 0.85)', // indigo
       borderRadius: 8,
       yAxisID: 'y'
@@ -648,7 +665,7 @@ const volumeChartData = computed(() => ({
     {
       type: 'line',
       label: '수시 지원 인원 (명)',
-      data: years.map(y => byYear[y]?.applicantStudents ?? null),
+      data: years.map(y => byYear.value[y]?.applicantStudents ?? null),
       borderColor: '#f59e0b', // amber
       backgroundColor: '#f59e0b',
       borderWidth: 3,
@@ -695,7 +712,7 @@ const gradeTrendChartData = computed(() => ({
   datasets: [
     {
       label: '지원자 전과목 평균 내신 (등급, 역순)',
-      data: years.map(y => byYear[y]?.avgGrade ?? null),
+      data: years.map(y => byYear.value[y]?.avgGrade ?? null),
       borderColor: '#4f46e5',
       backgroundColor: 'rgba(79, 70, 229, 0.1)',
       borderWidth: 3,
@@ -709,7 +726,7 @@ const gradeTrendChartData = computed(() => ({
     {
       type: 'bar',
       label: '1인당 평균 지원 카드 수 (장)',
-      data: years.map(y => byYear[y]?.avgAppsPerStudent ?? null),
+      data: years.map(y => byYear.value[y]?.avgAppsPerStudent ?? null),
       backgroundColor: 'rgba(16, 185, 129, 0.6)',
       borderRadius: 6,
       yAxisID: 'yCard'
@@ -765,7 +782,7 @@ const gradeDistributionChartData = computed(() => {
     labels: years.map(y => `${y}학년도`),
     datasets: bands.map((band, idx) => ({
       label: band,
-      data: years.map(y => byYear[y]?.gradeDistribution ? byYear[y].gradeDistribution[band] : null),
+      data: years.map(y => byYear.value[y]?.gradeDistribution ? byYear.value[y].gradeDistribution[band] : null),
       backgroundColor: colors[idx],
       stack: 'grades'
     }))
@@ -781,7 +798,7 @@ const admissionTypeChartData = computed(() => {
     labels: years.map(y => `${y}학년도`),
     datasets: types.map((type, idx) => ({
       label: type,
-      data: years.map(y => byYear[y]?.admissionTypes ? byYear[y].admissionTypes[type] : null),
+      data: years.map(y => byYear.value[y]?.admissionTypes ? byYear.value[y].admissionTypes[type] : null),
       backgroundColor: colors[idx],
       stack: 'types'
     }))
@@ -806,13 +823,13 @@ const specialTrackVolumeChartData = computed(() => ({
   datasets: [
     {
       label: '학교장추천 전형 (건)',
-      data: years.map(y => byYear[y]?.recommendationApps ?? null),
+      data: years.map(y => byYear.value[y]?.recommendationApps ?? null),
       backgroundColor: 'rgba(139, 92, 246, 0.85)', // violet
       borderRadius: 6
     },
     {
       label: '농어촌 학생 전형 (건)',
-      data: years.map(y => byYear[y]?.ruralApps ?? null),
+      data: years.map(y => byYear.value[y]?.ruralApps ?? null),
       backgroundColor: 'rgba(16, 185, 129, 0.85)', // emerald
       borderRadius: 6
     }
@@ -846,8 +863,8 @@ const specialTrackRatioChartData = computed(() => ({
     {
       label: '학교장추천 비중 (%)',
       data: years.map(y => {
-        const rec = byYear[y]?.recommendationApps
-        const tot = byYear[y]?.totalApplications
+        const rec = byYear.value[y]?.recommendationApps
+        const tot = byYear.value[y]?.totalApplications
         return (rec != null && tot) ? Number(((rec / tot) * 100).toFixed(1)) : null
       }),
       borderColor: '#8b5cf6',
@@ -860,8 +877,8 @@ const specialTrackRatioChartData = computed(() => ({
     {
       label: '농어촌 전형 비중 (%)',
       data: years.map(y => {
-        const rural = byYear[y]?.ruralApps
-        const tot = byYear[y]?.totalApplications
+        const rural = byYear.value[y]?.ruralApps
+        const tot = byYear.value[y]?.totalApplications
         return (rural != null && tot) ? Number(((rural / tot) * 100).toFixed(1)) : null
       }),
       borderColor: '#10b981',
@@ -903,7 +920,7 @@ const csatMinVolumeChartData = computed(() => ({
   datasets: [
     {
       label: '최저 반영 지원 건수 (건)',
-      data: years.map(y => byYear[y]?.csatMinApps ?? null),
+      data: years.map(y => byYear.value[y]?.csatMinApps ?? null),
       backgroundColor: 'rgba(59, 130, 246, 0.4)', // light blue
       borderColor: 'rgba(59, 130, 246, 0.9)',
       borderWidth: 1,
@@ -911,7 +928,7 @@ const csatMinVolumeChartData = computed(() => ({
     },
     {
       label: '최저 충족 건수 (건)',
-      data: years.map(y => byYear[y]?.csatMinPassApps ?? null),
+      data: years.map(y => byYear.value[y]?.csatMinPassApps ?? null),
       backgroundColor: 'rgba(37, 99, 235, 0.9)', // solid blue
       borderRadius: 6
     }
@@ -944,7 +961,7 @@ const csatMinRatioChartData = computed(() => ({
   datasets: [
     {
       label: '수능 최저 충족률 (%)',
-      data: years.map(y => byYear[y]?.csatMinPassRate ?? null),
+      data: years.map(y => byYear.value[y]?.csatMinPassRate ?? null),
       borderColor: '#2563eb', // blue-600
       backgroundColor: 'rgba(37, 99, 235, 0.1)',
       borderWidth: 3,
@@ -984,40 +1001,40 @@ const csatMinRatioChartOptions = {
 // 엑셀 내보내기 (데이터 없는 항목은 '-' 처리)
 function exportMultiYearExcel() {
   const summaryRows = years.map(y => {
-    const rec = byYear[y]?.recommendationApps
-    const rural = byYear[y]?.ruralApps
-    const essay = byYear[y]?.essayApps
-    const tot = byYear[y]?.totalApplications
+    const rec = byYear.value[y]?.recommendationApps
+    const rural = byYear.value[y]?.ruralApps
+    const essay = byYear.value[y]?.essayApps
+    const tot = byYear.value[y]?.totalApplications
     return {
       '학년도': `${y}학년도`,
-      '전체 재학생(명)': byYear[y]?.totalStudents != null ? byYear[y].totalStudents : '-',
-      '수시 지원자(명)': byYear[y]?.applicantStudents != null ? byYear[y].applicantStudents : '-',
-      '수시 지원율(%)': byYear[y]?.applicantRate != null ? byYear[y].applicantRate : '-',
-      '총 지원 건수(건)': byYear[y]?.totalApplications != null ? byYear[y].totalApplications : '-',
-      '1인당 지원 건수(장)': byYear[y]?.avgAppsPerStudent != null ? byYear[y].avgAppsPerStudent : '-',
-      '지원자 평균 내신(등급)': byYear[y]?.avgGrade != null ? byYear[y].avgGrade : '-',
-      '최고 내신': byYear[y]?.bestGrade != null ? byYear[y].bestGrade : '-',
-      '최저 내신': byYear[y]?.worstGrade != null ? byYear[y].worstGrade : '-',
-      '수도권 대학 비율(%)': byYear[y]?.metroRate != null ? byYear[y].metroRate : '-',
-      '주요대 지원 건수': byYear[y]?.topTierApps != null ? byYear[y].topTierApps : '-',
-      '의치한약수 지원 건수': byYear[y]?.medicalApps != null ? byYear[y].medicalApps : '-',
+      '전체 재학생(명)': byYear.value[y]?.totalStudents != null ? byYear.value[y].totalStudents : '-',
+      '수시 지원자(명)': byYear.value[y]?.applicantStudents != null ? byYear.value[y].applicantStudents : '-',
+      '수시 지원율(%)': byYear.value[y]?.applicantRate != null ? byYear.value[y].applicantRate : '-',
+      '총 지원 건수(건)': byYear.value[y]?.totalApplications != null ? byYear.value[y].totalApplications : '-',
+      '1인당 지원 건수(장)': byYear.value[y]?.avgAppsPerStudent != null ? byYear.value[y].avgAppsPerStudent : '-',
+      '지원자 평균 내신(등급)': byYear.value[y]?.avgGrade != null ? byYear.value[y].avgGrade : '-',
+      '최고 내신': byYear.value[y]?.bestGrade != null ? byYear.value[y].bestGrade : '-',
+      '최저 내신': byYear.value[y]?.worstGrade != null ? byYear.value[y].worstGrade : '-',
+      '수도권 대학 비율(%)': byYear.value[y]?.metroRate != null ? byYear.value[y].metroRate : '-',
+      '주요대 지원 건수': byYear.value[y]?.topTierApps != null ? byYear.value[y].topTierApps : '-',
+      '의치한약수 지원 건수': byYear.value[y]?.medicalApps != null ? byYear.value[y].medicalApps : '-',
       '학교장추천 지원 건수(건)': rec != null ? rec : '-',
       '학교장추천 비중(%)': (rec != null && tot) ? Number(((rec / tot) * 100).toFixed(1)) : '-',
       '농어촌전형 지원 건수(건)': rural != null ? rural : '-',
       '농어촌전형 비중(%)': (rural != null && tot) ? Number(((rural / tot) * 100).toFixed(1)) : '-',
-      '수능최저 반영 건수(건)': byYear[y]?.csatMinApps != null ? byYear[y].csatMinApps : '-',
-      '수능최저 충족 건수(건)': byYear[y]?.csatMinPassApps != null ? byYear[y].csatMinPassApps : '-',
-      '수능최저 충족률(%)': byYear[y]?.csatMinPassRate != null ? byYear[y].csatMinPassRate : '-',
+      '수능최저 반영 건수(건)': byYear.value[y]?.csatMinApps != null ? byYear.value[y].csatMinApps : '-',
+      '수능최저 충족 건수(건)': byYear.value[y]?.csatMinPassApps != null ? byYear.value[y].csatMinPassApps : '-',
+      '수능최저 충족률(%)': byYear.value[y]?.csatMinPassRate != null ? byYear.value[y].csatMinPassRate : '-',
       '논술전형 지원 건수(건)': essay != null ? essay : '-',
       '논술전형 비중(%)': (essay != null && tot) ? Number(((essay / tot) * 100).toFixed(1)) : '-',
-      '논술전형 합격 건수(건)': byYear[y]?.essayPassApps != null ? byYear[y].essayPassApps : '-',
-      '논술전형 합격률(%)': byYear[y]?.essayPassRate != null ? byYear[y].essayPassRate : '-',
-      '최종 합격률(%)': byYear[y]?.finalPassRate != null ? byYear[y].finalPassRate : '-',
-      '합불 입력률(%)': byYear[y]?.resultInputRate != null ? byYear[y].resultInputRate : '-'
+      '논술전형 합격 건수(건)': byYear.value[y]?.essayPassApps != null ? byYear.value[y].essayPassApps : '-',
+      '논술전형 합격률(%)': byYear.value[y]?.essayPassRate != null ? byYear.value[y].essayPassRate : '-',
+      '최종 합격률(%)': byYear.value[y]?.finalPassRate != null ? byYear.value[y].finalPassRate : '-',
+      '합불 입력률(%)': byYear.value[y]?.resultInputRate != null ? byYear.value[y].resultInputRate : '-'
     }
   })
 
-  const targetRows = targetUnivComparison.map(t => ({
+  const targetRows = targetUnivComparison.value.map(t => ({
     '대학군': t.groupName,
     '대상 대학': t.note,
     '2023 지원건수': t.data['2023'] != null ? t.data['2023'] : '-',

@@ -132,7 +132,7 @@
         <div class="text-xs font-medium text-slate-500 whitespace-nowrap">
           <span class="hidden sm:inline text-slate-400">선택: </span>
           <span class="font-bold text-indigo-600">{{ filteredApplications.length }}</span>
-          <span class="text-slate-400">/{{ applications.length > 0 ? applications.length.toLocaleString() : '-' }}건</span>
+          <span class="text-slate-400">/{{ scopeApplicationCount > 0 ? scopeApplicationCount.toLocaleString() : '-' }}건</span>
           <span class="text-slate-400 text-[11px] ml-0.5">({{ currentStats.totalStudents }}명)</span>
         </div>
 
@@ -172,8 +172,9 @@ const {
   selectedMajorType,
   selectedRegion, 
   searchKeyword, 
-  filteredApplications, 
-  currentStats, 
+  filteredApplications,
+  scopeApplicationCount,
+  currentStats,
   resetFilters 
 } = useData()
 

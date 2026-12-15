@@ -48,8 +48,8 @@
         <div class="bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-xl text-right">
           <span class="text-[10px] text-emerald-800 block font-semibold">수시최저 충족률</span>
           <span class="text-sm font-black text-emerald-700 font-mono">
-            {{ overallStats.passRate }}%
-            <span class="text-[10.5px] font-medium text-slate-500">({{ overallStats.passCards }}/{{ overallStats.totalMinCards }}건)</span>
+            {{ overallStats.passRate }}{{ overallStats.passRate === '-' ? '' : '%' }}
+            <span class="text-[10.5px] font-medium text-slate-500">({{ overallStats.passCards }}/{{ overallStats.totalMinCards }}건<template v-if="overallStats.unknownCards">, 확인필요 {{ overallStats.unknownCards }}</template>)</span>
           </span>
         </div>
       </div>
@@ -333,7 +333,7 @@
                 <div class="text-[11px] font-medium text-slate-500 pt-1 flex items-center gap-3 flex-wrap">
                   <span>🎯 정시 기대 라인: <strong class="text-slate-800">{{ currentStudent.satTierName }}</strong></span>
                   <span>|</span>
-                  <span>수시 최저 적용 카드: <strong class="text-slate-800">{{ currentStudent.susiApps.filter(a => a.minEval.hasMinScore).length }}건 중 {{ currentStudent.susiApps.filter(a => a.minEval.isSatisfied).length }}건 충족</strong></span>
+                  <span>수시 최저 적용 카드: <strong class="text-slate-800">{{ currentStudent.totalMinCards }}건 중 {{ currentStudent.passCount }}건 충족</strong><template v-if="currentStudent.unknownMinCards"> · 확인 필요 {{ currentStudent.unknownMinCards }}건</template></span>
                 </div>
               </div>
             </div>
@@ -416,6 +416,11 @@
                           미적용
                         </span>
                       </template>
+                      <template v-else-if="app.minEval.isUnknown">
+                        <span class="px-2 py-0.5 rounded text-[10.5px] font-bold bg-slate-200 text-slate-700 border border-slate-300" title="학과·선택과목별로 기준이 갈리거나 자동 해석이 안 되는 기준입니다. 요강을 확인해 주세요.">
+                          확인 필요
+                        </span>
+                      </template>
                       <template v-else-if="app.minEval.isSatisfied">
                         <span
                           v-if="app.minEval.isBorderline"
@@ -479,8 +484,11 @@
 
           <div class="bg-emerald-50/70 p-4 rounded-2xl border border-emerald-100 text-center">
             <span class="text-xs font-bold text-emerald-700 block mb-1">수시 최저 통과율</span>
-            <span class="text-2xl font-black text-emerald-800 font-mono">{{ overallStats.passRate }}%</span>
-            <span class="text-[10.5px] text-emerald-600 block mt-1">{{ overallStats.passCards }}건 충족 / 총 {{ overallStats.totalMinCards }}건</span>
+            <span class="text-2xl font-black text-emerald-800 font-mono">{{ overallStats.passRate }}{{ overallStats.passRate === '-' ? '' : '%' }}</span>
+            <span class="text-[10.5px] text-emerald-600 block mt-1">{{ overallStats.passCards }}건 충족 / 판정 {{ overallStats.totalMinCards }}건</span>
+            <span v-if="overallStats.unknownCards" class="text-[10.5px] text-slate-500 block" title="학과·선택과목별로 기준이 갈리거나 문장을 자동 해석하지 못한 카드 (충족률 계산에서 제외)">
+              + 확인 필요 {{ overallStats.unknownCards }}건 (제외)
+            </span>
           </div>
 
           <div class="bg-blue-50/70 p-4 rounded-2xl border border-blue-100 text-center">
@@ -490,9 +498,202 @@
           </div>
 
           <div class="bg-amber-50/70 p-4 rounded-2xl border border-amber-100 text-center">
-            <span class="text-xs font-bold text-amber-800 block mb-1">평균 원점수 합 (300만점)</span>
-            <span class="text-2xl font-black text-amber-900 font-mono">{{ overallStats.avgRawSum }}점</span>
-            <span class="text-[10.5px] text-amber-700 block mt-1">국+수+탐(2) 합산 평균</span>
+            <template v-if="overallStats.avgRawSum != null">
+              <span class="text-xs font-bold text-amber-800 block mb-1">평균 원점수 합 (300만점)</span>
+              <span class="text-2xl font-black text-amber-900 font-mono">{{ overallStats.avgRawSum }}점</span>
+              <span class="text-[10.5px] text-amber-700 block mt-1">국+수+탐(2) 합산 평균 ({{ overallStats.rawCount }}명)</span>
+            </template>
+            <template v-else-if="overallStats.avgStdSum != null">
+              <span class="text-xs font-bold text-amber-800 block mb-1">평균 표준점수 합</span>
+              <span class="text-2xl font-black text-amber-900 font-mono">{{ overallStats.avgStdSum }}점</span>
+              <span class="text-[10.5px] text-amber-700 block mt-1">국+수+탐(2) 표준점수 평균 ({{ overallStats.stdCount }}명)</span>
+            </template>
+            <template v-else>
+              <span class="text-xs font-bold text-amber-800 block mb-1">평균 점수 합</span>
+              <span class="text-2xl font-black text-amber-900 font-mono">-</span>
+              <span class="text-[10.5px] text-amber-700 block mt-1">원점수·표준점수 자료 없음</span>
+            </template>
+          </div>
+        </div>
+
+        <!-- 1-1. 3개 영역 등급합(3합) 구간별 충족 인원 (중복 없음: 가장 좋은 구간에만 포함) -->
+        <div class="bg-white rounded-2xl border border-slate-200/90 shadow-2xs overflow-hidden">
+          <div class="bg-slate-100/90 px-4 py-2.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+            <h4 class="text-xs font-bold text-slate-800 m-0 flex items-center gap-1.5">
+              <span>🎯</span>
+              <span>3합 구간별 충족 인원 (3합4 ~ 3합9)</span>
+            </h4>
+            <span class="text-[11px] text-slate-500">
+              국·수·영·탐 중 3개 · 탐구는 2과목 중 좋은 1과목 · 한국사 제외 · 학생은 가장 좋은 구간에만 포함
+            </span>
+          </div>
+
+          <div class="p-4 space-y-4">
+            <div class="grid grid-cols-1 lg:grid-cols-5 gap-4">
+              <div class="lg:col-span-3 h-64">
+                <Bar :data="sum3ChartData" :options="sum3ChartOptions" />
+              </div>
+              <div class="lg:col-span-2 flex flex-col gap-1.5">
+                <button
+                  type="button"
+                  @click="sum3SelectedBand = 'ALL'"
+                  class="px-3 py-1.5 rounded-lg text-xs font-bold border text-left cursor-pointer transition-colors"
+                  :class="sum3SelectedBand === 'ALL' ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'"
+                >
+                  전체 구간 보기
+                </button>
+                <button
+                  v-for="b in sum3Analysis.bands"
+                  :key="b.band"
+                  type="button"
+                  @click="sum3SelectedBand = b.band"
+                  class="px-3 py-1.5 rounded-lg text-xs border flex items-center justify-between cursor-pointer transition-colors"
+                  :class="sum3SelectedBand === b.band ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'"
+                >
+                  <span class="font-bold">3합{{ b.band }}{{ b.band === 4 ? ' 이내' : '' }}</span>
+                  <span class="font-mono">
+                    {{ b.students.length }}명
+                    <span class="text-[10.5px] opacity-75">(누적 {{ b.cumulative }}명)</span>
+                  </span>
+                </button>
+                <div class="text-[11px] text-slate-500 mt-1 leading-relaxed">
+                  3합9 초과 {{ sum3Analysis.over.length }}명<template v-if="sum3Analysis.unknown.length"> · 등급 부족(3개 영역 미만) {{ sum3Analysis.unknown.length }}명</template>
+                  <br />누적 = 그 구간 기준을 충족하는 전체 인원 (예: 3합6 누적은 3합4~6 합계)
+                </div>
+              </div>
+            </div>
+
+            <!-- 구간별 대상자 -->
+            <div class="space-y-3">
+              <div
+                v-for="b in sum3VisibleBands"
+                :key="'list-' + b.band"
+                class="border border-slate-200 rounded-xl overflow-hidden"
+              >
+                <div class="px-3 py-2 bg-indigo-50/60 border-b border-slate-200 text-xs font-bold text-indigo-900 flex items-center justify-between">
+                  <span>3합{{ b.band }}{{ b.band === 4 ? ' 이내 (3합3 포함)' : '' }} · {{ b.students.length }}명</span>
+                  <span class="text-[10.5px] font-medium text-indigo-700">충족 조합 = 3합이 가장 작게 나오는 과목 조합 (같으면 모두 표시)</span>
+                </div>
+                <div v-if="b.students.length === 0" class="px-3 py-3 text-xs text-slate-400">해당 학생 없음</div>
+                <table v-else class="w-full text-xs border-collapse">
+                  <tbody class="divide-y divide-slate-100">
+                    <tr
+                      v-for="row in b.students"
+                      :key="row.st.studentKey"
+                      class="hover:bg-indigo-50/40 cursor-pointer"
+                      @click="selectStudentAndGo(row.st.studentKey)"
+                    >
+                      <td class="p-2 font-bold text-slate-800 whitespace-nowrap w-36">
+                        {{ maskClassBadge(row.st.classNum) ? `${maskClassBadge(row.st.classNum)} ` : '' }}{{ maskName(row.st.name) }}
+                      </td>
+                      <td class="p-2 text-center font-mono font-black text-indigo-700 whitespace-nowrap w-16">
+                        {{ row.sum }}합
+                      </td>
+                      <td class="p-2">
+                        <div class="flex flex-wrap gap-1">
+                          <span
+                            v-for="(c, ci) in row.combos"
+                            :key="ci"
+                            class="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-mono text-[11px]"
+                          >
+                            {{ c }}
+                          </span>
+                        </div>
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 1-2. 회차별(학평·모평·수능) 3합 변화 비교 -->
+        <div class="bg-white rounded-2xl border border-slate-200/90 shadow-2xs overflow-hidden">
+          <div class="bg-slate-100/90 px-4 py-2.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+            <h4 class="text-xs font-bold text-slate-800 m-0 flex items-center gap-1.5">
+              <span>📊</span>
+              <span>회차별 3합 변화 (3학년 학평·모평·수능 비교)</span>
+            </h4>
+            <span class="text-[11px] text-slate-500">
+              같은 규칙(국·수·영·탐 중 3개, 탐구 좋은 1과목, 한국사 제외)으로 회차마다 계산 · 구간 중복 없음
+            </span>
+          </div>
+
+          <div v-if="examSum3.exams.length === 0" class="p-4 text-xs text-slate-400">
+            3학년 모의고사 성적 자료가 없습니다.
+          </div>
+
+          <div v-else class="p-4 space-y-5">
+            <div class="grid grid-cols-1 xl:grid-cols-2 gap-4">
+              <!-- 회차 × 구간 인원 (누적 막대, 구간 중복 없음) -->
+              <div>
+                <div class="text-[11px] font-bold text-slate-600 mb-1">회차별 구간 인원 (구간 중복 없음)</div>
+                <div class="h-72">
+                  <Bar :data="examSum3ChartData" :options="examSum3ChartOptions" />
+                </div>
+              </div>
+              <!-- 기준별 충족 인원 추이 (누적: 3합N 이내 전체) -->
+              <div>
+                <div class="text-[11px] font-bold text-slate-600 mb-1">기준별 충족 인원 추이 (3합N 이내 누적)</div>
+                <div class="h-72">
+                  <Line :data="examSum3CumChartData" :options="examSum3CumChartOptions" />
+                </div>
+              </div>
+            </div>
+
+            <!-- 상위권 학생 회차별 3합 추이 (선 그래프) -->
+            <div class="border border-slate-200 rounded-xl overflow-hidden">
+              <div class="px-3 py-2 bg-indigo-50/60 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                <span class="text-xs font-bold text-indigo-900">
+                  상위권 학생 3합 추이 · {{ examSum3TopStudents.length }}명
+                </span>
+                <label class="text-[11px] text-indigo-800 flex items-center gap-1.5">
+                  대상: 한 번이라도
+                  <select v-model.number="examSum3Threshold" class="px-1.5 py-0.5 rounded border border-indigo-200 bg-white text-[11px] font-bold">
+                    <option v-for="b in SUM3_BANDS" :key="'t-' + b" :value="b">3합{{ b }}</option>
+                  </select>
+                  이내를 달성한 학생
+                </label>
+              </div>
+              <div v-if="examSum3TopStudents.length === 0" class="px-3 py-3 text-xs text-slate-400">해당 학생 없음</div>
+              <div v-else class="p-3 space-y-3">
+                <div class="h-96">
+                  <Line :data="examSum3StudentChartData" :options="examSum3StudentChartOptions" />
+                </div>
+                <!-- 학생 선택 칩: 누르면 그 학생만 강조 (여러 명 선택 가능) -->
+                <div class="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    @click="examSum3Focus = []"
+                    class="px-2 py-0.5 rounded-full text-[11px] font-bold border cursor-pointer"
+                    :class="examSum3Focus.length === 0 ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-slate-600 border-slate-200'"
+                  >
+                    전체
+                  </button>
+                  <button
+                    v-for="(s, si) in examSum3TopStudents"
+                    :key="'chip-' + s.key"
+                    type="button"
+                    @click="toggleExamSum3Focus(s.key)"
+                    class="px-2 py-0.5 rounded-full text-[11px] border cursor-pointer flex items-center gap-1"
+                    :class="examSum3Focus.includes(s.key) ? 'bg-slate-800 text-white border-slate-800' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'"
+                  >
+                    <span class="w-2 h-2 rounded-full" :style="{ backgroundColor: examSum3StudentColor(si) }"></span>
+                    {{ maskClassBadge(s.classNum) ? `${maskClassBadge(s.classNum)} ` : '' }}{{ maskName(s.name) }}
+                    <span
+                      v-if="s.delta != null"
+                      class="font-mono font-bold"
+                      :class="s.delta < 0 ? 'text-emerald-500' : s.delta > 0 ? 'text-rose-500' : 'text-slate-400'"
+                    >{{ s.delta < 0 ? `▲${-s.delta}` : s.delta > 0 ? `▼${s.delta}` : '=' }}</span>
+                  </button>
+                </div>
+                <div class="text-[10.5px] text-slate-500">
+                  세로축 = 3합(위로 갈수록 좋음) · 점에 마우스를 올리면 충족 과목 조합 표시 · 칩을 누르면 그 학생만 강조 ·
+                  ▲ 좋아짐 / ▼ 나빠짐 (첫 응시 회차 → 마지막 응시 회차)
+                </div>
+              </div>
+            </div>
           </div>
         </div>
 
@@ -647,7 +848,9 @@
 </template>
 
 <script setup>
+import { evaluateCsatMinScore } from '../utils/csatMinScore'
 import { ref, computed, watch, onMounted } from 'vue'
+import { Bar, Line } from 'vue-chartjs'
 import { useData } from '../composables/useStatData'
 
 const {
@@ -775,101 +978,25 @@ function getUnivTier(univName) {
   return 8
 }
 
-// 수시최저학력기준 정밀 파서 및 판정 함수
-function evaluateMinScore(minReq, student) {
-  const req = String(minReq || '').trim()
-  if (!req || req === '-' || req === '없음' || req === '미적용' || req.includes('미반영') || req.includes('없음')) {
-    return {
-      hasMinScore: false,
-      isSatisfied: true,
-      isBorderline: false,
-      evalSummary: '수능최저 미적용 (면접/서류 100%)',
-      failReason: ''
-    }
+// 수시최저학력기준 판정 (utils/csatMinScore.js)
+//  - 해석 못 하거나 학과·선택과목에 따라 갈리는 기준은 '확인 필요'로 분리 (자동 충족 처리 금지)
+function evaluateMinScore(minReq, student, app = {}) {
+  const r = evaluateCsatMinScore(minReq, student, app)
+  if (r.status === 'none') {
+    return { hasMinScore: false, isSatisfied: true, isUnknown: false, isBorderline: false, evalSummary: '수능최저 미적용', failReason: '' }
   }
-
-  const kor = Number(student.korGrade) || 9
-  const math = Number(student.mathGrade) || 9
-  const eng = Number(student.engGrade) || 9
-  const inq1 = Number(student.inq1Grade) || 9
-  const inq2 = Number(student.inq2Grade) || 9
-  const hist = Number(student.histGrade) || 9
-
-  // 1. 한국사 필수 조건 검사 (예: 한국사 4등급 이내)
-  const histMatch = req.match(/한국사\s*([1-9])\s*등급?/)
-  if (histMatch) {
-    const reqHist = Number(histMatch[1])
-    if (hist > reqHist) {
-      return {
-        hasMinScore: true,
-        isSatisfied: false,
-        isBorderline: false,
-        evalSummary: `한국사 ${hist}등급 (요구: ${reqHist}등급 이내 미충족)`,
-        failReason: '한국사 등급 미달'
-      }
-    }
+  if (r.status === 'unknown') {
+    return { hasMinScore: true, isSatisfied: false, isUnknown: true, isBorderline: false, evalSummary: r.summary, failReason: '' }
   }
-
-  // 2. 탐구 반영 방식 (1과목 vs 2과목 평균)
-  const is2Inq = req.includes('2과목') || req.includes('탐(2)') || req.includes('평균')
-  const inqGrade = is2Inq ? (inq1 + inq2) / 2 : Math.min(inq1, inq2)
-
-  // 가용 과목 리스트 [국어, 수학, 영어, 탐구]
-  const subjectGrades = [
-    { name: '국', grade: kor },
-    { name: '수', grade: math },
-    { name: '영', grade: eng },
-    { name: is2Inq ? '탐평' : '탐', grade: inqGrade }
-  ]
-
-  // 3. 'N개 영역 합 M' 패턴 정규식 매칭 (예: 2개 합 5, 3합 7, 3개 영역 등급 합 8 등)
-  let nAreas = 0
-  let targetSum = 0
-
-  const sumMatch1 = req.match(/([1-4])\s*개?\s*영?역?\s*합\s*([0-9]{1,2})/)
-  const sumMatch2 = req.match(/([1-4])\s*합\s*([0-9]{1,2})/)
-  if (sumMatch1) {
-    nAreas = Number(sumMatch1[1])
-    targetSum = Number(sumMatch1[2])
-  } else if (sumMatch2) {
-    nAreas = Number(sumMatch2[1])
-    targetSum = Number(sumMatch2[2])
-  } else {
-    // 1개 영역 3등급 등
-    const singleMatch = req.match(/([1-4])\s*개?\s*영?역?\s*([1-9])\s*등급/)
-    if (singleMatch) {
-      nAreas = Number(singleMatch[1])
-      targetSum = Number(singleMatch[2]) * nAreas
-    }
-  }
-
-  if (nAreas > 0 && targetSum > 0) {
-    // 성적 우수 과목 순으로 정렬
-    const sorted = [...subjectGrades].sort((a, b) => a.grade - b.grade)
-    const picked = sorted.slice(0, nAreas)
-    const actualSum = picked.reduce((acc, cur) => acc + cur.grade, 0)
-    const isSatisfied = actualSum <= targetSum
-    const isBorderline = actualSum === targetSum
-    const pickedDesc = picked.map(p => `${p.name}(${p.grade})`).join('+')
-
-    return {
-      hasMinScore: true,
-      isSatisfied,
-      isBorderline,
-      actualSum,
-      targetSum,
-      evalSummary: `${pickedDesc} = ${actualSum}합 (${nAreas}합 ${targetSum} 기준)`,
-      failReason: isSatisfied ? '' : `${actualSum - targetSum}등급 초과 미달`
-    }
-  }
-
-  // 패턴 미검출 시 기본 패스/미달 안내
   return {
     hasMinScore: true,
-    isSatisfied: true,
-    isBorderline: false,
-    evalSummary: '최저 기준 반영 (정성 검토)',
-    failReason: ''
+    isSatisfied: r.status === 'pass',
+    isUnknown: false,
+    isBorderline: !!r.isBorderline,
+    actualSum: r.actualSum,
+    targetSum: r.targetSum,
+    evalSummary: r.summary,
+    failReason: r.failReason || ''
   }
 }
 
@@ -885,6 +1012,9 @@ const csatStudents = computed(() => {
       (Number(r.inq1RawScore) || 0) +
       (Number(r.inq2RawScore) || 0)
     )
+    // 실채점(표준점수) 자료: 국+수+탐1+탐2 표준점수 합 (4과목 모두 있을 때만)
+    const stdParts = [r.korStandardScore, r.mathStandardScore, r.inq1StandardScore, r.inq2StandardScore].map(v => Number(v))
+    const stdSum = stdParts.every(v => v > 0) ? stdParts.reduce((x, y) => x + y, 0) : null
 
     const validGrades = [r.korGrade, r.mathGrade, r.engGrade, r.inq1Grade, r.inq2Grade].filter(g => g > 0)
     const avgGrade = validGrades.length > 0
@@ -899,12 +1029,15 @@ const csatStudents = computed(() => {
       const aName = String(a.name || '').trim()
       if (aName !== cleanName) return false
       if (r.classNum && a.classNum && String(r.classNum) !== String(a.classNum)) return false
+      // 수능최저는 수시 전형에만 해당 (정시·추가모집 지원은 제외)
+      const p = String(a.period || '')
+      if (p.includes('정시') || p.includes('추가')) return false
       return true
     })
 
     // 각 수시 카드별 최저 평가 및 대학별고사 추천
     const evaluatedApps = studentApps.map(app => {
-      const minEval = evaluateMinScore(app.minScoreReq, r)
+      const minEval = evaluateMinScore(app.minScoreReq, r, app)
       const univTier = getUnivTier(app.univName)
 
       let actionText = '필참 응시'
@@ -913,6 +1046,9 @@ const csatStudents = computed(() => {
       if (!minEval.hasMinScore) {
         actionText = '필참 (최저없음)'
         actionClass = 'bg-blue-600 text-white'
+      } else if (minEval.isUnknown) {
+        actionText = '최저 확인 필요'
+        actionClass = 'bg-slate-500 text-white'
       } else if (!minEval.isSatisfied) {
         actionText = '최저미달 (응시불가)'
         actionClass = 'bg-slate-300 text-slate-600'
@@ -946,9 +1082,11 @@ const csatStudents = computed(() => {
     const field = studentApps[0]?.field || ''
 
     // 최저 충족 건수 집계
-    const minApplied = evaluatedApps.filter(a => a.minEval.hasMinScore)
+    // 판정 가능한 최저 카드만 분모 (확인 필요 카드는 따로 셈)
+    const minApplied = evaluatedApps.filter(a => a.minEval.hasMinScore && !a.minEval.isUnknown)
     const passCount = minApplied.filter(a => a.minEval.isSatisfied).length
     const totalMinCards = minApplied.length
+    const unknownMinCards = evaluatedApps.filter(a => a.minEval.hasMinScore && a.minEval.isUnknown).length
 
     // 학생 종합 처방 판정
     let overallDecisionText = '정상 응시'
@@ -962,7 +1100,7 @@ const csatStudents = computed(() => {
     } else if (allFail) {
       overallDecisionText = '⚠️ 최저 미충족 (정시집중)'
       overallDecisionClass = 'bg-slate-200 text-slate-700'
-    } else if (passCount === totalMinCards && totalMinCards > 0) {
+    } else if (passCount === totalMinCards && totalMinCards > 0 && unknownMinCards === 0) {
       overallDecisionText = '✨ 최저 100% 달성'
       overallDecisionClass = 'bg-emerald-100 text-emerald-800 font-bold'
     }
@@ -972,12 +1110,14 @@ const csatStudents = computed(() => {
       gpa,
       field,
       rawSum300,
+      stdSum,
       avgGrade,
       satTier: satTier.tier,
       satTierName: satTier.name,
       susiApps: evaluatedApps,
       passCount,
       totalMinCards,
+      unknownMinCards,
       overallDecisionText,
       overallDecisionClass
     }
@@ -1003,7 +1143,7 @@ const filteredStudents = computed(() => {
   return csatStudents.value.filter(s => {
     if (classFilter.value !== 'ALL' && String(s.classNum) !== String(classFilter.value)) return false
     if (statusFilter.value === 'SKIP') return s.overallDecisionText.includes('정시비교')
-    if (statusFilter.value === 'PASS_ALL') return s.totalMinCards > 0 && s.passCount === s.totalMinCards
+    if (statusFilter.value === 'PASS_ALL') return s.totalMinCards > 0 && s.passCount === s.totalMinCards && !s.unknownMinCards
     if (statusFilter.value === 'FAIL_SOME') return s.totalMinCards > 0 && s.passCount < s.totalMinCards
     return true
   })
@@ -1033,19 +1173,27 @@ const overallStats = computed(() => {
   let skipCount = 0
   let perfectPassCount = 0
   let partialFailCount = 0
+  let unknownCards = 0
   let rawSumTotal = 0
+  let rawCount = 0
+  let stdSumTotal = 0
+  let stdCount = 0
 
   list.forEach(s => {
     totalMinCards += s.totalMinCards
     passCards += s.passCount
-    rawSumTotal += s.rawSum300
+    unknownCards += s.unknownMinCards || 0
+    // 원점수가 없는 학생(실채점 자료 등)은 평균에서 제외 — 0점으로 섞지 않음
+    if (s.rawSum300 > 0) { rawSumTotal += s.rawSum300; rawCount++ }
+    if (s.stdSum != null) { stdSumTotal += s.stdSum; stdCount++ }
     if (s.overallDecisionText.includes('정시비교')) skipCount++
-    if (s.totalMinCards > 0 && s.passCount === s.totalMinCards) perfectPassCount++
+    if (s.totalMinCards > 0 && s.passCount === s.totalMinCards && !s.unknownMinCards) perfectPassCount++
     if (s.totalMinCards > 0 && s.passCount < s.totalMinCards) partialFailCount++
   })
 
-  const passRate = totalMinCards > 0 ? ((passCards / totalMinCards) * 100).toFixed(1) : '0.0'
-  const avgRawSum = list.length > 0 ? (rawSumTotal / list.length).toFixed(1) : '-'
+  const passRate = totalMinCards > 0 ? ((passCards / totalMinCards) * 100).toFixed(1) : '-'
+  const avgRawSum = rawCount > 0 ? (rawSumTotal / rawCount).toFixed(1) : null
+  const avgStdSum = stdCount > 0 ? (stdSumTotal / stdCount).toFixed(1) : null
 
   return {
     totalMinCards,
@@ -1054,7 +1202,11 @@ const overallStats = computed(() => {
     skipCount,
     perfectPassCount,
     partialFailCount,
-    avgRawSum
+    unknownCards,
+    avgRawSum,
+    rawCount,
+    avgStdSum,
+    stdCount
   }
 })
 
@@ -1188,6 +1340,349 @@ const studentDecisionMessage = computed(() => {
   }
   return '지원한 수시 카드 중 일부 대학의 최저를 충족하였습니다. 아래 표를 확인하여 최저를 맞춘 대학의 대학별고사에 집중하고, 미달된 대학은 제외하여 효율적으로 준비하시기 바랍니다.'
 })
+
+// ─────────────────────────────────────────────────────────────
+// 3합 구간별 충족 인원 (3합4 ~ 3합9)
+//  - 국·수·영·탐 중 3개 영역 등급합의 최솟값으로 판정
+//  - 탐구는 2과목 중 더 좋은 등급 1과목만 반영, 한국사 제외
+//  - 중복 없음: 각 학생은 충족하는 가장 좋은(작은) 구간에만 포함 (3합3도 3합4 구간)
+// ─────────────────────────────────────────────────────────────
+const SUM3_BANDS = [4, 5, 6, 7, 8, 9]
+const sum3SelectedBand = ref('ALL')
+
+function gradeOrNull(v) {
+  const n = Number(v)
+  return v === null || v === undefined || String(v).trim() === '' || isNaN(n) || n <= 0 ? null : n
+}
+
+function best3Of(st) {
+  const areas = []
+  const kor = gradeOrNull(st.korGrade)
+  const math = gradeOrNull(st.mathGrade)
+  const eng = gradeOrNull(st.engGrade)
+  if (kor !== null) areas.push({ label: '국', grade: kor })
+  if (math !== null) areas.push({ label: '수', grade: math })
+  if (eng !== null) areas.push({ label: '영', grade: eng })
+  const inqs = [
+    { g: gradeOrNull(st.inq1Grade), name: String(st.inquiry1 || '').trim() },
+    { g: gradeOrNull(st.inq2Grade), name: String(st.inquiry2 || '').trim() }
+  ].filter(x => x.g !== null)
+  if (inqs.length) {
+    const best = Math.min(...inqs.map(x => x.g))
+    const names = [...new Set(inqs.filter(x => x.g === best).map(x => x.name).filter(Boolean))]
+    areas.push({ label: '탐', grade: best, sub: names.join('/') })
+  }
+  if (areas.length < 3) return null
+
+  const combos = []
+  for (let i = 0; i < areas.length; i++) {
+    for (let j = i + 1; j < areas.length; j++) {
+      for (let k = j + 1; k < areas.length; k++) {
+        const picked = [areas[i], areas[j], areas[k]]
+        combos.push({ sum: picked.reduce((s, a) => s + a.grade, 0), picked })
+      }
+    }
+  }
+  const bestSum = Math.min(...combos.map(c => c.sum))
+  const bestCombos = combos.filter(c => c.sum === bestSum)
+  const labels = bestCombos.map(c => c.picked.map(a => `${a.label}${a.grade}${a.sub ? `(${a.sub})` : ''}`).join(' + '))
+  // 짧은 표기: 과목 글자만 (예: 국영탐, 조합이 여럿이면 '국영탐 외 1')
+  const shortFirst = bestCombos[0].picked.map(a => a.label).join('')
+  const short = bestCombos.length > 1 ? `${shortFirst} 외 ${bestCombos.length - 1}` : shortFirst
+  return { sum: bestSum, combos: labels, short }
+}
+
+// ── 회차별(학평·모평·수능) 3합 비교 ──
+const examSum3Threshold = ref(7)
+
+function examMonthOf(r) {
+  if (isCsatRecord(r)) return 11
+  const m = Number(r.monthOrder)
+  if (m >= 3 && m <= 10) return m
+  const mm = String(r.examName || r.rawMonth || '').match(/([0-9]{1,2})\s*월/)
+  const n = mm ? Number(mm[1]) : NaN
+  return n >= 3 && n <= 10 ? n : null
+}
+function examLabelOf(month) {
+  if (month === 11) return '수능'
+  if (month === 6 || month === 9) return `${month}월 모평`
+  return `${month}월 학평`
+}
+function studentIdOf(r) {
+  const cls = String(r.classNum ?? '').trim()
+  const clsNorm = /^\d+$/.test(cls) ? String(Number(cls)) : cls
+  return `${clsNorm}_${String(r.name || '').trim()}`
+}
+
+const examSum3 = computed(() => {
+  const all = mockExamRecords.value || []
+  // 회차·학생별 1건 (확정 결과 우선, 가채점 보완 행은 결과가 없을 때만)
+  const picked = new Map()
+  for (const r of all) {
+    if (r.grade && Number(r.grade) !== 3) continue
+    const cleanName = String(r.name || '').trim()
+    if (!cleanName || /(이름|성명|선택|과목|점수|등급|백분위|합계|총점)/.test(cleanName)) continue
+    const month = examMonthOf(r)
+    if (!month) continue
+    const key = `${month}|${studentIdOf(r)}`
+    const prev = picked.get(key)
+    if (!prev || (prev.isFallbackFromTentative && !r.isFallbackFromTentative)) picked.set(key, r)
+  }
+
+  const examMap = new Map()
+  const studentMap = new Map()
+  for (const [key, r] of picked) {
+    const month = Number(key.split('|')[0])
+    const res = best3Of(r)
+    if (!res) continue
+    if (!examMap.has(month)) examMap.set(month, { month, label: examLabelOf(month), sums: [] })
+    examMap.get(month).sums.push(res.sum)
+    const sid = studentIdOf(r)
+    if (!studentMap.has(sid)) studentMap.set(sid, { key: sid, name: String(r.name || '').trim(), classNum: r.classNum, byExam: {} })
+    studentMap.get(sid).byExam[month] = res
+  }
+
+  const exams = [...examMap.values()].sort((a, b) => a.month - b.month).map(ex => {
+    const bandCounts = SUM3_BANDS.map((band, i) =>
+      ex.sums.filter(s => s <= band && (i === 0 || s > SUM3_BANDS[i - 1])).length)
+    let acc = 0
+    const cumulative = bandCounts.map(c => (acc += c))
+    return { month: ex.month, label: ex.label, total: ex.sums.length, bandCounts, cumulative, over: ex.sums.filter(s => s > 9).length }
+  })
+  return { exams, students: [...studentMap.values()] }
+})
+
+const examSum3TopStudents = computed(() => {
+  const months = examSum3.value.exams.map(e => e.month)
+  const th = examSum3Threshold.value
+  return examSum3.value.students
+    .filter(s => Object.values(s.byExam).some(r => r.sum <= th))
+    .map(s => {
+      const taken = months.filter(m => s.byExam[m])
+      const first = taken.length ? s.byExam[taken[0]].sum : null
+      const last = taken.length ? s.byExam[taken[taken.length - 1]].sum : null
+      const best = Math.min(...Object.values(s.byExam).map(r => r.sum))
+      return { ...s, delta: taken.length >= 2 ? last - first : null, lastSum: last, best }
+    })
+    .sort((a, b) => (a.lastSum ?? 99) - (b.lastSum ?? 99) || a.best - b.best ||
+      (Number(a.classNum) || 999) - (Number(b.classNum) || 999) || a.name.localeCompare(b.name, 'ko'))
+})
+
+const SUM3_BAND_COLORS = ['#1e3a8a', '#3730a3', '#4f46e5', '#6366f1', '#818cf8', '#a5b4fc']
+
+// 기준별 충족 인원 추이 (3합N 이내 누적 인원, 회차별 선)
+const examSum3CumChartData = computed(() => ({
+  labels: examSum3.value.exams.map(e => e.label),
+  datasets: SUM3_BANDS.map((band, i) => ({
+    label: `3합${band} 이내`,
+    data: examSum3.value.exams.map(e => e.cumulative[i]),
+    borderColor: SUM3_BAND_COLORS[i],
+    backgroundColor: SUM3_BAND_COLORS[i],
+    borderWidth: 2.5,
+    pointRadius: 4,
+    pointHoverRadius: 6,
+    tension: 0.25
+  }))
+}))
+
+const examSum3CumChartOptions = {
+  responsive: true,
+  maintainAspectRatio: false,
+  interaction: { mode: 'index', intersect: false },
+  plugins: {
+    legend: { position: 'top', labels: { boxWidth: 10, font: { size: 10 } } },
+    tooltip: {
+      callbacks: {
+        label: ctx => ` ${ctx.dataset.label}: ${ctx.parsed.y}명`,
+        footer: items => {
+          if (!items.length) return ''
+          const ex = examSum3.value.exams[items[0].dataIndex]
+          return ex ? `응시 ${ex.total}명` : ''
+        }
+      }
+    }
+  },
+  scales: {
+    y: { beginAtZero: true, ticks: { precision: 0, font: { size: 10 } }, grid: { color: 'rgba(226, 232, 240, 0.6)' } },
+    x: { grid: { display: false }, ticks: { font: { size: 11, weight: 'bold' } } }
+  }
+}
+
+// 상위권 학생별 3합 추이 (선 하나 = 학생 한 명)
+const examSum3Focus = ref([])
+function toggleExamSum3Focus(key) {
+  const list = examSum3Focus.value
+  examSum3Focus.value = list.includes(key) ? list.filter(k => k !== key) : [...list, key]
+}
+// 선택 기준이 바뀌어 목록에서 빠진 학생은 강조 해제
+watch(() => examSum3TopStudents.value.map(s => s.key).join('|'), () => {
+  const keys = new Set(examSum3TopStudents.value.map(s => s.key))
+  examSum3Focus.value = examSum3Focus.value.filter(k => keys.has(k))
+})
+
+const STUDENT_LINE_COLORS = ['#4f46e5', '#0891b2', '#059669', '#d97706', '#dc2626', '#7c3aed', '#db2777', '#2563eb', '#65a30d', '#ea580c', '#0d9488', '#9333ea']
+function examSum3StudentColor(i) {
+  return STUDENT_LINE_COLORS[i % STUDENT_LINE_COLORS.length]
+}
+
+function studentDisplayName(s) {
+  const badge = maskClassBadge(s.classNum)
+  return `${badge ? `${badge} ` : ''}${maskName(s.name)}`
+}
+
+const examSum3StudentChartData = computed(() => {
+  const exams = examSum3.value.exams
+  const focus = new Set(examSum3Focus.value)
+  const hasFocus = focus.size > 0
+  return {
+    labels: exams.map(e => e.label),
+    datasets: examSum3TopStudents.value.map((s, i) => {
+      const color = examSum3StudentColor(i)
+      const on = !hasFocus || focus.has(s.key)
+      return {
+        label: studentDisplayName(s),
+        data: exams.map(e => (s.byExam[e.month] ? s.byExam[e.month].sum : null)),
+        combos: exams.map(e => (s.byExam[e.month] ? s.byExam[e.month].combos : null)),
+        borderColor: on ? color : 'rgba(203, 213, 225, 0.45)',
+        backgroundColor: on ? color : 'rgba(203, 213, 225, 0.45)',
+        borderWidth: hasFocus && on ? 3.5 : 1.8,
+        pointRadius: hasFocus && on ? 5 : 3,
+        pointHoverRadius: 7,
+        spanGaps: true,
+        tension: 0.2,
+        order: on ? 0 : 1
+      }
+    })
+  }
+})
+
+const examSum3StudentChartOptions = computed(() => ({
+  responsive: true,
+  maintainAspectRatio: false,
+  interaction: { mode: 'nearest', intersect: true },
+  plugins: {
+    legend: { display: false },
+    tooltip: {
+      callbacks: {
+        title: items => (items.length ? `${items[0].dataset.label} · ${items[0].label}` : ''),
+        label: ctx => ` 3합 ${ctx.parsed.y}`,
+        afterLabel: ctx => {
+          const c = ctx.dataset.combos?.[ctx.dataIndex]
+          return c ? c.map(x => `  ${x}`) : ''
+        }
+      }
+    }
+  },
+  scales: {
+    // 3합은 작을수록 좋으므로 뒤집어서 위쪽이 좋은 성적
+    y: {
+      reverse: true,
+      suggestedMin: 3,
+      suggestedMax: Math.max(10, ...examSum3TopStudents.value.flatMap(s => Object.values(s.byExam).map(r => r.sum))),
+      ticks: { precision: 0, stepSize: 1, font: { size: 10 }, callback: v => `3합${v}` },
+      grid: {
+        color: ctx => (ctx.tick && ctx.tick.value === examSum3Threshold.value ? 'rgba(79, 70, 229, 0.6)' : 'rgba(226, 232, 240, 0.6)'),
+        lineWidth: ctx => (ctx.tick && ctx.tick.value === examSum3Threshold.value ? 2 : 1)
+      }
+    },
+    x: { grid: { display: false }, ticks: { font: { size: 11, weight: 'bold' } } }
+  }
+}))
+
+const examSum3ChartData = computed(() => ({
+  labels: examSum3.value.exams.map(e => e.label),
+  datasets: SUM3_BANDS.map((band, i) => ({
+    label: `3합${band}${band === 4 ? ' 이내' : ''}`,
+    data: examSum3.value.exams.map(e => e.bandCounts[i]),
+    backgroundColor: SUM3_BAND_COLORS[i],
+    stack: 'sum3'
+  }))
+}))
+
+const examSum3ChartOptions = {
+  responsive: true,
+  maintainAspectRatio: false,
+  interaction: { mode: 'index', intersect: false },
+  plugins: {
+    legend: { position: 'top', labels: { boxWidth: 10, font: { size: 10 } } },
+    tooltip: {
+      callbacks: {
+        footer: items => {
+          if (!items.length) return ''
+          const ex = examSum3.value.exams[items[0].dataIndex]
+          return ex ? `3합9 이내 합계 ${ex.cumulative[ex.cumulative.length - 1]}명 / 응시 ${ex.total}명` : ''
+        }
+      }
+    }
+  },
+  scales: {
+    x: { stacked: true, grid: { display: false }, ticks: { font: { size: 11, weight: 'bold' } } },
+    y: { stacked: true, beginAtZero: true, ticks: { precision: 0, font: { size: 10 } }, grid: { color: 'rgba(226, 232, 240, 0.6)' } }
+  }
+}
+
+const sum3Analysis = computed(() => {
+  const bands = SUM3_BANDS.map(band => ({ band, students: [], cumulative: 0 }))
+  const over = []
+  const unknown = []
+  for (const st of csatStudents.value) {
+    const r = best3Of(st)
+    if (!r) { unknown.push(st); continue }
+    const row = { st, sum: r.sum, combos: r.combos }
+    const target = bands.find(b => r.sum <= b.band)
+    if (target) target.students.push(row)
+    else over.push(row)
+  }
+  let acc = 0
+  for (const b of bands) {
+    b.students.sort((a, c) => a.sum - c.sum || (Number(a.st.classNum) || 999) - (Number(c.st.classNum) || 999) ||
+      String(a.st.name || '').localeCompare(String(c.st.name || ''), 'ko'))
+    acc += b.students.length
+    b.cumulative = acc
+  }
+  return { bands, over, unknown }
+})
+
+const sum3VisibleBands = computed(() => sum3SelectedBand.value === 'ALL'
+  ? sum3Analysis.value.bands
+  : sum3Analysis.value.bands.filter(b => b.band === sum3SelectedBand.value))
+
+const sum3ChartData = computed(() => ({
+  labels: sum3Analysis.value.bands.map(b => `3합${b.band}`),
+  datasets: [{
+    label: '충족 인원 (구간별, 중복 없음)',
+    data: sum3Analysis.value.bands.map(b => b.students.length),
+    backgroundColor: sum3Analysis.value.bands.map(b =>
+      sum3SelectedBand.value === 'ALL' || sum3SelectedBand.value === b.band ? 'rgba(79, 70, 229, 0.85)' : 'rgba(148, 163, 184, 0.5)'),
+    borderRadius: 6
+  }]
+}))
+
+const sum3ChartOptions = {
+  responsive: true,
+  maintainAspectRatio: false,
+  onClick: (_evt, elements) => {
+    if (elements && elements.length) {
+      const band = SUM3_BANDS[elements[0].index]
+      sum3SelectedBand.value = sum3SelectedBand.value === band ? 'ALL' : band
+    }
+  },
+  plugins: {
+    legend: { display: false },
+    tooltip: {
+      callbacks: {
+        label: ctx => {
+          const b = sum3Analysis.value.bands[ctx.dataIndex]
+          return ` ${b.students.length}명 (누적 ${b.cumulative}명)`
+        }
+      }
+    }
+  },
+  scales: {
+    y: { beginAtZero: true, ticks: { precision: 0, font: { size: 10 } }, grid: { color: 'rgba(226, 232, 240, 0.6)' } },
+    x: { grid: { display: false }, ticks: { font: { size: 11, weight: 'bold' } } }
+  }
+}
 
 function getGradeColor(grade) {
   const g = Number(grade)

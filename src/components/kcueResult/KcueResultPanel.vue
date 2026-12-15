@@ -205,7 +205,7 @@
             <p class="text-sm font-bold text-slate-900 m-0 truncate">{{ a.univ }}</p>
             <p class="text-xs text-slate-600 m-0 truncate">{{ [a.track, a.dept].filter(Boolean).join(' · ') || a.eval_unit }}</p>
             <p v-if="a.exam_no" class="text-[11px] text-slate-400 m-0">수험번호 {{ a.exam_no }}</p>
-            <p v-if="a.origin === 'susi_only'" class="text-[11px] text-amber-700 m-0">담임 입력 · 전송기록 없음</p>
+            <p v-if="a.origin === 'susi_only'" class="text-[11px] text-amber-700 m-0">담임 입력 · 전송기록 없음 (실제 미지원 의심 · 통계 제외)</p>
           </div>
           <span v-if="hasEntered(a.effective)" class="shrink-0 px-2 py-1 rounded-lg text-[11px] font-bold bg-emerald-100 text-emerald-800">✅ 입력됨</span>
           <span v-else class="shrink-0 px-2 py-1 rounded-lg text-[11px] font-bold bg-slate-100 text-slate-500">미입력</span>
