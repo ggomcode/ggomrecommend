@@ -165,7 +165,7 @@
           type="button"
           :disabled="busy"
           @click="submit"
-          class="flex-[2] py-3 rounded-xl bg-indigo-600 text-white text-sm font-bold disabled:bg-slate-300 cursor-pointer"
+          class="flex-2 py-3 rounded-xl bg-indigo-600 text-white text-sm font-bold disabled:bg-slate-300 cursor-pointer"
         >{{ busy ? '저장 중...' : (isReentry ? '다시 저장' : '저장') }}</button>
       </div>
     </div>

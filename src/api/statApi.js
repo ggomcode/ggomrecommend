@@ -476,15 +476,29 @@ export async function testKcueSheetTabConnection(sheetId, tabName) {
  * 대교협 구글 시트 CSV 원자료를 시스템 표준 applications 배열로 파싱
  * (DA열 또는 'encrypted_data' 열에 AES 암호문이 있는 경우 복호화하여 파싱)
  */
-export function parseKcueRows(csvText, customPassword = null) {
-  if (!csvText || typeof csvText !== 'string') return []
+/**
+ * @param {string|null} csvText 시트 CSV (암호화/평문)
+ * @param {string|null} customPassword
+ * @param {Array<object>|null} preparsedObjects Supabase 통계 행 객체 배열.
+ *   주면 CSV 대신 이 객체들을 '복호화된 행'과 똑같이 처리한다 (암호화 시트 경로와 동일한 결과).
+ */
+export function parseKcueRows(csvText, customPassword = null, preparsedObjects = null) {
+  const useObjects = Array.isArray(preparsedObjects)
+  let rows
+  if (useObjects) {
+    // 헤더 없음(암호화 시트와 같음) + 객체 수만큼 빈 자리 행
+    rows = [[], ...preparsedObjects.map(() => [''])]
+    if (rows.length < 2) return []
+  } else {
+    if (!csvText || typeof csvText !== 'string') return []
 
-  const wb = XLSX.read(csvText, { type: 'string' })
-  if (!wb.SheetNames || wb.SheetNames.length === 0) return []
+    const wb = XLSX.read(csvText, { type: 'string' })
+    if (!wb.SheetNames || wb.SheetNames.length === 0) return []
 
-  const ws = wb.Sheets[wb.SheetNames[0]]
-  const rows = XLSX.utils.sheet_to_json(ws, { header: 1 })
-  if (!rows || rows.length < 2) return []
+    const ws = wb.Sheets[wb.SheetNames[0]]
+    rows = XLSX.utils.sheet_to_json(ws, { header: 1 })
+    if (!rows || rows.length < 2) return []
+  }
 
   const password = customPassword || getStatSessionPassword()
   const rawHeaders = rows[0] || []
@@ -606,7 +620,10 @@ export function parseKcueRows(csvText, customPassword = null) {
 
     let rowData = null
 
-    if (isEncrypted) {
+    if (useObjects) {
+      rowData = preparsedObjects[i - 1] || null
+      if (!rowData) continue
+    } else if (isEncrypted) {
       const cipherText = String(r[encColIdx] || '').trim()
       if (!cipherText) continue
       if (cipherText.startsWith('U2FsdGVkX1')) {
@@ -944,6 +961,15 @@ export function parseKcueRows(csvText, customPassword = null) {
         const m = sh.match(/^([1-9])([1-9])([1-9])(?:\(([1-9])([1-9])?\))?/)
         return (m && m[5]) ? parseInt(m[5], 10) : null
       })(),
+      // 재학생/졸업생 구분 (Supabase 행은 서버 값, 시트 행은 반 표기로 판단)
+      studentType: String(getVal('_student_type')).trim() || (isGraduate ? '졸업생' : '재학생'),
+      // 합불 입력 여부 (Supabase 행은 서버 값, 시트 행은 합불 칸 중 하나라도 있으면 입력)
+      hasResult: (() => {
+        const flag = String(getVal('_entered')).trim()
+        if (useObjects && rowData && Object.prototype.hasOwnProperty.call(rowData, '_entered')) return flag === 'Y'
+        return ['1단계', '최종단계', '불합격사유', '최초후보순위', '등록여부'].some(k => String(getVal(k)).trim() !== '')
+      })(),
+      dataOrigin: String(getVal('_origin')).trim() || 'sheet',
       rawRow: rowData || {}
     })
   }
@@ -969,9 +995,92 @@ export function parseKcueRows(csvText, customPassword = null) {
  * @param {string|null} customPassword
  * @param {{ throwOnError?: boolean }} options
  */
+// ── 수시 통계 데이터 출처 (구글 시트 / Supabase) ─────────────────────
+//  - 'sheet'   : 기존 암호화 시트 (기본값)
+//  - 'supabase': Supabase 통계 행 (합불 입력 반영, 전문대·졸업생 포함). 실패하면 자동으로 시트로 돌아감
+export const KCUE_STAT_SOURCE_CONFIG_KEY = 'kcue_stat_source'
+const KCUE_STAT_SOURCE_CACHE_KEY = 'pcm_kcue_stat_source'
+let _statSourcePromise = null
+let _statSourceAt = 0
+
+export async function getKcueStatSource(forceReload = false) {
+  const now = Date.now()
+  if (!forceReload && _statSourcePromise && now - _statSourceAt < 60000) return _statSourcePromise
+  _statSourceAt = now
+  _statSourcePromise = (async () => {
+    let v = (typeof localStorage !== 'undefined' && localStorage.getItem(KCUE_STAT_SOURCE_CACHE_KEY)) || 'sheet'
+    if (supabase) {
+      try {
+        const { data, error } = await supabase.from('config').select('value').eq('key', KCUE_STAT_SOURCE_CONFIG_KEY).maybeSingle()
+        if (!error) {
+          v = data?.value === 'supabase' ? 'supabase' : 'sheet'
+          try { localStorage.setItem(KCUE_STAT_SOURCE_CACHE_KEY, v) } catch (e) {}
+        }
+      } catch (e) {}
+    }
+    return v === 'supabase' ? 'supabase' : 'sheet'
+  })()
+  return _statSourcePromise
+}
+
+export async function saveKcueStatSource(source) {
+  const v = source === 'supabase' ? 'supabase' : 'sheet'
+  if (!supabase) throw new Error('Supabase가 설정되지 않았습니다.')
+  const { error } = await supabase.from('config').upsert({ key: KCUE_STAT_SOURCE_CONFIG_KEY, value: v }, { onConflict: 'key' })
+  if (error) throw error
+  try { localStorage.setItem(KCUE_STAT_SOURCE_CACHE_KEY, v) } catch (e) {}
+  _statSourcePromise = Promise.resolve(v)
+  _statSourceAt = Date.now()
+  return v
+}
+
+/** 현재 Secret(게스트) 접속이면 그 링크 토큰 */
+function getGuestTicketToken() {
+  try {
+    if (localStorage.getItem('pcm_role') !== 'guest') return null
+    const t = JSON.parse(sessionStorage.getItem('pcm_guest_ticket') || 'null')
+    if (t && t.token && t.expiresAt && Date.now() < t.expiresAt) return String(t.token)
+  } catch (e) {}
+  return null
+}
+
+/**
+ * Supabase 통계 행 조회. 준비되지 않았거나 권한이 없으면 null (→ 시트로 대체)
+ * @returns {Promise<{ rows: object[], builtAt: string|null } | null>}
+ */
+export async function fetchKcueStatRowsFromSupabase(year) {
+  if (!supabase) return null
+  const guestToken = getGuestTicketToken()
+  const { data, error } = guestToken
+    ? await supabase.rpc('kcue_guest_stat_rows', { p_token: guestToken, p_year: String(year) })
+    : await supabase.rpc('kcue_stat_rows', { p_year: String(year) })
+  if (error) {
+    console.warn(`[statApi] Supabase 통계 행 조회 실패 (${year}) → 시트 사용:`, error.message || error)
+    return null
+  }
+  if (!data || data.ready !== true || !Array.isArray(data.rows)) return null
+  return { rows: data.rows, builtAt: data.built_at || null }
+}
+
 export async function fetchAndParseKcueYearData(sheetId, year, type = '수시', customPassword = null, options = {}) {
   const tabName = getKcueTabName(year, type)
   const { throwOnError = false } = options || {}
+
+  // Supabase 출처: 합불 입력이 반영된 통계 행 (실패 시 아래 시트 경로로 계속)
+  if (type === '수시' && (await getKcueStatSource()) === 'supabase') {
+    try {
+      const sb = await fetchKcueStatRowsFromSupabase(year)
+      if (sb) {
+        if (sb.builtAt) {
+          const formatted = formatSyncedAtKorean(sb.builtAt)
+          if (formatted) latestSheetSyncedAt.value = formatted
+        }
+        return parseKcueRows(null, null, sb.rows)
+      }
+    } catch (e) {
+      console.warn(`[statApi] Supabase 통계 행 처리 실패 (${year}) → 시트 사용:`, e)
+    }
+  }
   
   // 실제 구글 스프레드시트에 존재하는 탭 목록 확인 (XLSX 목록이 확보된 경우에만 필터링)
   const actualTabs = await getActualGoogleSheetTabs(sheetId)

@@ -10,7 +10,7 @@
             class="stat-filter-select w-28 sm:w-32 appearance-none bg-slate-50 border border-slate-200 rounded-lg text-xs font-semibold text-slate-700 pl-2.5 pr-6 py-1.5 hover:bg-slate-100 hover:border-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-colors cursor-pointer truncate shadow-2xs"
             title="학급 선택"
           >
-            <option value="ALL">전체 학급</option>
+            <option value="ALL">재학생+졸업생</option>
             <option value="ENROLLED">재학생 전체 (1~11반)</option>
             <option v-for="c in 11" :key="c" :value="c">{{ c }}반</option>
             <option value="졸업생">🎓 졸업생</option>

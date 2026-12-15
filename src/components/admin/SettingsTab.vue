@@ -459,6 +459,34 @@
               ⚠️ <strong>시트 ID 구분 필수:</strong> 배포용 암호화 시트 ID(<code>1U5Vnx...</code>)가 아니라, <strong>원본 대교협/모의고사 성적 시트 ID(<code>1hkgi-WKdbh_cIK1Ctzv3BBxqKLe50DCKAT8cmT9wbWg</code>)</strong>를 등록하셔야 모의고사 성적 원자료가 올바른 원본 시트의 [2027모의결과] 탭에 적재됩니다.
             </p>
 
+            <!-- 수시 통계 데이터 출처 (구글 시트 / Supabase) -->
+            <div class="pt-2.5 border-t border-slate-200/80 dark:border-slate-800 space-y-2">
+              <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <span class="text-[11.5px] font-bold text-rose-700 dark:text-rose-400 flex items-center gap-1">
+                  <span>🗄️</span>
+                  <span>수시 통계 데이터 출처</span>
+                </span>
+                <div class="inline-flex p-0.5 rounded-lg bg-slate-200/70 dark:bg-slate-800">
+                  <button
+                    v-for="opt in [{ v: 'sheet', t: '구글 시트 (기존)' }, { v: 'supabase', t: 'Supabase (합불 입력 반영)' }]"
+                    :key="opt.v"
+                    type="button"
+                    :disabled="kcueStatSourceSaving"
+                    @click="changeKcueStatSource(opt.v)"
+                    :class="[
+                      'px-3 py-1.5 rounded-md text-[11px] font-bold transition-all cursor-pointer',
+                      kcueStatSource === opt.v ? 'bg-white dark:bg-slate-700 text-rose-700 dark:text-rose-300 shadow-sm' : 'text-slate-500'
+                    ]"
+                  >{{ opt.t }}</button>
+                </div>
+              </div>
+              <p class="text-[11px] text-slate-500 m-0 leading-relaxed">
+                <strong>Supabase</strong>를 고르면 꼼스탯의 수시 통계(올해·지난 학년도)를 Supabase에서 읽습니다. 학생·교사가 입력한 합불, 전문대·졸업생 지원이 반영되며
+                Secret 링크(학교 관리자·합격자 간단 통계)에도 적용됩니다. Supabase에서 읽지 못하면 자동으로 구글 시트를 사용합니다.
+                모의고사·수능최저 등 나머지 자료는 계속 구글 시트에서 읽습니다.
+              </p>
+            </div>
+
             <!-- 모의고사 성적 실시간 쓰기 연동용 GAS Web App URL (선택사항) -->
             <div class="pt-2.5 border-t border-slate-200/80 dark:border-slate-800 space-y-1.5">
               <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
@@ -1632,7 +1660,7 @@ import {
   fetchAvailableGeminiModels
 } from '../../api/geminiApi.js'
 import { getCurrentAcademicYear, compileComprehensiveStatPayload, loadComprehensiveAiReport } from '../../stat/composables/useStatData.js'
-import { getKcueSheetId, extractSheetId, saveKcueSheetId, KCUE_SHEET_KEY, verifyStatSheetPassword, getStatSessionPassword, setStatSessionPassword } from '../../api/statApi.js'
+import { getKcueSheetId, extractSheetId, saveKcueSheetId, KCUE_SHEET_KEY, verifyStatSheetPassword, getStatSessionPassword, setStatSessionPassword, getKcueStatSource, saveKcueStatSource } from '../../api/statApi.js'
 import { getAdmissionSheetId, saveAdmissionSheetId, fetchAdmissionCalendarData } from '../../services/admissionCalendarService.js'
 import { dialog } from '../common/dialog.js'
 import { useAuthStore } from '../../stores/auth'
@@ -1657,7 +1685,8 @@ import {
   MODULE_CODE_MAP,
   RECOMMENDED_SYSTEM_NAMES,
   SUITE_TARGET_GROUPS,
-  DEFAULT_SCA_CAFE_NAME
+  DEFAULT_SCA_CAFE_NAME,
+  syncKcueGuestLinks
 } from '../../api/suiteModulesApi.js'
 import {
   GraduationCap,
@@ -1990,6 +2019,8 @@ async function refreshModuleSecretUrls() {
       m.teacherSecretAccessToken = proxyMod.secretAccessToken
     }
   }
+  // 기존에 발급된 통계 Secret 링크도 서버에 등록 (링크 주소는 그대로)
+  syncKcueGuestLinks(suiteModules.value).catch(() => {})
 }
 
 function isSimpleSecretExpired(m) {
@@ -2520,11 +2551,39 @@ const susiPeriodStatus = computed(() => {
 
 const isSusiPeriodActive = computed(() => susiPeriodStatus.value === 'ACTIVE')
 
+// ── 수시 통계 데이터 출처 (구글 시트 / Supabase) ──
+const kcueStatSource = ref('sheet')
+const kcueStatSourceSaving = ref(false)
+
+async function changeKcueStatSource(v) {
+  if (kcueStatSource.value === v || kcueStatSourceSaving.value) return
+  if (v === 'supabase') {
+    const ok = await dialog.confirm({
+      title: '수시 통계를 Supabase에서 읽기',
+      message: '꼼스탯 수시 통계와 Secret 링크가 Supabase 자료(합불 입력 반영, 전문대·졸업생 포함)를 사용합니다.\n\n읽지 못하면 자동으로 구글 시트를 사용하며, 언제든 다시 바꿀 수 있습니다.\n\n바꾸시겠습니까?',
+      confirmText: 'Supabase 사용',
+      cancelText: '취소'
+    })
+    if (!ok) return
+  }
+  kcueStatSourceSaving.value = true
+  try {
+    kcueStatSource.value = await saveKcueStatSource(v)
+    // 통계 Secret 링크도 서버에 등록해 둔다
+    syncKcueGuestLinks(suiteModules.value).catch(() => {})
+  } catch (e) {
+    await dialog.alert({ title: '저장 실패', message: e.message || String(e), level: 'error' })
+  } finally {
+    kcueStatSourceSaving.value = false
+  }
+}
+
 async function loadConfig() {
   inputSchoolName.value = await fetchSchoolName()
   inputLoginSystemName.value = await fetchLoginSystemName()
   suiteModules.value = await fetchSuiteModules()
   await refreshModuleSecretUrls()
+  getKcueStatSource(true).then(v => { kcueStatSource.value = v }).catch(() => {})
   const localEdit = localStorage.getItem('pcm_allow_area_edit') === 'true'
   allowAreaEdit.value = localEdit
   disclosureCount.value = await getDisclosureCount()

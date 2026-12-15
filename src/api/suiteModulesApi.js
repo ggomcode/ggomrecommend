@@ -656,6 +656,39 @@ export async function getOrGenerateModuleSecretUrl(module, customExpireDate = nu
   return `${origin}${normalizedBase}${cleanRoute}?sec=${token}`
 }
 
+/**
+ * 통계(stat / stat_simple) Secret 링크 토큰을 Supabase 서버에 등록·회수한다.
+ * - 링크 주소(토큰)는 그대로. 서버에는 토큰 해시와 만료일만 저장된다.
+ * - 서버에 등록된 토큰이어야 Supabase 출처 통계(합불 입력 반영)를 게스트가 볼 수 있다.
+ * - 합불 허용 목록(kcue_private.staff)에 없는 계정이면 조용히 무시된다.
+ */
+export async function syncKcueGuestLinks(modulesList) {
+  if (!supabase || !Array.isArray(modulesList)) return
+  const stat = modulesList.find(m => m && m.id === 'stat')
+  if (!stat) return
+  const links = [
+    { module: 'stat', enabled: !!stat.secretAccessEnabled, token: stat.secretAccessToken },
+    { module: 'stat_simple', enabled: !!stat.simpleSecretAccessEnabled, token: stat.simpleSecretAccessToken }
+  ]
+  for (const l of links) {
+    try {
+      let check = null
+      if (l.enabled && l.token) check = await verifySecretAccessToken(l.token, l.module)
+      if (check && check.valid && check.expiresAt) {
+        await supabase.rpc('kcue_guest_link_register', {
+          p_module: l.module,
+          p_token: l.token,
+          p_expires_at: new Date(Number(check.expiresAt)).toISOString()
+        })
+      } else {
+        await supabase.rpc('kcue_guest_link_revoke_module', { p_module: l.module })
+      }
+    } catch (e) {
+      console.warn('[syncKcueGuestLinks]', l.module, e)
+    }
+  }
+}
+
 let _cachedModulesList = null
 let _cachedModulesListTime = 0
 
@@ -990,6 +1023,9 @@ export async function saveSuiteModules(modulesList) {
   } catch (cfgErr) {
     console.warn('Failed to save to config table fallback:', cfgErr)
   }
+
+  // 통계 Secret 링크를 서버에도 반영 (켜짐 → 등록, 꺼짐/만료 → 회수)
+  syncKcueGuestLinks(modulesList).catch(() => {})
 
   return { success: true, dbSaved }
 }
