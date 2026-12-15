@@ -640,7 +640,7 @@
                   >
                     {{ univKindLabel(card) }}
                   </span>
-                  <span :class="[
+                  <span v-if="card.admissionType" :class="[
                     'text-[11px] font-medium px-2 py-0.5 rounded-full',
                     card.admissionType.includes('교과') ? 'bg-indigo-50 text-indigo-700' :
                     card.admissionType.includes('종합') ? 'bg-sky-50 text-sky-700' :

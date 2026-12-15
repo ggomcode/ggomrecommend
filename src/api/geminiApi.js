@@ -113,10 +113,14 @@ export function estimateTokenConsumptionRatio(latest, prev) {
  * 2) 직전 Flash 버전
  * 3) 최신 Flash-Lite 버전
  */
+// 글 생성용이 아닌 특수 모델(이미지·음성·실시간·임베딩 등)은 후보에서 제외
+const NON_TEXT_MODEL_RE = /image|tts|audio|live|embed|vision|robotics|computer-use|native|veo|imagen/i
+
 export function parseGeminiModelList(modelsList) {
   const contentModels = (modelsList || []).filter(m => {
     const methods = m.supportedGenerationMethods || []
-    return methods.includes('generateContent')
+    const rawId = (m.name || '').replace(/^models\//, '')
+    return methods.includes('generateContent') && !NON_TEXT_MODEL_RE.test(rawId)
   })
 
   const flashModels = []
@@ -239,8 +243,70 @@ export function parseGeminiModelList(modelsList) {
   return {
     models: results,
     defaultModel: defaultId,
-    tokenRatio
+    tokenRatio,
+    // 실제 검색된 글 생성 모델 전체 (최신 Flash 버전순 → Lite 버전순). 비었으면 검색 실패로 간주
+    availableIds: [...uniqueFlashByVersion.map(m => m.id), ...uniqueLiteByVersion.map(m => m.id)]
   }
+}
+
+// ListModels 결과를 잠시 기억 (같은 키로 10분 안에 다시 묻지 않음)
+let modelListCache = { key: '', at: 0, parsed: null }
+const MODEL_LIST_TTL_MS = 10 * 60 * 1000
+
+async function getParsedModelList(key, forceRefresh = false) {
+  if (!forceRefresh && modelListCache.parsed && modelListCache.key === key && Date.now() - modelListCache.at < MODEL_LIST_TTL_MS) {
+    return modelListCache.parsed
+  }
+  const controller = new AbortController()
+  const timeoutId = setTimeout(() => controller.abort(), 15000)
+  try {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000&key=${encodeURIComponent(key)}`
+    const res = await fetch(url, { signal: controller.signal })
+    if (!res.ok) {
+      const errJson = await res.json().catch(() => ({}))
+      throw new Error(errJson?.error?.message || `HTTP ${res.status}: 모델 목록 조회 실패`)
+    }
+    const data = await res.json()
+    const parsed = parseGeminiModelList(data.models || [])
+    modelListCache = { key, at: Date.now(), parsed }
+    return parsed
+  } finally {
+    clearTimeout(timeoutId)
+  }
+}
+
+/**
+ * 실제 호출 순서 만들기: 선택 모델 → 최신 Flash → 직전 Flash → 최신 Lite → 나머지 (최대 4개)
+ *  - ListModels 로 검색된 모델만 사용 (없는 모델 이름으로 404 나는 일 방지)
+ *  - 검색이 안 되면 선택 모델과 기존 고정 순서로 시도
+ */
+async function buildModelChain(key, selectedModel) {
+  let parsed = null
+  try {
+    parsed = await getParsedModelList(key)
+  } catch (e) {
+    console.warn('[geminiApi] 모델 목록 검색 실패, 고정 순서로 시도합니다:', e?.message || e)
+  }
+
+  const available = parsed?.availableIds || []
+  if (available.length === 0) {
+    const chain = [selectedModel]
+    let m = selectedModel
+    for (let i = 0; i < 3; i++) {
+      m = getFallbackGeminiModel(m)
+      if (!chain.includes(m)) chain.push(m)
+    }
+    return { chain, fromList: false }
+  }
+
+  const byRole = (role) => parsed.models.find(m => m.role === role)?.id
+  const ordered = [selectedModel, parsed.defaultModel, byRole('latest_flash'), byRole('prev_flash'), byRole('latest_lite'), ...available]
+  const chain = []
+  for (const id of ordered) {
+    if (id && available.includes(id) && !chain.includes(id)) chain.push(id)
+    if (chain.length >= 4) break
+  }
+  return { chain, fromList: true, selectedMissing: !available.includes(selectedModel) }
 }
 
 /**
@@ -252,15 +318,8 @@ export async function fetchAvailableGeminiModels(apiKey) {
     throw new Error('API Key가 입력되지 않았습니다.')
   }
 
-  const url = `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(key)}`
-  const res = await fetch(url)
-  if (!res.ok) {
-    const errJson = await res.json().catch(() => ({}))
-    throw new Error(errJson?.error?.message || `HTTP ${res.status}: 모델 목록 조회 실패`)
-  }
-
-  const data = await res.json()
-  return parseGeminiModelList(data.models || [])
+  // '모델선택' 버튼은 항상 새로 검색 (분석 호출 때도 이 결과를 씀)
+  return getParsedModelList(key, true)
 }
 
 /**
@@ -352,7 +411,8 @@ export async function testGeminiApiKey(apiKey, modelName) {
     try {
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${targetModel}:generateContent?key=${encodeURIComponent(key)}`
       const controller = new AbortController()
-      const timeoutId = setTimeout(() => controller.abort(), 12000)
+      // 최신 Flash 는 짧은 질문에도 생각하는 시간이 있어 12초로는 자주 끊김 → 45초
+      const timeoutId = setTimeout(() => controller.abort(), 45000)
 
       const res = await fetch(url, {
         method: 'POST',
@@ -379,12 +439,14 @@ export async function testGeminiApiKey(apiKey, modelName) {
       }
 
       if (isHighDemand) {
-        rawError = `Google 본사 서버 일시적 과부하 (${targetModel} High Demand). 글로벌 트래픽 급증으로 응답이 일시 지연 중입니다. 보통 1~2분 후 해소되거나, 드롭다운에서 안정적인 'Gemini 3.7 Flash' 모델을 선택해 주세요.`
+        rawError = `Google 서버 일시적 과부하 (${targetModel}). 보통 1~2분 후 해소됩니다. 급하면 드롭다운에서 다른 모델을 골라 다시 테스트해 주세요.`
+      } else if (res.status === 404) {
+        rawError = `이 API 키로는 '${targetModel}' 모델을 쓸 수 없습니다. [모델선택]을 눌러 실제 사용 가능한 모델로 바꿔 주세요.`
       }
       return { success: false, error: rawError, model: targetModel }
     } catch (err) {
       if (err.name === 'AbortError') {
-        return { success: false, error: 'Google API 응답 시간 초과 (12초)', model: targetModel }
+        return { success: false, error: `Google API 응답 시간 초과 (45초, ${targetModel}). 잠시 후 다시 시도하거나 [모델선택]으로 다른 모델을 골라 주세요.`, model: targetModel }
       }
       if (attempt === 1) {
         await new Promise(r => setTimeout(r, 1500))
@@ -487,63 +549,84 @@ export function extractCleanJson(rawText) {
 }
 
 /**
- * Google Gemini API generateContent 호출 통합 함수 (3단계 지능형 자동 복구 로직)
- * 
- * 1) 1차 에러: 사용자에게 묻지 않고 1.5초 대기 후 동일 모델로 즉시 다시 진행 (1차 자동 재시도)
- * 2) 2차 에러: 묻지 않고 '직전 최신 모델'로 모델을 낮추어 자동 추가 진행 (2차 자동 강등 및 진행)
- * 3) 3차 에러: 필요시 경량 모델로 1회 안전 복구 시도 후, 최종 실패 시 분석을 안전하게 종료하고 멈춘 원인 설명 및 재시도 유도
+ * Gemini 응답에서 JSON 결과 읽기
+ *  - 답이 여러 조각(parts)으로 올 수 있어 모두 이어 붙임 (생각 과정 조각 thought:true 는 제외)
+ *  - 출력 한도에 걸려 잘린 경우(MAX_TOKENS)·JSON 이 깨진 경우를 구분해 알려 줌
  */
-export async function callGeminiGenerateContent(key, initialModel, requestBody, onProgress = null) {
-  const clean = (m) => String(m || '').replace(/^models\//, '').trim()
+export function readGeminiJson(result, usedModel = '') {
+  const cand = result?.candidates?.[0]
+  const finish = cand?.finishReason || ''
+  const rawText = (cand?.content?.parts || [])
+    .filter(p => p && typeof p.text === 'string' && !p.thought)
+    .map(p => p.text)
+    .join('')
 
-  // 지원 중단된 구형 2.0 모델이 인입되면 최신 기본 모델로 자동 교체
-  const selectedModel = clean((!initialModel || initialModel.includes('gemini-2.0')) 
-    ? GEMINI_DEFAULT_MODEL 
-    : initialModel)
-
-  const prevModel = clean(getFallbackGeminiModel(selectedModel))
-  const liteModel = clean(selectedModel.includes('lite') ? 'gemini-2.5-flash-lite' : 'gemini-3.8-flash-lite')
-
-  const stages = [
-    {
-      stageName: '선택 모델',
-      model: selectedModel,
-      maxAttempts: 2,
-      retryMessage: `선택 모델(${selectedModel}) 일시 지연 발생: 1.5초 후 다시 진행합니다... (1차 자동 재시도)`
-    },
-    {
-      stageName: '직전 최신 모델',
-      model: prevModel,
-      maxAttempts: 1, // 직전 모델은 지체 없이 1회 시도 후 실패 시 경량 모델로 안전 전환
-      switchMessage: `선택 모델 일시 과부하: 직전 최신 모델(${prevModel})로 낮추어 진행합니다... (2차 모델 강등)`
+  if (!rawText.trim()) {
+    if (finish === 'MAX_TOKENS') {
+      throw new Error(`AI가 생각하는 데 출력 한도를 모두 써서 답을 만들지 못했습니다 (${usedModel}). 잠시 후 다시 시도해 주세요.`)
     }
-  ]
-
-  // 만약 prevModel이 이미 liteModel이 아니라면, 3차 안전 복구로 초경량 모델 1회 시도
-  if (prevModel !== liteModel && selectedModel !== liteModel) {
-    stages.push({
-      stageName: '최신 경량 모델',
-      model: liteModel,
-      maxAttempts: 1,
-      switchMessage: `서버 트래픽 과부하 지속: 최신 경량 모델(${liteModel})로 자동 연결하여 분석을 완료합니다... (3차 안전 복구)`
-    })
+    if (finish === 'SAFETY' || finish === 'PROHIBITED_CONTENT' || result?.promptFeedback?.blockReason) {
+      throw new Error(`Gemini 안전 필터에 걸려 답을 받지 못했습니다 (${finish || result?.promptFeedback?.blockReason}).`)
+    }
+    throw new Error('Gemini API로부터 응답 텍스트를 수신하지 못했습니다.')
   }
 
-  let lastError = null
+  try {
+    return JSON.parse(extractCleanJson(rawText))
+  } catch (e) {
+    if (finish === 'MAX_TOKENS') {
+      throw new Error(`AI 답변이 출력 한도에 걸려 중간에 잘렸습니다 (${usedModel}). 다시 분석하기를 눌러 주세요.`)
+    }
+    throw new Error(`AI 답변을 JSON으로 읽지 못했습니다 (${usedModel}): ${e.message}`)
+  }
+}
 
-  for (let s = 0; s < stages.length; s++) {
-    const stage = stages[s]
-    const currentModel = stage.model
+/**
+ * Google Gemini API generateContent 호출 통합 함수 (검색된 모델 순서대로 자동 전환)
+ *
+ * 1) 호출 순서: 선택 모델 → 최신 Flash → 직전 Flash → 최신 Lite (ListModels 로 실제 확인된 모델만, 최대 4개)
+ * 2) 일시 과부하(500/503)·분당 한도(429): 같은 모델로 한 번 더 (429 는 20초 대기) → 그래도 안 되면 다음 모델
+ * 3) 시간 초과: 같은 모델 재시도 없이 다음(더 가벼운) 모델로
+ * 4) 없는 모델(404)·지원 종료: 바로 다음 모델로
+ * 5) 모두 실패하면 모델별 실패 원인을 모아 안내
+ *
+ * 시간 제한: 심층 분석은 긴 JSON 을 만들어 1분 넘게 걸리기도 하므로 모델당 150초 (이전 16초는 거의 항상 끊겼음)
+ */
+const GENERATE_TIMEOUT_MS = 150000
 
-    if (s > 0 && stage.switchMessage) {
-      console.warn(`[geminiApi] ${stage.switchMessage}`)
-      onProgress?.(stage.switchMessage)
-      await new Promise(r => setTimeout(r, 1200))
+export async function callGeminiGenerateContent(key, initialModel, requestBody, onProgress = null) {
+  const clean = (m) => String(m || '').replace(/^models\//, '').trim()
+  const wait = (ms) => new Promise(r => setTimeout(r, ms))
+
+  // 지원 중단된 구형 2.0 모델이 인입되면 최신 기본 모델로 자동 교체
+  const selectedModel = clean((!initialModel || initialModel.includes('gemini-2.0'))
+    ? GEMINI_DEFAULT_MODEL
+    : initialModel)
+
+  onProgress?.('사용 가능한 Gemini 모델을 확인하는 중...')
+  const { chain, fromList, selectedMissing } = await buildModelChain(key, selectedModel)
+  if (selectedMissing && chain.length > 0) {
+    const msg = `선택 모델(${selectedModel})은 이 API 키로 쓸 수 없어 ${chain[0]} 로 진행합니다.`
+    console.warn(`[geminiApi] ${msg}`)
+    onProgress?.(msg)
+  }
+
+  const failures = [] // { model, reason, kind }
+
+  for (let s = 0; s < chain.length; s++) {
+    const currentModel = chain[s]
+    if (s > 0) {
+      const msg = `${chain[s - 1]} 실패 → ${currentModel} 로 바꿔 진행합니다... (${s + 1}/${chain.length})`
+      console.warn(`[geminiApi] ${msg}`)
+      onProgress?.(msg)
+    } else {
+      onProgress?.(`${currentModel} 로 분석 중... (최대 ${Math.round(GENERATE_TIMEOUT_MS / 1000)}초)`)
     }
 
-    for (let attempt = 1; attempt <= stage.maxAttempts; attempt++) {
+    for (let attempt = 1; attempt <= 2; attempt++) {
       const controller = new AbortController()
-      const timeoutId = setTimeout(() => controller.abort(), 16000) // 16초 타임아웃 (응답 대기 무한루프 방지)
+      const timeoutId = setTimeout(() => controller.abort(), GENERATE_TIMEOUT_MS)
+      let retrySameModel = false
 
       try {
         const url = `https://generativelanguage.googleapis.com/v1beta/models/${currentModel}:generateContent?key=${encodeURIComponent(key)}`
@@ -563,93 +646,76 @@ export async function callGeminiGenerateContent(key, initialModel, requestBody, 
         const errData = await res.json().catch(() => ({}))
         const status = res.status
         const errMsg = errData?.error?.message || `HTTP ${status}`
-        const isHighDemand = status === 503 || errMsg.includes('high demand') || errMsg.includes('overloaded') || errMsg.includes('spikes in demand')
-        const isRateLimit = status === 429
-        const isNotFound = status === 404
-        const isDeprecated = errMsg.includes('no longer available') || errMsg.includes('deprecated')
 
-        lastError = new Error(errMsg)
-
-        // 잘못된 API 키인 경우 즉시 중단 (재시도 불필요)
-        if (status === 400 && errMsg.includes('API_KEY_INVALID')) {
+        // 잘못된 API 키는 다른 모델로 바꿔도 소용없으므로 즉시 중단
+        if (status === 400 && /API_KEY_INVALID|API key not valid/i.test(errMsg)) {
           throw new Error('등록된 Gemini API Key가 유효하지 않습니다. 관리자 환경설정에서 API 키를 다시 확인해 주세요.')
         }
 
-        // 미지원(404) 또는 서비스 종료 모델인 경우 즉시 다음 단계로 이동
-        if (isNotFound || isDeprecated) {
-          console.warn(`[geminiApi] ${currentModel} 모델 미지원 또는 지원종료. 다음 모델로 자동 전환합니다.`)
-          break
-        }
+        const isNotFound = status === 404 || /no longer available|deprecated|is not found/i.test(errMsg)
+        const isRateLimit = status === 429 || /RESOURCE_EXHAUSTED|quota/i.test(errMsg)
+        const isOverload = status === 500 || status === 503 || /high demand|overloaded|spikes in demand|UNAVAILABLE/i.test(errMsg)
 
-        // 동일 모델 내 재시도 (stage.maxAttempts > 1인 경우에만 1회차 후 1.5초 대기)
-        if (attempt < stage.maxAttempts) {
-          if (stage.retryMessage) {
-            console.warn(`[geminiApi] ${stage.retryMessage}`)
-            onProgress?.(stage.retryMessage)
+        if (isNotFound) {
+          failures.push({ model: currentModel, kind: 'notfound', reason: '이 API 키로 쓸 수 없는 모델' })
+        } else if (isRateLimit) {
+          failures.push({ model: currentModel, kind: 'ratelimit', reason: '호출 한도 초과(429)' })
+          if (attempt === 1) {
+            onProgress?.(`${currentModel} 호출 한도에 걸려 20초 기다렸다가 다시 시도합니다...`)
+            await wait(20000)
+            retrySameModel = true
           }
-          await new Promise(r => setTimeout(r, 1500))
-          continue
-        }
-
-        // 해당 단계 소진 시 다음 단계로 전환
-        console.warn(`[geminiApi] ${stage.stageName}(${currentModel}) 호출 실패. 다음 단계로 전환합니다.`)
-        break
-      } catch (networkErr) {
-        clearTimeout(timeoutId)
-        if (networkErr.message?.includes('유효하지 않습니다')) {
-          throw networkErr
-        }
-        if (networkErr.name === 'AbortError') {
-          lastError = new Error(`Google API 응답 시간 초과 (16초) - ${currentModel}`)
+        } else if (isOverload) {
+          failures.push({ model: currentModel, kind: 'overload', reason: `서버 과부하(${status})` })
+          if (attempt === 1) {
+            onProgress?.(`${currentModel} 일시 과부하: 3초 후 다시 시도합니다...`)
+            await wait(3000)
+            retrySameModel = true
+          }
         } else {
-          lastError = networkErr
+          failures.push({ model: currentModel, kind: 'other', reason: errMsg })
         }
-
-        if (attempt < stage.maxAttempts) {
-          if (stage.retryMessage) {
-            onProgress?.(stage.retryMessage)
+      } catch (err) {
+        clearTimeout(timeoutId)
+        if (err.message?.includes('유효하지 않습니다')) throw err
+        if (err.name === 'AbortError') {
+          failures.push({ model: currentModel, kind: 'timeout', reason: `${Math.round(GENERATE_TIMEOUT_MS / 1000)}초 안에 응답 없음` })
+        } else {
+          // 네트워크 끊김 등은 같은 모델로 한 번 더
+          failures.push({ model: currentModel, kind: 'network', reason: err.message || '네트워크 오류' })
+          if (attempt === 1) {
+            await wait(2000)
+            retrySameModel = true
           }
-          await new Promise(r => setTimeout(r, 1500))
-          continue
         }
-        break
       }
+
+      if (!retrySameModel) break
     }
   }
 
-  // 모든 단계(선택 모델 + 직전 모델 + 경량 모델) 호출 실패 시 분석 종료 및 원인/처방 안내
-  const finalMsg = lastError?.message || '알 수 없는 서버 오류'
-  const isHighDemand = finalMsg.includes('high demand') || 
-                       finalMsg.includes('503') || 
-                       finalMsg.includes('overloaded') || 
-                       finalMsg.includes('spikes in demand') ||
-                       finalMsg.includes('시간 초과')
+  // 모든 모델 실패: 모델별 원인과 처방 안내
+  const lastByModel = new Map()
+  for (const f of failures) lastByModel.set(f.model, f)
+  const detail = [...lastByModel.values()].map(f => `- ${f.model}: ${f.reason}`).join('\n')
+  const kinds = new Set([...lastByModel.values()].map(f => f.kind))
 
-  if (isHighDemand) {
-    throw new Error(
-      `[AI 분석 일시 중단 안내: Google AI 서버 과부하]\n` +
-      `선택하신 모델(${selectedModel})과 직전 최신 모델(${prevModel})로 자동 재시도 및 모델 강등 호출을 진행하였으나, 현재 Google Gemini 본사 서버에 일시적인 트래픽 과부하(High Demand)가 지속되고 있습니다.\n\n` +
-      `📌 해결 방법 안내:\n` +
-      `1. 일시적 과부하 스파이크는 보통 1~2분 내에 자동 해소되므로, 잠시 후에 화면의 [다시 분석하기] 버튼을 눌러주시면 정상 처리됩니다.\n` +
-      `2. 즉시 분석이 필요하신 경우, 관리자 [환경설정] > [Gemini AI 설정]에서 모델 버전을 'Gemini 3.8 Flash-Lite' 등 경량 모델로 변경해 주시기 바랍니다.`
-    )
-  }
-
-  if (finalMsg.includes('429') || finalMsg.includes('호출 한도') || finalMsg.includes('quota') || finalMsg.includes('RESOURCE_EXHAUSTED')) {
-    throw new Error(
-      `[AI 분석 일시 중단 안내: 분당 호출 한도 초과]\n` +
-      `Google Gemini API의 무료 분당 요청 한도(15 RPM)를 초과하여 분석이 중단되었습니다.\n\n` +
-      `📌 해결 방법 안내:\n` +
-      `약 30초~1분 정도 대기하신 후 화면의 [다시 분석하기] 버튼을 눌러 다시 시도해 주시기 바랍니다.`
-    )
+  let title = '[AI 분석 중단 안내: 모든 모델 호출 실패]'
+  let advice = '잠시 후 [다시 분석하기]를 눌러 재시도하시거나, 관리자 환경설정에서 [모델선택] → [연결 테스트]로 상태를 확인해 주세요.'
+  if (kinds.size === 1 && kinds.has('ratelimit')) {
+    title = '[AI 분석 일시 중단 안내: 호출 한도 초과]'
+    advice = 'Gemini API 무료 한도(분당/일일)를 넘었습니다. 1분 정도 뒤에 다시 시도하시고, 계속되면 일일 한도가 끝난 것이니 내일 다시 시도해 주세요.'
+  } else if ([...kinds].every(k => k === 'timeout' || k === 'overload')) {
+    title = '[AI 분석 일시 중단 안내: Google 서버 응답 지연]'
+    advice = 'Google Gemini 서버가 일시적으로 느리거나 과부하 상태입니다. 몇 분 뒤 [다시 분석하기]를 눌러 주세요.'
+  } else if (!fromList) {
+    advice = '사용 가능한 모델 목록을 가져오지 못해 기본 모델 이름으로 시도했습니다. 관리자 환경설정에서 [모델선택]을 눌러 실제 모델로 바꾼 뒤 다시 시도해 주세요.'
   }
 
   throw new Error(
-    `[AI 분석 중단 안내: 서버 통신 실패]\n` +
-    `선택 모델(${selectedModel}) 및 하위 모델 호출 중 오류가 발생하여 분석을 종료했습니다.\n` +
-    `원인: ${finalMsg}\n\n` +
-    `📌 해결 방법 안내:\n` +
-    `잠시 후 화면의 [다시 분석하기] 버튼을 눌러 재시도하시거나, 관리자 환경설정에서 API 키 및 모델 선택 상태를 확인해 주세요.`
+    `${title}\n` +
+    `시도한 모델 ${lastByModel.size}개가 모두 실패했습니다.\n${detail}\n\n` +
+    `📌 해결 방법 안내:\n${advice}`
   )
 }
 
@@ -765,14 +831,7 @@ ${JSON.stringify(statsPayload, null, 2)}
   const targetModel = await getSelectedGeminiModel() || GEMINI_DEFAULT_MODEL
   const { data: result, usedModel } = await callGeminiGenerateContent(key, targetModel, requestBody, onProgress)
 
-  const rawText = result.candidates?.[0]?.content?.parts?.[0]?.text
-  if (!rawText) {
-    throw new Error('Gemini API로부터 응답 텍스트를 수신하지 못했습니다.')
-  }
-
-  // 마크다운 코드블록 정제 및 순수 JSON 추출
-  const cleanedText = extractCleanJson(rawText)
-  const parsed = JSON.parse(cleanedText)
+  const parsed = readGeminiJson(result, usedModel || targetModel)
   if (!parsed.gradeCards || !parsed.roadmap) {
     throw new Error('Gemini 응답 형식이 올바르지 않습니다 (gradeCards 또는 roadmap 누락).')
   }
@@ -1072,13 +1131,7 @@ ${JSON.stringify(statsPayload, null, 2)}
   const targetModel = await getSelectedGeminiModel() || GEMINI_DEFAULT_MODEL
   const { data: result, usedModel } = await callGeminiGenerateContent(key, targetModel, requestBody, onProgress)
 
-  const rawText = result.candidates?.[0]?.content?.parts?.[0]?.text
-  if (!rawText) {
-    throw new Error('Gemini API로부터 응답 텍스트를 수신하지 못했습니다.')
-  }
-
-  const cleanedText = extractCleanJson(rawText)
-  const parsed = JSON.parse(cleanedText)
+  const parsed = readGeminiJson(result, usedModel || targetModel)
   if (!parsed.overallSummary || !parsed.strategyCards || !parsed.groupInsights || !parsed.bandInsights) {
     throw new Error('Gemini 응답 구조가 불완전합니다 (overallSummary, strategyCards, groupInsights, bandInsights 중 일부 누락).')
   }
@@ -1262,7 +1315,8 @@ ${JSON.stringify(anonymizedPayload, null, 2)}
     generationConfig: {
       temperature: 0.2,
       topP: 0.8,
-      maxOutputTokens: 2500,
+      // 최신 Flash 는 생각하는 데 쓰는 토큰도 이 한도에 포함됨 → 2500 은 답이 잘림. 넉넉히 16384
+      maxOutputTokens: 16384,
       responseMimeType: 'application/json'
     }
   }
@@ -1271,13 +1325,7 @@ ${JSON.stringify(anonymizedPayload, null, 2)}
   const targetModel = await getSelectedGeminiModel() || GEMINI_DEFAULT_MODEL
   const { data: result, usedModel } = await callGeminiGenerateContent(key, targetModel, requestBody, onProgress)
 
-  const rawText = result.candidates?.[0]?.content?.parts?.[0]?.text
-  if (!rawText) {
-    throw new Error('Gemini API로부터 응답 텍스트를 수신하지 못했습니다.')
-  }
-
-  const cleanedText = extractCleanJson(rawText)
-  const parsed = JSON.parse(cleanedText)
+  const parsed = readGeminiJson(result, usedModel || targetModel)
   if (!parsed.summary || !parsed.basketDiagnosis || !parsed.csatStrategy || !parsed.counselScript) {
     throw new Error('Gemini 응답 구조가 불완전합니다 (summary, basketDiagnosis, csatStrategy, counselScript 중 일부 누락).')
   }
