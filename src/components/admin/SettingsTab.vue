@@ -1789,9 +1789,9 @@ watch(selectedGeminiModel, async (newVal) => {
   }
 })
 const geminiAvailableModels = ref([
-  { role: 'latest_flash', isDefault: true, id: 'gemini-3.8-flash', version: '3.8', label: 'Gemini 3.8 Flash (최신 / 기본 권장)' },
-  { role: 'prev_flash', isDefault: false, id: 'gemini-3.7-flash', version: '3.7', label: 'Gemini 3.7 Flash (직전 최신)' },
-  { role: 'latest_lite', isDefault: false, id: 'gemini-3.8-flash-lite', version: '3.8', label: 'Gemini 3.8 Flash-Lite (최신 경량)' }
+  { role: 'main_1', isDefault: true, id: 'gemini-3.8-flash', version: '3.8', label: 'Gemini 3.8 Flash (최신 / 기본 권장)' },
+  { role: 'main_2', isDefault: false, id: 'gemini-3.7-flash', version: '3.7', label: 'Gemini 3.7 Flash (직전)' },
+  { role: 'lite', isDefault: false, id: 'gemini-3.5-flash-lite', version: '3.5', label: 'Gemini 3.5 Flash Lite (경량)' }
 ])
 const isFetchingModels = ref(false)
 

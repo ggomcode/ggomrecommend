@@ -103,159 +103,194 @@ export function estimateTokenConsumptionRatio(latest, prev) {
 }
 
 /**
- * 0-2. Gemini API의 ModelService.ListModels 응답에서 요구조건 3대 모델 필터링 및 동적 디폴트 판정
- * 
- * [동적 기본 권장(Default) 판정 규칙]
- * - 최신 버전의 토큰 사용량이 직전 버전보다 33% 이상 높으면 -> 직전 버전(prevFlash)을 기본 권장으로 지정
- * - 토큰 사용량이 같거나 차이가 33% 이하이면 -> 최신 버전(latestFlash)을 기본 권장으로 지정
- * 
- * 1) 최신 Flash 버전
- * 2) 직전 Flash 버전
- * 3) 최신 Flash-Lite 버전
+ * 0-2. Gemini API의 ModelService.ListModels 응답에서 후보 모델 고르기
+ *
+ * [구성 규칙] (2026-12 사용자 결정)
+ *  - 일반 모델: 이름(Flash 여부)과 상관없이 버전이 높은 순서로 3개
+ *  - 경량 모델: 이름에 lite 가 들어간 모델 중 버전이 가장 높은 1개
+ *  - 유료 전용(AI Studio 'Paid' 표시) 모델은 제외
+ *      · 이름으로 아는 유료 계열(pro, neon, carbon, ultra)은 바로 제외
+ *      · 그 밖의 모델은 [모델선택] 때 아주 짧은 시험 호출로 확인 → 무료 한도가 0이거나 권한 없음이면 유료로 보고 제외 (7일 기억)
+ *  - 글 생성용이 아닌 모델(음성·이미지·임베딩·판정 전용 등)은 제외
+ *  - 같은 모델의 미리보기·날짜 붙은 판은 하나로 (정식판 우선)
+ *
+ * [기본 권장] 가장 최신 모델. 단, 최신 모델의 토큰 소비가 바로 아래 모델보다 33% 이상 많으면 바로 아래 모델.
  */
-// 글 생성용이 아닌 특수 모델(이미지·음성·실시간·임베딩 등)은 후보에서 제외
-const NON_TEXT_MODEL_RE = /image|tts|audio|live|embed|vision|robotics|computer-use|native|veo|imagen/i
+// 글 생성용이 아닌 특수 모델(이미지·음성·실시간·임베딩·판정 전용 등)은 후보에서 제외
+const NON_TEXT_MODEL_RE = /image|tts|audio|live|embed|vision|robotics|computer-use|native|veo|imagen|decision|aqa/i
+// AI Studio 에서 'Paid'(유료 전용)로 표시되는 계열 이름
+const PAID_NAME_RE = /(^|-)(pro|neon|carbon|ultra)(-|$)/i
 
-export function parseGeminiModelList(modelsList) {
+const MAIN_MODEL_COUNT = 3
+const LITE_MODEL_COUNT = 1
+
+function modelFamilyKey(id) {
+  return id
+    .replace(/-(preview|exp|experimental|latest)(-.*)?$/i, '')
+    .replace(/-\d{2,}(-\d+)*$/, '')
+}
+
+function modelLabel(item, suffix) {
+  const name = item.displayName && item.displayName !== item.id ? item.displayName : item.id
+  return `${name} (${suffix})`
+}
+
+/**
+ * @param modelsList ListModels 원본 배열
+ * @param statusMap  시험 호출 결과 { [id]: 'ok' | 'paid' | 'missing' } (없으면 이름 규칙만 적용)
+ */
+export function parseGeminiModelList(modelsList, statusMap = {}) {
   const contentModels = (modelsList || []).filter(m => {
     const methods = m.supportedGenerationMethods || []
     const rawId = (m.name || '').replace(/^models\//, '')
     return methods.includes('generateContent') && !NON_TEXT_MODEL_RE.test(rawId)
   })
 
-  const flashModels = []
+  const mainModels = []
   const liteModels = []
 
   for (const m of contentModels) {
     const rawId = (m.name || '').replace(/^models\//, '')
-    const isLite = /lite|8b/i.test(rawId)
-    const verMatch = rawId.match(/gemini-(\d+(?:\.\d+)?)/i)
+    const verMatch = rawId.match(/^gemini-(\d+(?:\.\d+)?)-/i)
     if (!verMatch) continue
-
-    const verStr = verMatch[1] // '2.0', '2.5', '1.5' 등
-    const verNum = parseFloat(verStr)
-    const isCanonical = !/-exp|-preview|-001/i.test(rawId)
+    if (PAID_NAME_RE.test(rawId)) continue
+    if (statusMap[rawId] === 'paid' || statusMap[rawId] === 'missing') continue
 
     const item = {
       id: rawId,
-      versionStr: verStr,
-      versionNum: verNum,
+      versionStr: verMatch[1],
+      versionNum: parseFloat(verMatch[1]),
       displayName: m.displayName || rawId,
-      isCanonical
+      isCanonical: !/-(exp|preview|latest)|-\d{3}$/i.test(rawId),
+      family: modelFamilyKey(rawId)
     }
-
-    if (isLite) {
-      liteModels.push(item)
-    } else if (/flash/i.test(rawId)) {
-      flashModels.push(item)
-    }
+    if (/lite|8b/i.test(rawId)) liteModels.push(item)
+    else mainModels.push(item)
   }
 
-  // 버전 내림차순 정렬 (정식 릴리스 우선, 짧은 ID 우선)
+  // 버전 내림차순 (같은 버전이면 정식판 우선, 짧은 이름 우선)
   const sortFn = (a, b) => {
     if (b.versionNum !== a.versionNum) return b.versionNum - a.versionNum
-    if (a.isCanonical && !b.isCanonical) return -1
-    if (!a.isCanonical && b.isCanonical) return 1
+    if (a.isCanonical !== b.isCanonical) return a.isCanonical ? -1 : 1
     return a.id.length - b.id.length
   }
+  const uniqueByFamily = (list) => {
+    const seen = new Set()
+    return list.sort(sortFn).filter(m => (seen.has(m.family) ? false : (seen.add(m.family), true)))
+  }
+  const mainSorted = uniqueByFamily(mainModels)
+  const liteSorted = uniqueByFamily(liteModels)
 
-  flashModels.sort(sortFn)
-  liteModels.sort(sortFn)
+  const mains = mainSorted.slice(0, MAIN_MODEL_COUNT)
+  const lites = liteSorted.slice(0, LITE_MODEL_COUNT)
 
-  // 버전별 중복 제거
-  const uniqueFlashByVersion = []
-  const seenFlashVer = new Set()
-  for (const fm of flashModels) {
-    if (!seenFlashVer.has(fm.versionStr)) {
-      seenFlashVer.add(fm.versionStr)
-      uniqueFlashByVersion.push(fm)
+  const tokenRatio = estimateTokenConsumptionRatio(mains[0], mains[1])
+  const defaultIsSecond = tokenRatio >= 1.33 && mains.length > 1
+
+  const mainSuffix = ['최신', '직전', '그 이전']
+  const results = mains.map((m, i) => {
+    const isDefault = defaultIsSecond ? i === 1 : i === 0
+    return {
+      role: `main_${i + 1}`,
+      isDefault,
+      id: m.id,
+      version: m.versionStr,
+      label: modelLabel(m, isDefault ? `${mainSuffix[i]} / 기본 권장` : mainSuffix[i])
     }
-  }
-
-  const uniqueLiteByVersion = []
-  const seenLiteVer = new Set()
-  for (const lm of liteModels) {
-    if (!seenLiteVer.has(lm.versionStr)) {
-      seenLiteVer.add(lm.versionStr)
-      uniqueLiteByVersion.push(lm)
-    }
-  }
-
-  // 1. 가장 최신버전의 flash버전
-  const latestFlash = uniqueFlashByVersion[0] || null
-
-  // 2. 가장 최신버전 직전의 flash버전 (2개 이상이면 index 1, 1개뿐이면 latestFlash)
-  const prevFlash = uniqueFlashByVersion.length > 1 ? uniqueFlashByVersion[1] : latestFlash
-
-  // 3. lite중에서 가장 최신버전의 flash-lite버전
-  const latestLite = uniqueLiteByVersion[0] || null
-
-  // 4. 최신 vs 직전 버전 동적 디폴트 판정 알고리즘:
-  // - 최신 버전의 토큰 소비량이 직전 버전보다 33% 이상 높으면 -> 직전 버전(prevFlash)을 디폴트로 선택
-  // - 토큰 소비량이 같거나 33% 미만 차이면 -> 최신 버전(latestFlash)을 디폴트로 선택
-  const tokenRatio = estimateTokenConsumptionRatio(latestFlash, prevFlash)
-  const isLatestOver33Percent = tokenRatio >= 1.33
-  const defaultIsPrev = isLatestOver33Percent && prevFlash && prevFlash.id !== latestFlash?.id
-
-  const results = []
-  if (latestFlash) {
-    results.push({
-      role: 'latest_flash',
-      isDefault: !defaultIsPrev,
-      id: latestFlash.id,
-      version: latestFlash.versionStr,
-      label: !defaultIsPrev
-        ? `Gemini ${latestFlash.versionStr} Flash (최신 / 기본 권장)`
-        : `Gemini ${latestFlash.versionStr} Flash (최신)`
-    })
-  }
-  if (prevFlash && (!latestFlash || prevFlash.id !== latestFlash.id)) {
-    results.push({
-      role: 'prev_flash',
-      isDefault: defaultIsPrev,
-      id: prevFlash.id,
-      version: prevFlash.versionStr,
-      label: defaultIsPrev
-        ? `Gemini ${prevFlash.versionStr} Flash (직전 최신 / 기본 권장)`
-        : `Gemini ${prevFlash.versionStr} Flash (직전 최신)`
-    })
-  }
-  if (latestLite) {
-    results.push({
-      role: 'latest_lite',
-      isDefault: false,
-      id: latestLite.id,
-      version: latestLite.versionStr,
-      label: `Gemini ${latestLite.versionStr} Flash-Lite (최신 경량)`
-    })
+  })
+  for (const l of lites) {
+    results.push({ role: 'lite', isDefault: false, id: l.id, version: l.versionStr, label: modelLabel(l, '경량') })
   }
 
   // 검색 결과가 비었을 때를 위한 안전 기본값
   if (results.length === 0) {
     results.push(
-      { role: 'latest_flash', isDefault: true, id: 'gemini-3.8-flash', version: '3.8', label: 'Gemini 3.8 Flash (최신 / 기본 권장)' },
-      { role: 'prev_flash', isDefault: false, id: 'gemini-3.7-flash', version: '3.7', label: 'Gemini 3.7 Flash (직전 최신)' },
-      { role: 'latest_lite', isDefault: false, id: 'gemini-3.8-flash-lite', version: '3.8', label: 'Gemini 3.8 Flash-Lite (최신 경량)' }
+      { role: 'main_1', isDefault: true, id: 'gemini-3.8-flash', version: '3.8', label: 'Gemini 3.8 Flash (최신 / 기본 권장)' },
+      { role: 'main_2', isDefault: false, id: 'gemini-3.7-flash', version: '3.7', label: 'Gemini 3.7 Flash (직전)' },
+      { role: 'lite', isDefault: false, id: 'gemini-3.5-flash-lite', version: '3.5', label: 'Gemini 3.5 Flash Lite (경량)' }
     )
   }
 
-  const defaultId = defaultIsPrev ? prevFlash.id : (latestFlash ? latestFlash.id : results[0].id)
+  const defaultId = (results.find(r => r.isDefault) || results[0]).id
   return {
     models: results,
     defaultModel: defaultId,
     tokenRatio,
-    // 실제 검색된 글 생성 모델 전체 (최신 Flash 버전순 → Lite 버전순). 비었으면 검색 실패로 간주
-    availableIds: [...uniqueFlashByVersion.map(m => m.id), ...uniqueLiteByVersion.map(m => m.id)]
+    // 분석 호출 순서에 쓸 후보 (버전 높은 순 일반 모델 → 경량). 비었으면 검색 실패로 간주
+    availableIds: mains.length + lites.length > 0 ? [...mains.map(m => m.id), ...lites.map(m => m.id)] : [],
+    // 시험 호출 대상: 이름 규칙을 통과한 전체 후보 (버전 높은 순)
+    rankedMainIds: mainSorted.map(m => m.id),
+    rankedLiteIds: liteSorted.map(m => m.id)
   }
 }
 
-// ListModels 결과를 잠시 기억 (같은 키로 10분 안에 다시 묻지 않음)
-let modelListCache = { key: '', at: 0, parsed: null }
+// ---- 유료 전용 여부 시험 호출 결과 기억 (API 키별, 7일) ----
+const PROBE_LOCAL_KEY = 'pcm_gemini_model_probe'
+const PROBE_TTL_MS = 7 * 24 * 60 * 60 * 1000
+
+function keyTag(key) {
+  return String(key || '').slice(-6)
+}
+
+function loadProbeStatus(key) {
+  try {
+    const raw = JSON.parse(localStorage.getItem(PROBE_LOCAL_KEY) || '{}')
+    if (raw.k !== keyTag(key)) return {}
+    const out = {}
+    for (const [id, v] of Object.entries(raw.ids || {})) {
+      if (v && Date.now() - v.at < PROBE_TTL_MS) out[id] = v.s
+    }
+    return out
+  } catch {
+    return {}
+  }
+}
+
+function saveProbeStatus(key, statusMap) {
+  try {
+    const now = Date.now()
+    const prev = JSON.parse(localStorage.getItem(PROBE_LOCAL_KEY) || '{}')
+    const ids = prev.k === keyTag(key) ? (prev.ids || {}) : {}
+    for (const [id, s] of Object.entries(statusMap)) ids[id] = { s, at: now }
+    localStorage.setItem(PROBE_LOCAL_KEY, JSON.stringify({ k: keyTag(key), ids }))
+  } catch {}
+}
+
+/**
+ * 이 API 키로 무료 호출이 되는지 아주 짧게 확인
+ *  'ok' 호출됨 / 'paid' 무료 한도 0·권한 없음·결제 필요 / 'missing' 없는 모델 / 'unknown' 과부하·시간초과 등 (판단 보류)
+ */
+async function probeModelAccess(key, id) {
+  const controller = new AbortController()
+  const timeoutId = setTimeout(() => controller.abort(), 25000)
+  try {
+    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${id}:generateContent?key=${encodeURIComponent(key)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ contents: [{ parts: [{ text: 'OK' }] }], generationConfig: { maxOutputTokens: 16, temperature: 0 } }),
+      signal: controller.signal
+    })
+    if (res.ok) return 'ok'
+    const errText = await res.text().catch(() => '')
+    if (res.status === 404) return 'missing'
+    if (res.status === 403) return 'paid'
+    if (/billing|paid tier|requires a paid|not available on the free tier/i.test(errText)) return 'paid'
+    if (res.status === 429 && /limit:\s*0\b|"quotaValue"\s*:\s*"0"/i.test(errText)) return 'paid'
+    return 'unknown'
+  } catch {
+    return 'unknown'
+  } finally {
+    clearTimeout(timeoutId)
+  }
+}
+
+// ListModels 원본을 잠시 기억 (같은 키로 10분 안에 다시 묻지 않음)
+let modelListCache = { key: '', at: 0, raw: null }
 const MODEL_LIST_TTL_MS = 10 * 60 * 1000
 
-async function getParsedModelList(key, forceRefresh = false) {
-  if (!forceRefresh && modelListCache.parsed && modelListCache.key === key && Date.now() - modelListCache.at < MODEL_LIST_TTL_MS) {
-    return modelListCache.parsed
+async function fetchRawModelList(key, forceRefresh = false) {
+  if (!forceRefresh && modelListCache.raw && modelListCache.key === key && Date.now() - modelListCache.at < MODEL_LIST_TTL_MS) {
+    return modelListCache.raw
   }
   const controller = new AbortController()
   const timeoutId = setTimeout(() => controller.abort(), 15000)
@@ -267,17 +302,46 @@ async function getParsedModelList(key, forceRefresh = false) {
       throw new Error(errJson?.error?.message || `HTTP ${res.status}: 모델 목록 조회 실패`)
     }
     const data = await res.json()
-    const parsed = parseGeminiModelList(data.models || [])
-    modelListCache = { key, at: Date.now(), parsed }
-    return parsed
+    modelListCache = { key, at: Date.now(), raw: data.models || [] }
+    return modelListCache.raw
   } finally {
     clearTimeout(timeoutId)
   }
 }
 
 /**
- * 실제 호출 순서 만들기: 선택 모델 → 최신 Flash → 직전 Flash → 최신 Lite → 나머지 (최대 4개)
- *  - ListModels 로 검색된 모델만 사용 (없는 모델 이름으로 404 나는 일 방지)
+ * 모델 목록 + (필요하면) 유료 여부 시험 호출 → 후보 확정
+ *  withProbe=false 이면 기억된 시험 결과와 이름 규칙만 사용 (분석 호출 때)
+ */
+async function getParsedModelList(key, { forceRefresh = false, withProbe = false } = {}) {
+  const raw = await fetchRawModelList(key, forceRefresh)
+  const status = loadProbeStatus(key)
+  if (!withProbe) return parseGeminiModelList(raw, status)
+
+  // 버전 높은 순으로 시험해 무료로 되는 모델이 일반 3개·경량 1개 찰 때까지 (이미 확인한 모델은 다시 안 함)
+  const base = parseGeminiModelList(raw, status)
+  const fresh = {}
+  const pick = async (ids, need) => {
+    let got = 0
+    for (const id of ids) {
+      if (got >= need) break
+      let s = status[id]
+      if (!s) {
+        s = await probeModelAccess(key, id)
+        if (s !== 'unknown') fresh[id] = s
+      }
+      if (s !== 'paid' && s !== 'missing') got++
+    }
+  }
+  await pick(base.rankedMainIds, MAIN_MODEL_COUNT)
+  await pick(base.rankedLiteIds, LITE_MODEL_COUNT)
+  if (Object.keys(fresh).length > 0) saveProbeStatus(key, fresh)
+  return parseGeminiModelList(raw, { ...status, ...fresh })
+}
+
+/**
+ * 실제 호출 순서 만들기: 선택 모델 → 기본 권장 → 버전 높은 순 일반 모델 → 경량 (최대 4개)
+ *  - 검색된(유료 전용 제외) 후보만 사용 (없는 모델 이름으로 404 나는 일 방지)
  *  - 검색이 안 되면 선택 모델과 기존 고정 순서로 시도
  */
 async function buildModelChain(key, selectedModel) {
@@ -299,8 +363,7 @@ async function buildModelChain(key, selectedModel) {
     return { chain, fromList: false }
   }
 
-  const byRole = (role) => parsed.models.find(m => m.role === role)?.id
-  const ordered = [selectedModel, parsed.defaultModel, byRole('latest_flash'), byRole('prev_flash'), byRole('latest_lite'), ...available]
+  const ordered = [selectedModel, parsed.defaultModel, ...available]
   const chain = []
   for (const id of ordered) {
     if (id && available.includes(id) && !chain.includes(id)) chain.push(id)
@@ -310,16 +373,15 @@ async function buildModelChain(key, selectedModel) {
 }
 
 /**
- * 0-3. 사용자의 API Key로 Google Generative Language API의 ModelService.ListModels 호출
+ * 0-3. 사용자의 API Key로 사용 가능한 모델 검색 ([모델선택] 버튼)
+ *  - 모델 목록을 새로 받고, 처음 보는 후보는 유료 전용인지 짧게 시험 호출해 확인
  */
 export async function fetchAvailableGeminiModels(apiKey) {
   const key = apiKey || await getGeminiApiKey()
   if (!key) {
     throw new Error('API Key가 입력되지 않았습니다.')
   }
-
-  // '모델선택' 버튼은 항상 새로 검색 (분석 호출 때도 이 결과를 씀)
-  return getParsedModelList(key, true)
+  return getParsedModelList(key, { forceRefresh: true, withProbe: true })
 }
 
 /**
