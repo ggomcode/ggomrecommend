@@ -610,7 +610,7 @@
         <div class="flex items-center justify-between border-b border-slate-100 pb-3">
           <h3 class="text-base font-bold text-slate-900 flex items-center gap-2 m-0">
             <Printer class="w-5 h-5 text-indigo-600" />
-            2027 농어촌 전형 추천 대장 인쇄 설정
+            {{ AY }} 농어촌 전형 추천 대장 인쇄 설정
           </h3>
           <button @click="showPrintModal = false" class="text-slate-400 hover:text-slate-600 font-bold text-lg bg-transparent border-none cursor-pointer">✕</button>
         </div>
@@ -777,7 +777,7 @@
           </div>
 
           <p class="text-[11px] text-slate-500 leading-normal m-0 pt-1">
-            * 학생이 직접 신청서 탭에서 인쇄하는 것과 동일한 <strong>2027학년도 대입 농어촌 전형 추천 확인서 (양면 서식)</strong>로 즉시 인쇄 창이 열립니다.
+            * 학생이 직접 신청서 탭에서 인쇄하는 것과 동일한 <strong>{{ AY }}학년도 대입 농어촌 전형 추천 확인서 (양면 서식)</strong>로 즉시 인쇄 창이 열립니다.
           </p>
         </div>
 
@@ -803,6 +803,8 @@
 </template>
 
 <script setup>
+import { getCurrentAcademicYear, isArchive2027Year, getSeniorSchoolYear } from '../../utils/academicYear.js'
+const AY = getCurrentAcademicYear() // 대입 학년도 (한국시간 3월 1일 자동 전환)
 import { ref, reactive, computed, onMounted, watch } from 'vue';
 import {
   Users,
@@ -1034,8 +1036,9 @@ async function loadData() {
     allTracks.value = tracks || [];
 
     // 1. Supabase rural_applications 테이블에 유효한 신청 데이터가 존재하는 경우
-    if (apps && apps.length > 0) {
-      rawApps.value = apps;
+    if ((apps && apps.length > 0) || !isArchive2027Year()) {
+      // DB 자료 사용 (3월 1일 이후 새 학년도에는 비어 있어도 지난해 원장을 쓰지 않음)
+      rawApps.value = apps || [];
       isUsingKcueArchive.value = false;
     } else {
       // 2. 농어촌 신청 기간 마감 또는 DB 공란 시:
@@ -1049,11 +1052,16 @@ async function loadData() {
     }
   } catch (e) {
     console.error('Failed to load rural applications data:', e);
-    // 에러 발생 시에도 2027 대입 원장 데이터로 안전하게 연동
-    const kcueRuralApps = buildRuralAppsFromKcue(officialApplicationsData);
-    rawApps.value = kcueRuralApps;
-    isUsingKcueArchive.value = true;
-    enrichStudentListWithKcue(kcueRuralApps);
+    // 에러 발생 시: 2027 대입 학년도에는 원장 데이터로 연동, 이후 학년도에는 빈 목록
+    if (isArchive2027Year()) {
+      const kcueRuralApps = buildRuralAppsFromKcue(officialApplicationsData);
+      rawApps.value = kcueRuralApps;
+      isUsingKcueArchive.value = true;
+      enrichStudentListWithKcue(kcueRuralApps);
+    } else {
+      rawApps.value = [];
+      isUsingKcueArchive.value = false;
+    }
   } finally {
     loading.value = false;
   }
@@ -1627,7 +1635,7 @@ const enrichedApplications = computed(() => {
     const studentSeq = st?.seq_no != null ? Number(st.seq_no) : (app.student_seq != null ? Number(app.student_seq) : null);
     const studentCode = st?.student_code || app.student_code || '';
 
-    // 졸업생 여부: 2026학년도 고3(2027 대입 수험생)은 2027년 1월 졸업식(2027-01-06) 이전까지 무조건 재학생
+    // 졸업생 여부: 이번 대입 수험생(고3)은 대입 학년도 1월 6일 졸업식 이전까지 무조건 재학생
     const isAppOfficialKcue = Boolean(app.is_official_kcue);
     const isGrad = isGraduatedStudent({
       ...app,
@@ -1783,7 +1791,7 @@ function executePrint() {
   const classText = printFilterClass.value === 'all' ? '전체 학급' : (printFilterClass.value === 'grad' ? '졸업생' : `3학년 ${printFilterClass.value}반`);
   const statusText = printFilterStatus.value === 'all' ? '전체' : (printFilterStatus.value === 'eligible' ? '적격자' : '자격주의자');
 
-  const titleStr = `2027학년도 대입 농어촌 전형 추천 대장 (${catText} / ${classText} / ${statusText})`;
+  const titleStr = `${AY}학년도 대입 농어촌 전형 추천 대장 (${catText} / ${classText} / ${statusText})`;
 
   printRuralClassRoster(titleStr, printTargetApplications.value);
   showPrintModal.value = false;
@@ -1973,7 +1981,7 @@ async function printIndividualConfirmation(appOrStudentId, customOptions = null)
       seqNo,
       studentPhone: sPhone,
       parentPhone: pPhone,
-      gradYear: isEnrolled ? null : (st?.grad_year || 2026),
+      gradYear: isEnrolled ? null : (st?.grad_year || getSeniorSchoolYear()),
       ruralType,
       isWarningAcknowledged
     },

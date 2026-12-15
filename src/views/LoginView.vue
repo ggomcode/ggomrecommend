@@ -104,8 +104,12 @@
       <div v-if="route.query.error === 'secret_closed'" class="mb-5 p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-start gap-2.5 shadow-2xs">
         <span class="text-base shrink-0 mt-0.5">🔒</span>
         <div class="leading-relaxed">
-          <strong class="font-black text-amber-950 block">학교 관리자 Secret 접속 통로가 닫혀 있습니다.</strong>
-          <span class="text-[11px] text-amber-800">
+          <strong v-if="route.query.module === 'kcue_result'" class="font-black text-amber-950 block">지금은 합불 입력 기간이 아닙니다.</strong>
+          <strong v-else class="font-black text-amber-950 block">학교 관리자 Secret 접속 통로가 닫혀 있습니다.</strong>
+          <span v-if="route.query.module === 'kcue_result'" class="text-[11px] text-amber-800">
+            학생 합불 입력 링크가 닫혀 있습니다. 진학 담당 선생님께 문의해 주세요.
+          </span>
+          <span v-else class="text-[11px] text-amber-800">
             현재 해당 서비스의 임시 게스트 열람이 비활성화(닫힘) 상태입니다. 열람이 필요하신 경우 학교 관리자(대입 담당 선생님)에게 문의하여 통로를 열어달라고 요청해 주세요.
           </span>
         </div>

@@ -283,7 +283,10 @@ export async function getDistinctTeachers(academicYear = null) {
  */
 export async function getDistinctYears() {
   const allLogs = getLocalCounselLogs()
-  const yearSet = new Set(['2027', '2026', '2025'])
+  // 현재 대입 학년도(한국시간 3월 1일 전환)부터 3개 학년도는 기록이 없어도 고를 수 있게
+  const kst = new Date(Date.now() + 9 * 60 * 60 * 1000)
+  const curYear = (kst.getUTCMonth() + 1) >= 3 ? kst.getUTCFullYear() + 1 : kst.getUTCFullYear()
+  const yearSet = new Set([0, 1, 2].map(i => String(Math.max(curYear, 2027) - i)))
 
   allLogs.forEach(log => {
     if (log.academic_year) {

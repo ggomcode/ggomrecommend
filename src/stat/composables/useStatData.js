@@ -44,14 +44,11 @@ import {
 /**
  * 대입 학년도 자동 계산 규칙:
  * 오늘 날짜가 3월 1일 ~ 이듬해 2월 말일이면 다음 연도 대입학년도로 계산 (최소 2027학년도 보장)
- * 예: 2026년 3월 1일 ~ 2027년 2월 28일 -> '2027'학년도 대입
+ * 예: 2026년 3월 1일 ~ 2027년 2월 28일 -> '2027'학년도 대입, 2027년 3월 1일 00:00(한국시간)부터 '2028'
+ * (기기 시간대와 무관하게 한국시간 기준으로 전환)
  */
-export function getCurrentAcademicYear(date = new Date()) {
-  const y = date.getFullYear()
-  const m = date.getMonth() + 1 // 1 ~ 12
-  const calc = m >= 3 ? y + 1 : y
-  return String(Math.max(calc, 2027))
-}
+import { getCurrentAcademicYear } from '../../utils/academicYear.js'
+export { getCurrentAcademicYear }
 
 /**
  * 특정 학년의 대입 학년도 계산:

@@ -1,5 +1,6 @@
 import { schoolName, formatSchoolPrincipalTitle } from './schoolConfig.js'
 import { supabase } from './supabaseClient.js'
+import { getCurrentAcademicYear } from './academicYear.js'
 
 function getFormattedSchoolName(rawInput) {
   const unwrapped = rawInput && typeof rawInput === 'object' && 'value' in rawInput ? rawInput.value : rawInput
@@ -263,7 +264,7 @@ export function printApplicationForm(apps, studentInfo) {
   win.document.write(`<!DOCTYPE html>
 <html><head>
 <meta charset="utf-8">
-<title>2027학년도 대입 학교장추천전형 지원 신청서</title>
+<title>${getCurrentAcademicYear()}학년도 대입 학교장추천전형 지원 신청서</title>
 <style>
 @page { size: A4 portrait; margin: 15mm; }
 html, body { margin:0; padding:0; background:#fff; height:100%; }
@@ -304,7 +305,7 @@ td { padding:7px 8px; font-size:13px; vertical-align:middle; }
 </head><body>
 <div class="container">
 <div class="top-section">
-  <div class="header-title">2027학년도 대입 학교장추천전형 지원 신청서</div>
+  <div class="header-title">${getCurrentAcademicYear()}학년도 대입 학교장추천전형 지원 신청서</div>
   <table style="width:100%; border-collapse:collapse; table-layout:fixed;">
   <colgroup>
     <col style="width:12%;" />
@@ -356,13 +357,13 @@ td { padding:7px 8px; font-size:13px; vertical-align:middle; }
   <div class="oath-container">
     <div class="oath-title">■ 학교장추천 대상자 선정 서약 조항</div>
     <ol class="oath-list">
-      <li>본인은 2027학년도 대학수학능력시험 및 수시 모집에서 대입 학교장추천을 희망하여 신청서를 제출합니다.</li>
+      <li>본인은 ${getCurrentAcademicYear()}학년도 대학수학능력시험 및 수시 모집에서 대입 학교장추천을 희망하여 신청서를 제출합니다.</li>
       <li>본인은 학교의 학교장추천 심의위원회 규정을 준수하며, 경합이 발생하는 대학의 전형에 대해서는 학교 선발 우선순위 및 내신 성적 기준에 따른 공정한 심사 결과를 겸허히 수용할 것을 엄숙히 서약합니다.</li>
       <li>아울러 추천이 확정된 이후 정당한 사유 없이 임의 포기하여 타 학생의 기회를 박탈하지 않도록 신중하게 행동할 것을 확인합니다.</li>
     </ol>
   </div>
 
-  <p class="note">${formattedSchoolName} 2027학년도 대입 학교장추천전형 선정 규정에 따라 해당 전형 대상자로 추천을 받고자 위와 같이 신청서를 제출합니다.</p>
+  <p class="note">${formattedSchoolName} ${getCurrentAcademicYear()}학년도 대입 학교장추천전형 선정 규정에 따라 해당 전형 대상자로 추천을 받고자 위와 같이 신청서를 제출합니다.</p>
 </div>
 
 <!-- A4 아래쪽에 바싹 내려서 배치되는 날짜/서명/학교장 직인 -->
@@ -750,7 +751,7 @@ export function printClassApplicationsReport({
         <!-- 상단 헤더 & 결재란 -->
         <div class="top-header">
           <div class="title-area">
-            <h1>2027학년도 대입 학교장추천전형 학급별 지원 현황 대장</h1>
+            <h1>${getCurrentAcademicYear()}학년도 대입 학교장추천전형 학급별 지원 현황 대장</h1>
             <div class="sub-meta">
               <span><strong>학급:</strong> ${className}</span>
               &nbsp;|&nbsp;
@@ -959,7 +960,7 @@ export function printAllClassesApplicationsReport({
         <!-- 상단 헤더 & 결재란 -->
         <div class="top-header">
           <div class="title-area">
-            <h1>2027학년도 대입 학교장추천전형 학급별 지원 현황 대장</h1>
+            <h1>${getCurrentAcademicYear()}학년도 대입 학교장추천전형 학급별 지원 현황 대장</h1>
             <div class="sub-meta">
               <span><strong>학급:</strong> ${className}</span>
               &nbsp;|&nbsp;
@@ -1338,7 +1339,7 @@ export async function printAbandonmentForm(app, studentInfo = {}) {
   printWindow.document.write(`
     <html>
       <head>
-        <title>2027학년도 대입 학교장추천전형 지원 포기원</title>
+        <title>${getCurrentAcademicYear()}학년도 대입 학교장추천전형 지원 포기원</title>
         <style>
           @page {
             size: A4 portrait;
@@ -1387,7 +1388,7 @@ export async function printAbandonmentForm(app, studentInfo = {}) {
       <body>
         <div class="page">
           <div class="top-section">
-            <div class="title">2027학년도 대입 학교장추천전형 지원 포기원</div>
+            <div class="title">${getCurrentAcademicYear()}학년도 대입 학교장추천전형 지원 포기원</div>
             
             <div class="section-title">[신청인 인적사항]</div>
             <table class="table">
@@ -1413,7 +1414,7 @@ export async function printAbandonmentForm(app, studentInfo = {}) {
             <div class="reason-box">${abandonReason}</div>
             
             <p class="statement">
-              위 본인은 2027학년도 대입 학교장추천전형 선정과 관련하여 추천이 확정되었으나, 위의 사유로 인하여 학교장추천전형 지원 권한을 공식적으로 포기하고자 포기원을 제출합니다.
+              위 본인은 ${getCurrentAcademicYear()}학년도 대입 학교장추천전형 선정과 관련하여 추천이 확정되었으나, 위의 사유로 인하여 학교장추천전형 지원 권한을 공식적으로 포기하고자 포기원을 제출합니다.
               아울러 추천 포기 처리가 완료되면 차순위 대기 학생에게 추천 기회가 승계됨을 확인합니다.
             </p>
           </div>
@@ -1517,7 +1518,7 @@ export function printCsatNoTakeForm(student, intentData = {}) {
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard/dist/web/static/pretendard.css">
   <style>${getIntentFormStyles()}</style></head><body>
   <div class="page">
-    <h1 class="title">2027학년도 대학수학능력시험 미응시 확인서</h1>
+    <h1 class="title">${getCurrentAcademicYear()}학년도 대학수학능력시험 미응시 확인서</h1>
 
     <table class="info-table">
       <tr>
@@ -1537,7 +1538,7 @@ export function printCsatNoTakeForm(student, intentData = {}) {
     </table>
 
     <div class="content-box">
-      위 학생은 <strong>2027학년도 대학수학능력시험</strong>에 응시하지 않음을 확인하며, 추후 본인의 미응시에 따른 모든 진학 관련 제반 사항에 대하여 충분히 인지하고 <strong>본인과 보호자의 동의</strong>하에 본 확인서를 제출합니다.
+      위 학생은 <strong>${getCurrentAcademicYear()}학년도 대학수학능력시험</strong>에 응시하지 않음을 확인하며, 추후 본인의 미응시에 따른 모든 진학 관련 제반 사항에 대하여 충분히 인지하고 <strong>본인과 보호자의 동의</strong>하에 본 확인서를 제출합니다.
     </div>
 
     <div class="reason-label">▶ 미응시 사유:</div>
@@ -1606,7 +1607,7 @@ export function printSusiNoApplyForm(student, intentData = {}) {
     .status-yes { background: #e0f2fe; color: #0369a1; border: 1px solid #bae6fd; }
   </style></head><body>
   <div class="page">
-    <h1 class="title">2027학년도 대입 원서 미접수 확인서</h1>
+    <h1 class="title">${getCurrentAcademicYear()}학년도 대입 원서 미접수 확인서</h1>
 
     <table class="info-table">
       <tr>
@@ -1626,7 +1627,7 @@ export function printSusiNoApplyForm(student, intentData = {}) {
     </table>
 
     <div class="content-box">
-      위 학생의 진로 및 진학에 대하여 충분히 상의하였으며, 학생 및 보호자의 의사에 따라 <strong>2027학년도 대학 진학을 위한 원서접수를 아래와 같이 진행(미접수)</strong>함을 본인과 학부모의 연서로 확인합니다.
+      위 학생의 진로 및 진학에 대하여 충분히 상의하였으며, 학생 및 보호자의 의사에 따라 <strong>${getCurrentAcademicYear()}학년도 대학 진학을 위한 원서접수를 아래와 같이 진행(미접수)</strong>함을 본인과 학부모의 연서로 확인합니다.
     </div>
 
     <div class="reason-label">▶ 대입 전형별 원서접수 여부 및 미접수 사유:</div>
@@ -1720,8 +1721,8 @@ export function printBatchIntentForms(list, type = 'csat') {
   const isCsat = type === 'csat'
 
   const title = isCsat
-    ? '2027학년도 대학수학능력시험 미응시 확인서'
-    : '2027학년도 대입 원서 미접수 확인서'
+    ? `${getCurrentAcademicYear()}학년도 대학수학능력시험 미응시 확인서`
+    : `${getCurrentAcademicYear()}학년도 대입 원서 미접수 확인서`
 
   const pages = list.map(({ student, intentData }) => {
     const dateStr = formatKoreanDate(intentData?.confirmed_at)
@@ -1738,7 +1739,7 @@ export function printBatchIntentForms(list, type = 'csat') {
           <tr><th>성 명</th><td colspan="3" style="font-weight:700; font-size:15px;">${student.name || ''}</td></tr>
         </table>
         <div class="content-box">
-          위 학생은 <strong>2027학년도 대학수학능력시험</strong>에 응시하지 않음을 확인하며, 추후 본인의 미응시에 따른 모든 진학 관련 제반 사항에 대하여 충분히 인지하고 <strong>본인과 보호자의 동의</strong>하에 본 확인서를 제출합니다.
+          위 학생은 <strong>${getCurrentAcademicYear()}학년도 대학수학능력시험</strong>에 응시하지 않음을 확인하며, 추후 본인의 미응시에 따른 모든 진학 관련 제반 사항에 대하여 충분히 인지하고 <strong>본인과 보호자의 동의</strong>하에 본 확인서를 제출합니다.
         </div>
         <div class="reason-label">▶ 미응시 사유:</div>
         <div class="reason-box">${reason}</div>
@@ -1770,7 +1771,7 @@ export function printBatchIntentForms(list, type = 'csat') {
           <tr><th>성 명</th><td colspan="3" style="font-weight:700; font-size:15px;">${student.name || ''}</td></tr>
         </table>
         <div class="content-box">
-          위 학생의 진로 및 진학에 대하여 충분히 상의하였으며, 학생 및 보호자의 의사에 따라 <strong>2027학년도 대학 진학을 위한 원서접수를 아래와 같이 진행(미접수)</strong>함을 본인과 학부모의 연서로 확인합니다.
+          위 학생의 진로 및 진학에 대하여 충분히 상의하였으며, 학생 및 보호자의 의사에 따라 <strong>${getCurrentAcademicYear()}학년도 대학 진학을 위한 원서접수를 아래와 같이 진행(미접수)</strong>함을 본인과 학부모의 연서로 확인합니다.
         </div>
         <div class="reason-label">▶ 대입 전형별 원서접수 여부 및 미접수 사유:</div>
         <table class="apply-table">
@@ -1849,7 +1850,7 @@ export function printSummaryRoster(records, options = {}) {
 
   const currentSchool = schoolName.value || schoolName
   const fullSchoolName = getFormattedSchoolName(currentSchool)
-  const title = options.title || '2027학년도 수능 응시 및 대입 원서접수 계획 현황 대장'
+  const title = options.title || `${getCurrentAcademicYear()}학년도 수능 응시 및 대입 원서접수 계획 현황 대장`
   const classInfo = options.classInfo || '전체 학급'
   const filterSummary = options.filterSummary || '전체 조건'
   const now = new Date()
@@ -2252,7 +2253,7 @@ export function printSummaryRoster(records, options = {}) {
     <div class="page-container">
       <div>
         <div class="header-box">
-          <h1 class="header-title">${fullSchoolName} 2027학년도 수능 응시 및 대입 원서접수 학교 총괄 현황표</h1>
+          <h1 class="header-title">${fullSchoolName} ${getCurrentAcademicYear()}학년도 수능 응시 및 대입 원서접수 학교 총괄 현황표</h1>
           <div class="info-bar">
             <div>
               <span>학교명: <strong>${fullSchoolName}</strong></span>
@@ -2309,7 +2310,7 @@ export function printSummaryRoster(records, options = {}) {
     <div class="page-container">
       <div>
         <div class="header-box">
-          <h1 class="header-title">${fullSchoolName} 2027학년도 수능 접수대장 선택과목 통계 분석 보고서</h1>
+          <h1 class="header-title">${fullSchoolName} ${getCurrentAcademicYear()}학년도 수능 접수대장 선택과목 통계 분석 보고서</h1>
           <div class="info-bar">
             <div>
               <span>학교명: <strong>${fullSchoolName}</strong></span>

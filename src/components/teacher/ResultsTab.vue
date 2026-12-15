@@ -219,6 +219,7 @@
 </template>
 
 <script setup>
+import { isArchive2027Year } from '../../utils/academicYear.js'
 import { ref, computed, onMounted } from 'vue'
 import { useAuthStore } from '../../stores/auth.js'
 import { teacherGetResults, teacherAbandonApplication } from '../../api/teacher.js'
@@ -346,7 +347,8 @@ async function load() {
     rounds.value  = data.rounds
     results.value = data.results
 
-    if (!results.value || results.value.length === 0) {
+    // 2027 대입 학년도(2027.02.28까지)에만 확정 원장으로 보강
+    if (isArchive2027Year() && (!results.value || results.value.length === 0)) {
       const kcueRes = buildTeacherResultsFromKcue(null, auth.classNo, auth.grade)
       rounds.value = kcueRes.rounds
       results.value = kcueRes.results
@@ -355,11 +357,16 @@ async function load() {
       isUsingKcueArchive.value = false
     }
   } catch (e) {
-    console.warn('교사 추천 결과 조회 실패, 2027 원장 아카이브로 폴백:', e)
-    const kcueRes = buildTeacherResultsFromKcue(null, auth.classNo, auth.grade)
-    rounds.value = kcueRes.rounds
-    results.value = kcueRes.results
-    isUsingKcueArchive.value = true
+    console.warn('교사 추천 결과 조회 실패:', e)
+    if (isArchive2027Year()) {
+      const kcueRes = buildTeacherResultsFromKcue(null, auth.classNo, auth.grade)
+      rounds.value = kcueRes.rounds
+      results.value = kcueRes.results
+      isUsingKcueArchive.value = true
+    } else {
+      loadError.value = '추천 결과를 불러오지 못했습니다.'
+      isUsingKcueArchive.value = false
+    }
   } finally {
     loading.value = false
   }

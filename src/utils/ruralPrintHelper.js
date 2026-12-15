@@ -1,5 +1,6 @@
 import { schoolName } from './schoolConfig';
 import { isGraduatedStudent } from './ruralGraduationHelper';
+import { getCurrentAcademicYear, getSeniorSchoolYear } from './academicYear';
 
 /**
  * 학생용 '2027학년도 대입 농어촌 전형 추천 확인서' (A4 2페이지 양면 서식) 인쇄
@@ -18,14 +19,14 @@ export function printRuralConfirmationDocument(studentInfo, applications, studen
   const classNoVal = info.classNo ?? info.class_no ?? '';
   const seqNoVal = info.seqNo ?? info.seq_no ?? info.studentNo ?? '';
 
-  // 졸업생 판별 (학사 일정 2027-01-06 기준)
+  // 졸업생 판별 (대입 학년도 1월 6일 졸업식 기준)
   const isGrad = isGraduatedStudent(info);
 
   // 1) 학번: 재학생은 5자리(예: 30518), 졸업생은 전체 학번(예: 202630518) 표시
   let sCodeVal = rawCodeVal;
   if (isGrad) {
     if (rawCodeVal.length === 5 && /^\d+$/.test(rawCodeVal)) {
-      const gYear = info.gradYear || 2026;
+      const gYear = info.gradYear || getSeniorSchoolYear();
       sCodeVal = `${gYear}${rawCodeVal}`;
     } else {
       sCodeVal = rawCodeVal;
@@ -123,7 +124,7 @@ export function printRuralConfirmationDocument(studentInfo, applications, studen
     <html lang="ko">
     <head>
       <meta charset="UTF-8">
-      <title>2027학년도 대입 농어촌 전형 추천 확인서 - ${sNameVal}</title>
+      <title>${getCurrentAcademicYear()}학년도 대입 농어촌 전형 추천 확인서 - ${sNameVal}</title>
       <style>
         @page {
           size: A4 portrait;
@@ -373,7 +374,7 @@ export function printRuralConfirmationDocument(studentInfo, applications, studen
         <div class="page-body">
           <table class="header-table">
             <tr>
-              <td class="header-title">2027학년도 대입 농어촌 전형 추천 확인서</td>
+              <td class="header-title">${getCurrentAcademicYear()}학년도 대입 농어촌 전형 추천 확인서</td>
               <td style="text-align: right;">
                 <table class="stamp-box">
                   <colgroup>
@@ -425,7 +426,7 @@ export function printRuralConfirmationDocument(studentInfo, applications, studen
           </table>
 
           <p class="confirm-notice">
-            본인은 2027학년도 대학입학 농어촌 및 기회균형(농어촌) 특별전형 지원 자격을 확인하였으며, 위 기재 사항에 틀림없음을 확인합니다. 제출된 서류는 반납되지 않으며 거짓 기재가 있을 경우 관련 규정에 따라 조치됨을 인지하였습니다.
+            본인은 ${getCurrentAcademicYear()}학년도 대학입학 농어촌 및 기회균형(농어촌) 특별전형 지원 자격을 확인하였으며, 위 기재 사항에 틀림없음을 확인합니다. 제출된 서류는 반납되지 않으며 거짓 기재가 있을 경우 관련 규정에 따라 조치됨을 인지하였습니다.
           </p>
         </div>
 
@@ -666,7 +667,7 @@ export function printRuralClassRoster(title, rosterRows) {
         <div class="page-header-row">
           <div class="title-area">
             <div class="school-name-tag">${sName}</div>
-            <h1 class="main-title">2027학년도 대입 농어촌 전형 추천 대장</h1>
+            <h1 class="main-title">${getCurrentAcademicYear()}학년도 대입 농어촌 전형 추천 대장</h1>
             <div class="sub-title">학급: <strong>${group.label}</strong> (신청 건수: 총 ${group.rows.length}건)</div>
           </div>
         </div>
@@ -706,7 +707,7 @@ export function printRuralClassRoster(title, rosterRows) {
     <html lang="ko">
     <head>
       <meta charset="UTF-8">
-      <title>2027학년도 대입 농어촌 전형 추천 대장</title>
+      <title>${getCurrentAcademicYear()}학년도 대입 농어촌 전형 추천 대장</title>
       <style>
         @page {
           size: A4 landscape;

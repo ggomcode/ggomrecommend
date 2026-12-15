@@ -466,7 +466,7 @@
             </table>
 
             <div style="margin-top: 14px; font-size: 11px; color: #475569; line-height: 1.6;">
-              ※ 본 보고서는 2027학년도 대입 학교장추천전형에서 추천 대상자로 선발(또는 지원)된 후 정당한 사유로 포기원을 제출하여 공식 포기 처리된 학생 명단입니다.<br />
+              ※ 본 보고서는 {{ AY }}학년도 대입 학교장추천전형에서 추천 대상자로 선발(또는 지원)된 후 정당한 사유로 포기원을 제출하여 공식 포기 처리된 학생 명단입니다.<br />
               ※ 포기 처리된 정원은 전형 지침 및 학업성적관리위원회 규정에 따라 차순위 대기 학생에게 승계되거나 다음 차수 잔여 정원으로 이월 처리되었습니다.
             </div>
           </div>
@@ -740,6 +740,8 @@
 </template>
 
 <script setup>
+import { getCurrentAcademicYear, isArchive2027Year } from '../../utils/academicYear.js'
+const AY = getCurrentAcademicYear() // 대입 학년도 (한국시간 3월 1일 자동 전환)
 import { ref, onMounted, computed, nextTick } from 'vue'
 import { getQuotaStats, exportQuotaStats, exportAbandonedExcel, getDisclosureCount, repairCorruptedAbandonSignatures } from '../../api/admin.js'
 import { printAbandonmentForm } from '../../utils/printTemplates.js'
@@ -1314,7 +1316,7 @@ async function loadData() {
       console.warn('포기원 서명 자동 복구 예외:', err)
     }
     if (!supabase) {
-      applyKcueArchiveFallback()
+      if (isArchive2027Year()) applyKcueArchiveFallback()
       return
     }
 
@@ -1470,7 +1472,8 @@ async function loadData() {
       const allApps = (allAppsRaw || []).filter(ap => !ap.is_abandoned)
 
       // 유효 추천 지원서가 없는 경우 (수시 추천 종료 후 아카이브 모드: 2027 원서접수 확정 원장 자동 연동)
-      if (allApps.length === 0) {
+      //  (2027 대입 학년도(2027.02.28까지)에만. 3월 1일 이후 새 학년도에는 DB 그대로)
+      if (allApps.length === 0 && isArchive2027Year()) {
         applyKcueArchiveFallback(gMap, stats.value, regRecs, abList)
         return
       }
@@ -1623,8 +1626,8 @@ async function loadData() {
       }
     }
   } catch (e) {
-    console.warn('보고서 데이터 조회 예외, 2027 원장 아카이브로 폴백:', e)
-    applyKcueArchiveFallback(gradConditionMap.value, stats.value)
+    console.warn('보고서 데이터 조회 예외:', e)
+    if (isArchive2027Year()) applyKcueArchiveFallback(gradConditionMap.value, stats.value)
   } finally {
     loading.value = false
   }

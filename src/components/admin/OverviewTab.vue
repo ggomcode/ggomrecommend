@@ -27,7 +27,7 @@
           <p class="text-xl font-bold" style="color: #0f172a; margin: 0;">학교장추천전형 시스템</p>
         </div>
         <div class="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-blue-50/70 border border-blue-100 text-xs text-slate-600 font-semibold">
-          <span>📅 <strong>2027 수시 원서 접수 기간</strong>:</span>
+          <span>📅 <strong>{{ AY }} 수시 원서 접수 기간</strong>:</span>
           <span class="font-bold text-blue-700 bg-white px-2 py-0.5 rounded border border-blue-200">{{ susiApplyPeriodDisplay }}</span>
         </div>
       </div>
@@ -755,6 +755,8 @@
 </template>
 
 <script setup>
+import { getCurrentAcademicYear } from '../../utils/academicYear.js'
+const AY = getCurrentAcademicYear() // 대입 학년도 (한국시간 3월 1일 자동 전환)
 import { ref, computed, onMounted, inject, h } from 'vue'
 import { supabase } from '../../utils/supabaseClient.js'
 import { Copy, Check, AlertTriangle, CheckCircle2, XCircle, ArrowRight, Users, X, Search, RefreshCw, Printer } from 'lucide-vue-next'

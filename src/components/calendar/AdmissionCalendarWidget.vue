@@ -1620,9 +1620,9 @@ async function loadStudentsAndApplications() {
 
 // 캘린더 네비게이션 상태 (기본 2026년 9월 또는 현재 시점)
 const now = new Date()
-// 만약 현재 연도가 2026~2027 범위 밖이면 대입 메인 기간인 2026년 9월 기본 표시
-const initYear = (now.getFullYear() === 2026 || now.getFullYear() === 2027) ? now.getFullYear() : 2026
-const initMonth = (now.getFullYear() === 2026 || now.getFullYear() === 2027) ? (now.getMonth() + 1) : 9
+// 항상 오늘이 속한 달을 기본 표시 (연도 제한 없음)
+const initYear = now.getFullYear()
+const initMonth = now.getMonth() + 1
 
 const currentYear = ref(initYear)
 const currentMonth = ref(initMonth)

@@ -3,6 +3,8 @@ import * as XLSX from 'xlsx';
 import { encryptText, decryptText } from '../utils/cryptoUtils';
 import { clearAllRuralStorage, deleteStudentRuralSignatures } from '../utils/storageUtils';
 import { isGraduatedStudent } from '../utils/ruralGraduationHelper';
+import { getAdmissionYearNumber } from '../utils/academicYear';
+import { archiveBeforeReset } from './yearArchiveApi';
 
 const API_BASE_URL = 'https://www.schoolinfo.go.kr/openApi.do';
 
@@ -1052,8 +1054,8 @@ export async function getRuralEligibilityList() {
     if (enrolledSet.has(p.id)) return false;
     if (p.user_id && enrolledUserSet.has(p.user_id)) return false;
 
-    // 졸업생 프로필인 경우 (isGraduatedStudent, 9자리 학번, is_graduated, role === 'graduate', grad_year < 2027 등)
-    const isProfGrad = isGraduatedStudent(p) || p.is_graduated === true || p.role === 'graduate' || (p.grad_year && Number(p.grad_year) < 2027) || p.is_enrolled === false;
+    // 졸업생 프로필인 경우 (isGraduatedStudent, 9자리 학번, is_graduated, role === 'graduate', grad_year < 대입 학년도 등)
+    const isProfGrad = isGraduatedStudent(p) || p.is_graduated === true || p.role === 'graduate' || (p.grad_year && Number(p.grad_year) < getAdmissionYearNumber()) || p.is_enrolled === false;
     if (isProfGrad) {
       // 졸업생은 재학생과 5자리 학번이 우연히 일치하더라도 제외하지 않음
       return true;
@@ -1246,7 +1248,7 @@ export async function getRuralEligibilityList() {
     const hasAcademicRecords = decryptedAcademic && decryptedAcademic.length > 0;
     const isAcademicDisqualified = hasNonRuralMiddle || hasNonRuralHigh;
 
-    // 학사 일정(2027-01-06) 기준 졸업생 판정
+    // 학사 일정(대입 학년도 1월 6일 졸업식) 기준 졸업생 판정
     const isGradStudent = isGraduatedStudent(s);
     const isSelfChecked = s.apply_rural !== false && (s.rural_self_check === true || isGradStudent || s.has_rural_application === true);
     const selectedType = s.rural_type || '유형I';
@@ -2086,6 +2088,10 @@ export async function syncRuralTracksFromGoogleSheet(sheetId) {
  * 1. 전형 요강 DB 초기화 (rural_tracks 전체 삭제)
  */
 export async function resetRuralTracksDB() {
+  await archiveBeforeReset(['rural'], '농어촌 전형 요강 DB 초기화');
+  return _resetRuralTracksDB();
+}
+async function _resetRuralTracksDB() {
   const { error } = await supabase.from('rural_tracks').delete().neq('id', '00000000-0000-0000-0000-000000000000');
   if (error) throw error;
   return true;
@@ -2095,6 +2101,10 @@ export async function resetRuralTracksDB() {
  * 2. 학적 및 자격 검증 DB 초기화 (student_rural_addresses, student_academic_records, student_rural_eligibility 삭제 및 enrolled_students 초기화)
  */
 export async function resetRuralAcademicDB() {
+  await archiveBeforeReset(['rural'], '농어촌 학적 및 자격 검증 DB 초기화');
+  return _resetRuralAcademicDB();
+}
+async function _resetRuralAcademicDB() {
   const { error: err1 } = await supabase.from('student_rural_addresses').delete().neq('id', '00000000-0000-0000-0000-000000000000');
   const { error: err2 } = await supabase.from('student_academic_records').delete().neq('id', '00000000-0000-0000-0000-000000000000');
   const { error: err3 } = await supabase.from('student_rural_eligibility').delete().neq('student_id', '00000000-0000-0000-0000-000000000000');
@@ -2115,6 +2125,10 @@ export async function resetRuralAcademicDB() {
  * 3. 학생 신청 현황 DB 초기화 (rural_applications 전체 삭제 및 서명 스토리지 초기화)
  */
 export async function resetRuralApplicationsDB() {
+  await archiveBeforeReset(['rural'], '농어촌 신청 현황 & 대장 DB 초기화');
+  return _resetRuralApplicationsDB();
+}
+async function _resetRuralApplicationsDB() {
   await clearAllRuralStorage();
   const { error } = await supabase.from('rural_applications').delete().neq('id', '00000000-0000-0000-0000-000000000000');
   const { error: sigErr } = await supabase.from('rural_signatures').delete().neq('student_id', '00000000-0000-0000-0000-000000000000');
@@ -2127,9 +2141,11 @@ export async function resetRuralApplicationsDB() {
  * 4. 농어촌 시스템 전체 DB 일괄 초기화
  */
 export async function resetAllRuralDBs() {
+  // 보관(1회)이 성공해야만 삭제 진행
+  await archiveBeforeReset(['rural'], '농어촌 전체 DB 일괄 초기화');
   await clearAllRuralStorage();
-  await resetRuralTracksDB();
-  await resetRuralAcademicDB();
-  await resetRuralApplicationsDB();
+  await _resetRuralTracksDB();
+  await _resetRuralAcademicDB();
+  await _resetRuralApplicationsDB();
   return true;
 }

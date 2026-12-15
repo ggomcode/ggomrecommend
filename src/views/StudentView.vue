@@ -660,7 +660,7 @@
               ■ 학교장추천 대상자 선정 서약 조항
             </p>
             <p class="m-0 pt-1">
-              본인은 2027학년도 대학수학능력시험 및 수시 모집에서 대입 학교장추천을 희망하여 신청서를 제출합니다.
+              본인은 {{ AY }}학년도 대학수학능력시험 및 수시 모집에서 대입 학교장추천을 희망하여 신청서를 제출합니다.
             </p>
             <p class="m-0">
               본인은 학교의 학교장추천 심의위원회 규정을 준수하며, 경합이 발생하는 대학의 전형에 대해서는 학교 선발 우선순위 및 내신 성적 기준에 따른 공정한 심사 결과를 겸허히 수용할 것을 엄숙히 서약합니다.
@@ -987,6 +987,8 @@
 </template>
 
 <script setup>
+import { getCurrentAcademicYear } from '../utils/academicYear.js'
+const AY = getCurrentAcademicYear() // 대입 학년도 (한국시간 3월 1일 자동 전환)
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import PrincipalNoticeModal from '../components/common/PrincipalNoticeModal.vue'
 import { useRouter } from 'vue-router'
@@ -2210,7 +2212,7 @@ async function submitAbandonRequest() {
     printWindow.document.write(`
       <html>
         <head>
-          <title>2027학년도 대입 학교장추천전형 지원 포기원</title>
+          <title>${AY}학년도 대입 학교장추천전형 지원 포기원</title>
           <style>
             @page {
               size: A4 portrait;
@@ -2259,7 +2261,7 @@ async function submitAbandonRequest() {
         <body>
           <div class="page">
             <div class="top-section">
-              <div class="title">2027학년도 대입 학교장추천전형 지원 포기원</div>
+              <div class="title">${AY}학년도 대입 학교장추천전형 지원 포기원</div>
               
               <div class="section-title">[신청인 인적사항]</div>
               <table class="table">
@@ -2285,7 +2287,7 @@ async function submitAbandonRequest() {
               <div class="reason-box">${abandonReason.value}</div>
               
               <p class="statement">
-                위 본인은 2027학년도 대입 학교장추천전형 선정과 관련하여 추천이 확정되었으나, 위의 사유로 인하여 학교장추천전형 지원 권한을 공식적으로 포기하고자 포기원을 제출합니다.
+                위 본인은 ${AY}학년도 대입 학교장추천전형 선정과 관련하여 추천이 확정되었으나, 위의 사유로 인하여 학교장추천전형 지원 권한을 공식적으로 포기하고자 포기원을 제출합니다.
                 아울러 추천 포기 처리가 완료되면 차순위 대기 학생에게 추천 기회가 승계됨을 확인합니다.
               </p>
             </div>
@@ -2355,7 +2357,7 @@ function printAbandonForm(ap) {
   printWindow.document.write(`
     <html>
       <head>
-        <title>2027학년도 대입 학교장추천전형 지원 포기원</title>
+        <title>${AY}학년도 대입 학교장추천전형 지원 포기원</title>
         <style>
           @page {
             size: A4 portrait;
@@ -2404,7 +2406,7 @@ function printAbandonForm(ap) {
       <body>
         <div class="page">
           <div class="top-section">
-            <div class="title">2027학년도 대입 학교장추천전형 지원 포기원</div>
+            <div class="title">${AY}학년도 대입 학교장추천전형 지원 포기원</div>
             
             <div class="section-title">[신청인 인적사항]</div>
             <table class="table">
@@ -2430,7 +2432,7 @@ function printAbandonForm(ap) {
             <div class="reason-box">${req.abandon_reason}</div>
             
             <p class="statement">
-              위 본인은 2027학년도 대입 학교장추천전형 선정과 관련하여 추천이 확정되었으나, 위의 사유로 인하여 학교장추천전형 지원 권한을 공식적으로 포기하고자 포기원을 제출합니다.
+              위 본인은 ${AY}학년도 대입 학교장추천전형 선정과 관련하여 추천이 확정되었으나, 위의 사유로 인하여 학교장추천전형 지원 권한을 공식적으로 포기하고자 포기원을 제출합니다.
               아울러 추천 포기 처리가 완료되면 차순위 대기 학생에게 추천 기회가 승계됨을 확인합니다.
             </p>
           </div>

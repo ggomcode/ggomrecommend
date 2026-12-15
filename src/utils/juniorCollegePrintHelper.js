@@ -1,4 +1,5 @@
 import { schoolName } from './schoolConfig'
+import { getCurrentAcademicYear } from './academicYear.js'
 
 /**
  * 연락처 포맷 헬퍼 (010-1234-5678)
@@ -103,7 +104,7 @@ export function printJuniorCollegeRecommendationLetter(recordOrList, studentInfo
 <html lang="ko">
 <head>
   <meta charset="UTF-8">
-  <title>2027학년도 대입 전문대학 학교장 추천 신청 확인서 - ${sName}</title>
+  <title>${getCurrentAcademicYear()}학년도 대입 전문대학 학교장 추천 신청 확인서 - ${sName}</title>
   <style>
     @page {
       size: A4 portrait;
@@ -288,7 +289,7 @@ export function printJuniorCollegeRecommendationLetter(recordOrList, studentInfo
       <table class="header-table">
         <tr>
           <td class="header-title-cell">
-            <h1 class="main-title">2027학년도 대입 전문대학 학교장 추천 신청 확인서</h1>
+            <h1 class="main-title">${getCurrentAcademicYear()}학년도 대입 전문대학 학교장 추천 신청 확인서</h1>
           </td>
           <td style="text-align: right; width: 150px;">
             <table class="stamp-box">
@@ -355,7 +356,7 @@ export function printJuniorCollegeRecommendationLetter(recordOrList, studentInfo
       <!-- 3. 확인 및 서약 안내문 -->
       <div class="notice-box">
         <p>
-          1. 본인은 2027학년도 전문대학 입학전형 학교장 추천 대상자로 추천받고자 위와 같이 신청하며, 기재된 대학·학과·전형 정보가 정확함을 확인합니다.
+          1. 본인은 ${getCurrentAcademicYear()}학년도 전문대학 입학전형 학교장 추천 대상자로 추천받고자 위와 같이 신청하며, 기재된 대학·학과·전형 정보가 정확함을 확인합니다.
         </p>
         <p>
           2. 본 확인서는 <strong>전문대학 학교장 직인 날인을 위한 교내 내부결재 사전 등록 및 증빙 첨부자료</strong>로 제출하며, 위 기재 사항에 거짓이 없을 확인합니다.

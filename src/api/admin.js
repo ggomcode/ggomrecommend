@@ -7,6 +7,8 @@ import { deleteApplicationStorageFiles } from '../utils/storageUtils'
 import { buildOverviewFromKcue } from '../utils/recommendationKcueAdapter'
 import { cleanUnivName, lookupMasterData, lookupMasterQuota, lookupMasterRawQuota, lookupMasterGradCondition } from '../utils/recommendationMasterData'
 import { checkIsGraduate } from '../utils/ruralGraduationHelper'
+import { isArchive2027Year } from '../utils/academicYear'
+import { archiveBeforeReset } from './yearArchiveApi'
 
 // Helper for error parsing
 export async function blobErrMsg(e) {
@@ -347,7 +349,8 @@ export const getOverview = async (targetRoundId = null) => {
   })
 
   // 2027 대입 확정 원장 폴백: DB에 지원서가 0건이면 KCUE 아카이브로 개요 통계 보강
-  if (applicantStudentsCount === 0 && confirmedCasesCount === 0) {
+  //  (2027 대입 학년도(2027.02.28까지)에만. 3월 1일 이후 새 학년도에는 DB 그대로)
+  if (applicantStudentsCount === 0 && confirmedCasesCount === 0 && isArchive2027Year()) {
     try {
       const kcueOverview = buildOverviewFromKcue(teachers)
       if (kcueOverview && kcueOverview.all_time.confirmed_cases > 0) {
@@ -4500,6 +4503,10 @@ export const importEnrolledStudents = async (file) => {
 
 // 32. 학생 명단 및 성적 데이터 전체 초기화 (Truncate / Delete All)
 export const resetAllStudentAndGradeData = async () => {
+  // 학생 명단은 학교장추천·농어촌 모두가 쓰므로 두 시스템 모두 보관한 뒤에만 삭제 (실패 시 예외 → 초기화 중단)
+  if (supabase) {
+    await archiveBeforeReset(['principal', 'rural'], '학생 명단 및 성적 전체 초기화')
+  }
   if (supabase) {
     try {
       const { error: delErr } = await supabase

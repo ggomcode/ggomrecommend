@@ -8,7 +8,7 @@
           농어촌 및 기회균형 모집요강 전형 관리
         </h2>
         <p class="text-sm text-slate-500 mt-1 mb-0">
-          관리자가 등록한 2027학년도 농어촌 및 기회균형(농어촌) 전형 모집요강 데이터베이스 목록입니다.
+          관리자가 등록한 {{ AY }}학년도 농어촌 및 기회균형(농어촌) 전형 모집요강 데이터베이스 목록입니다.
         </p>
       </div>
 
@@ -20,7 +20,7 @@
           class="flex items-center gap-1.5 px-4 py-2 text-sm font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg shadow-xs transition-colors cursor-pointer border-none disabled:opacity-50"
         >
           <RefreshCw :class="{ 'animate-spin': syncing }" class="w-4 h-4" />
-          {{ syncing ? '동기화 중…' : '2027 농어촌 전형 동기화' }}
+          {{ syncing ? '동기화 중…' : AY + ' 농어촌 전형 동기화' }}
         </button>
       </div>
     </div>
@@ -113,7 +113,7 @@
           <tbody class="divide-y divide-slate-200">
             <tr v-if="filteredTracks.length === 0">
               <td colspan="10" class="py-12 text-center text-slate-400">
-                등록된 전형 모집요강 데이터가 없습니다. (상단 '2027 농어촌 전형 동기화' 버튼을 눌러주세요)
+                등록된 전형 모집요강 데이터가 없습니다. (상단 '{{ AY }} 농어촌 전형 동기화' 버튼을 눌러주세요)
               </td>
             </tr>
             <tr
@@ -189,6 +189,8 @@
 </template>
 
 <script setup>
+import { getCurrentAcademicYear } from '../../utils/academicYear.js'
+const AY = getCurrentAcademicYear() // 대입 학년도 (한국시간 3월 1일 자동 전환)
 import { ref, computed, onMounted } from 'vue';
 import { BookOpen, RefreshCw, Search } from 'lucide-vue-next';
 import { useAuthStore } from '../../stores/auth';
@@ -247,7 +249,7 @@ async function handleSyncRuralGoogleSheet() {
     const inserted = await syncRuralTracksFromGoogleSheet(sheetId);
     await dialog.alert({
       title: '농어촌 전형 구글 시트 동기화 완료',
-      message: `2027학년도 농어촌 및 기회균형 전형 총 ${inserted.length}개 전형 데이터가 DB에 연동되었습니다.`
+      message: `${AY}학년도 농어촌 및 기회균형 전형 총 ${inserted.length}개 전형 데이터가 DB에 연동되었습니다.`
     });
     await loadTracks();
   } catch (err) {

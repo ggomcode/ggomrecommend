@@ -2,8 +2,15 @@
  * 농어촌 전형 및 학교장 추천 시스템 - 학사 일정 기준 졸업생 판정 공통 유틸리티
  */
 
-// 2026학년도 고3 학생들의 2027학년도 대입 학사 일정 상 졸업식 날짜 (2027년 1월 6일)
-export const DEFAULT_GRADUATION_DATE = '2027-01-06';
+import { getAdmissionYearNumber } from './academicYear.js';
+
+// 이번 대입 수험생(고3)의 졸업식 날짜: 대입 학년도 해의 1월 6일
+//  (2027 대입 → 2027-01-06, 3월 1일에 학년도가 넘어가면 2028 대입 → 2028-01-06)
+export function getDefaultGraduationDate(date = new Date()) {
+  return `${getAdmissionYearNumber(date)}-01-06`;
+}
+// 하위 호환: 모듈을 읽은 시점의 값 (새로 쓰는 코드는 getDefaultGraduationDate() 사용)
+export const DEFAULT_GRADUATION_DATE = getDefaultGraduationDate();
 
 /**
  * 학사 일정 및 학번 규칙 기준 졸업생 여부 판정:
@@ -18,7 +25,7 @@ export const DEFAULT_GRADUATION_DATE = '2027-01-06';
  * @param {string} [targetGraduationDate=DEFAULT_GRADUATION_DATE] - 졸업식 날짜 (YYYY-MM-DD)
  * @returns {boolean} 졸업생 여부 (true: 졸업생, false: 재학생)
  */
-export function isGraduatedStudent(studentOrApp, targetGraduationDate = DEFAULT_GRADUATION_DATE) {
+export function isGraduatedStudent(studentOrApp, targetGraduationDate = getDefaultGraduationDate()) {
   if (!studentOrApp) return false;
 
   // 1. 학번 규칙 검사
@@ -37,7 +44,7 @@ export function isGraduatedStudent(studentOrApp, targetGraduationDate = DEFAULT_
 
   // 2. 과거 연도 졸업생(2026년 2월 이전 졸업 등)이 명시된 경우 -> 무조건 졸업생
   const gradYear = Number(studentOrApp.grad_year || studentOrApp.gradYear || 0);
-  if (gradYear > 0 && gradYear < 2027) {
+  if (gradYear > 0 && gradYear < getAdmissionYearNumber()) {
     return true;
   }
 

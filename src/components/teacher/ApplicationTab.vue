@@ -167,7 +167,7 @@
                 <h3 class="text-base font-bold text-slate-800 dark:text-white">
                   {{ selectedStudent.name }} 학생의 추천 신청 내역
                 </h3>
-                <p class="text-xs text-slate-400 font-medium">현재 {{ currentRound?.id ? currentRound.id + (typeof currentRound.id === 'number' ? '차' : '') : '2027' }} 추천 선발 신청 데이터</p>
+                <p class="text-xs text-slate-400 font-medium">현재 {{ currentRound?.id ? currentRound.id + (typeof currentRound.id === 'number' ? '차' : '') : AY }} 추천 선발 신청 데이터</p>
               </div>
               <button
                 @click="openNewForm"
@@ -392,6 +392,8 @@
 </template>
 
 <script setup>
+import { getCurrentAcademicYear, isArchive2027Year } from '../../utils/academicYear.js'
+const AY = getCurrentAcademicYear() // 대입 학년도 (한국시간 3월 1일 자동 전환)
 import { ref, reactive, computed, onMounted, watch } from 'vue'
 import { useAuthStore } from '../../stores/auth'
 import {
@@ -541,7 +543,8 @@ async function loadAll() {
       applications.value = await teacherGetApplications(round.id)
     }
 
-    if (!round || !applications.value || applications.value.length === 0) {
+    // 2027 대입 학년도(2027.02.28까지)에만 확정 원장으로 보강. 3월 1일 이후 새 학년도에는 DB 그대로
+    if (isArchive2027Year() && (!round || !applications.value || applications.value.length === 0)) {
       const kcueApp = buildTeacherApplicationsFromKcue(null, auth.classNo, auth.grade)
       if (!students.value || students.value.length === 0) {
         students.value = kcueApp.students
@@ -565,13 +568,17 @@ async function loadAll() {
       } catch {}
     }
   } catch (e) {
-    console.warn('교사 추천 신청 조회 실패, 2027 원장 아카이브로 폴백:', e)
-    const kcueApp = buildTeacherApplicationsFromKcue(null, auth.classNo, auth.grade)
-    if (!students.value || students.value.length === 0) {
-      students.value = kcueApp.students
+    console.warn('교사 추천 신청 조회 실패:', e)
+    if (isArchive2027Year()) {
+      const kcueApp = buildTeacherApplicationsFromKcue(null, auth.classNo, auth.grade)
+      if (!students.value || students.value.length === 0) {
+        students.value = kcueApp.students
+      }
+      applications.value = kcueApp.applications
+      isUsingKcueArchive.value = true
+    } else {
+      isUsingKcueArchive.value = false
     }
-    applications.value = kcueApp.applications
-    isUsingKcueArchive.value = true
   } finally {
     loaded.value = true
   }

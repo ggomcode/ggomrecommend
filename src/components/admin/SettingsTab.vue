@@ -1166,7 +1166,7 @@
 
               <!-- 🔑 학교 관리자 Secret 접속경로 (비밀번호 없는 임시 게스트 열람) -->
               <div
-                v-if="m.id !== 'sca' && m.id !== 'kcue_result'"
+                v-if="m.id !== 'sca'"
                 class="mt-3 p-3 rounded-xl border transition-all"
                 :class="m.secretAccessEnabled
                   ? (isSecretExpired(m) 
@@ -1178,7 +1178,7 @@
                   <div class="flex items-center gap-1.5 min-w-0 flex-wrap">
                     <span class="text-sm">🔑</span>
                     <span class="text-xs font-bold text-slate-800 dark:text-slate-200 truncate">
-                      학교 관리자 Secret 접속경로
+                      {{ m.id === 'kcue_result' ? '학생 합불 입력 Secret 접속경로' : '학교 관리자 Secret 접속경로' }}
                     </span>
                     <span class="text-[10px] font-mono px-1.5 py-0.2 rounded bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold shrink-0">
                       ID: {{ MODULE_CODE_MAP[m.id] || m.id }}
@@ -1301,14 +1301,15 @@
                   </div>
 
                   <div class="flex items-center justify-between text-[10px] text-amber-900 dark:text-amber-200/90 leading-relaxed">
-                    <span>💡 <strong>{{ m.secretAccessExpireDate || '지정일' }} 23:59까지 유효한 AES 암호화 토큰</strong>이 적용된 링크입니다 (성명 마스킹 <code>**동</code> 영구 보호).</span>
+                    <span v-if="m.id === 'kcue_result'">💡 <strong>{{ m.secretAccessExpireDate || '지정일' }} 23:59까지</strong> 열리는 학생용 링크입니다. 링크에는 아무 정보도 없고, 학생이 <strong>학번 + 본인 전화번호 전체</strong>를 입력해 서버 확인을 통과해야 자기 지원 내역만 보입니다.</span>
+                    <span v-else>💡 <strong>{{ m.secretAccessExpireDate || '지정일' }} 23:59까지 유효한 AES 암호화 토큰</strong>이 적용된 링크입니다 (성명 마스킹 <code>**동</code> 영구 보호).</span>
                     <span v-if="m.secretAccessDate" class="text-amber-700 font-mono font-semibold">발급: {{ m.secretAccessDate }}</span>
                   </div>
                 </div>
 
                 <div v-else class="mt-1">
                   <p class="text-[10px] text-slate-400 m-0 leading-relaxed">
-                    현재 게스트 접속이 차단되어 있습니다. 학교 관리자에게 임시 열람을 제공할 때 토글을 켜면 원하는 유효 날짜를 정해 안전한 AES 암호화 링크를 생성할 수 있습니다.
+                    {{ m.id === 'kcue_result' ? '현재 학생용 링크가 닫혀 있습니다. 합격 발표 기간에 토글을 켜고 기간을 정한 뒤 링크를 학생들에게 보내면, 학생이 스마트폰에서 학번과 전화번호로 본인 확인 후 합불을 입력합니다.' : '현재 게스트 접속이 차단되어 있습니다. 학교 관리자에게 임시 열람을 제공할 때 토글을 켜면 원하는 유효 날짜를 정해 안전한 AES 암호화 링크를 생성할 수 있습니다.' }}
                   </p>
                 </div>
               </div>
@@ -1641,7 +1642,13 @@
             </button>
           </div>
         </div>
+        <p class="text-[11px] text-slate-500 mt-4 mb-0 leading-relaxed">
+          ※ 초기화 버튼을 누르면 지우기 전에 현재 자료를 아래 '학년도 보관함'에 자동으로 보관합니다. 보관에 실패하면 초기화는 진행되지 않습니다.
+        </p>
       </div>
+
+      <!-- 6. 학년도 보관함 (학교장추천) -->
+      <YearArchivePanel module="principal" />
     </div>
   </div>
 </template>
@@ -1667,6 +1674,8 @@ import { getCurrentAcademicYear, compileComprehensiveStatPayload, loadComprehens
 import { getKcueSheetId, extractSheetId, saveKcueSheetId, KCUE_SHEET_KEY, verifyStatSheetPassword, getStatSessionPassword, setStatSessionPassword, getKcueStatSource, saveKcueStatSource } from '../../api/statApi.js'
 import { getAdmissionSheetId, saveAdmissionSheetId, fetchAdmissionCalendarData } from '../../services/admissionCalendarService.js'
 import { dialog } from '../common/dialog.js'
+import { archiveBeforeReset, getDefaultArchiveYear } from '../../api/yearArchiveApi.js'
+import YearArchivePanel from '../common/YearArchivePanel.vue'
 import { useAuthStore } from '../../stores/auth'
 import { clearAllApplicationStorage, clearAllRuralStorage } from '../../utils/storageUtils'
 import {
@@ -1800,7 +1809,8 @@ const geminiAvailableModels = ref([
 const isFetchingModels = ref(false)
 
 const aiTargetAcademicYear = ref(getCurrentAcademicYear())
-const aiAvailableYears = ref(['2027', '2026', '2025', '2024'])
+// 현재 대입 학년도부터 4개 (2027.3.1 이후에는 2028부터)
+const aiAvailableYears = ref(Array.from({ length: 4 }, (_, i) => String(Number(getCurrentAcademicYear()) - i)))
 const comprehensiveAiReportState = ref(null)
 // 주제별 생성 중 아직 만들어지지 않은 주제 이름 (예전 한 번에 생성한 리포트는 sectionMeta 가 없으므로 완료로 봄)
 const aiIncompleteSectionLabels = computed(() => {
@@ -2326,6 +2336,13 @@ async function copySecretUrl(m) {
   const expStr = m.secretAccessExpireDate || todayIsoDate.value
   try {
     await navigator.clipboard.writeText(url)
+    if (m.id === 'kcue_result') {
+      dialog.alert({
+        title: '학생용 합불 입력 링크 복사 완료',
+        message: `학생용 대입 합불 입력 링크가 클립보드에 복사되었습니다.\n\n${url}\n\n* 유효 만료일: ${expStr} 23:59까지 (${dday})\n* 학생은 스마트폰에서 링크를 열고 학번 + 본인 휴대전화 번호 전체로 본인 확인 후 자기 지원 건만 입력합니다.\n* 5번 틀리면 15분 잠금 · 10분 미사용 시 자동 나가기\n* 토글을 끄면 링크가 즉시 막힙니다.`
+      })
+      return
+    }
     dialog.alert({
       title: 'Secret 접속 URL 복사 완료',
       message: `학교 관리자 전용 Secret 접속 링크가 클립보드에 복사되었습니다.\n\n[Secret 접속 URL]\n${url}\n\n* 모듈 ID: ${MODULE_CODE_MAP[m.id] || m.id}\n* 유효 만료일: ${expStr} 23:59까지 (${dday})\n* AES-256-GCM 암호화 토큰이 적용되어 링크 소지자만 지정 기간 동안 비밀번호 없이 열람 가능합니다.\n* 기간이 경과하면 자동으로 접속이 차단되며, 토글을 꺼서 즉시 비활성화할 수도 있습니다.`
@@ -2346,7 +2363,7 @@ async function toggleSecretAccess(m) {
   if (m.secretAccessEnabled) {
     // 기존에 만료일이 없거나 이미 지난 날짜라면 기본 설정 (rollbook은 학기/학년도 고정용 장기 만료)
     if (!m.secretAccessExpireDate || m.secretAccessExpireDate < todayIsoDate.value) {
-      m.secretAccessExpireDate = m.id === 'rollbook' ? '2099-12-31' : getNextDayIsoDate(1)
+      m.secretAccessExpireDate = m.id === 'rollbook' ? '2099-12-31' : (m.id === 'kcue_result' ? getNextDayIsoDate(13) : getNextDayIsoDate(1))
     }
     const expiresAt = parseExpireDateToTimestamp(m.secretAccessExpireDate)
     m.secretAccessExpiresAt = expiresAt
@@ -2363,7 +2380,13 @@ async function toggleSecretAccess(m) {
   try {
     localStorage.setItem('suite_modules_cache', JSON.stringify(suiteModules.value))
     await saveSuiteModules(suiteModules.value)
-    if (m.secretAccessEnabled) {
+    if (m.secretAccessEnabled && m.id === 'kcue_result') {
+      const expStr = m.secretAccessExpireDate || todayIsoDate.value
+      dialog.alert({
+        title: '학생용 합불 입력 링크 열림',
+        message: `학생용 대입 합불 입력 링크가 열렸습니다.\n\n유효 만료일: ${expStr} 23:59까지 (${getSecretDdayLabel(m)})\n\n[URL 복사]로 링크를 학생들에게 보내 주세요. 학생은 학번과 본인 휴대전화 번호 전체로 본인 확인을 한 뒤 자기 지원 건의 합불만 입력할 수 있습니다.\n\n* 기간은 아래 만료일에서 언제든 바꿀 수 있습니다.\n* 토글을 끄면 즉시 막힙니다.`
+      })
+    } else if (m.secretAccessEnabled) {
       const expStr = m.secretAccessExpireDate || todayIsoDate.value
       dialog.alert({
         title: 'Secret 접속 통로 활성화',
@@ -3645,7 +3668,7 @@ async function resetApplicationsOnly() {
   if (!supabase) return
   if (!(await dialog.confirm({
     title: '⚠️ 지원 현황 초기화 경고',
-    message: '학생들이 제출한 모든 대입 학교장추천 희망서와 서명, 추천 확정 및 포기원 데이터가 영구 삭제됩니다. 계속하시겠습니까?',
+    message: `학생들이 제출한 모든 대입 학교장추천 희망서와 서명, 추천 확정 및 포기원 데이터가 영구 삭제됩니다. 계속하시겠습니까?\n\n※ 삭제 전에 현재 자료를 ${getDefaultArchiveYear()}학년도 보관함에 자동 보관합니다. (스토리지의 서명·스캔 이미지 파일은 보관되지 않습니다)`,
     confirmText: '지원 현황만 초기화',
     level: 'danger',
     dangerNotice: '이 작업은 취소할 수 없습니다. 모든 학급의 학생 신청 목록 및 스토리지 서명/문서 파일이 완전 삭제됩니다.',
@@ -3654,6 +3677,9 @@ async function resetApplicationsOnly() {
 
   resetAppLoading.value = true
   try {
+    // 0. 학년도 보관함에 먼저 보관 (실패하면 예외 → 아무것도 지우지 않고 중단)
+    await archiveBeforeReset(['principal'], '학교장추천 지원의사 현황 초기화')
+
     // 1. Supabase Storage 서명 및 보관 문서 파일 일괄 전면 삭제
     await clearAllApplicationStorage()
 
@@ -3698,7 +3724,7 @@ async function resetAllSystemData() {
   if (!supabase) return
   if (!(await dialog.confirm({
     title: '🚨 시스템 전체 초기화 경고',
-    message: '지원 현황을 포함한 대학 목록, 지역 정원 요강, 정보공시 재학생 설정 및 학생 마스터 DB, 서명 스토리지 파일 등 모든 데이터가 완전히 소멸됩니다. 정말로 공장 초기화를 진행하시겠습니까?',
+    message: `지원 현황을 포함한 대학 목록, 지역 정원 요강, 정보공시 재학생 설정 및 학생 마스터 DB, 서명 스토리지 파일 등 모든 데이터가 완전히 소멸됩니다. 정말로 공장 초기화를 진행하시겠습니까?\n\n※ 삭제 전에 학교장추천·농어촌 자료를 ${getDefaultArchiveYear()}학년도 보관함에 자동 보관합니다. (스토리지의 서명·스캔 이미지 파일은 보관되지 않습니다)`,
     confirmText: '모든 데이터 초기화',
     level: 'danger',
     dangerNotice: '모든 데이터베이스 테이블과 서명 스토리지 파일이 완전히 초기화됩니다. 이 작업은 즉각 반영되며 절대 취소할 수 없습니다.',
@@ -3707,6 +3733,9 @@ async function resetAllSystemData() {
 
   resetAllLoading.value = true
   try {
+    // 0. 학년도 보관함에 먼저 보관 (실패하면 예외 → 아무것도 지우지 않고 중단)
+    await archiveBeforeReset(['principal', 'rural'], '시스템 전체 초기화')
+
     // 1. 모든 Storage 버킷 (signatures, documents, rural_signatures) 파일 전면 삭제
     await clearAllApplicationStorage()
     await clearAllRuralStorage()

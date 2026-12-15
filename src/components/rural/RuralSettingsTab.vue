@@ -216,7 +216,7 @@
               <h4 class="text-sm font-bold text-slate-900 m-0">전형 요강 DB 초기화</h4>
             </div>
             <p class="text-xs text-slate-600 leading-relaxed m-0">
-              구글 시트로 동기화된 2027학년도 농어촌 및 기회균형 모집요강 데이터를 전체 삭제합니다.
+              구글 시트로 동기화된 {{ AY }}학년도 농어촌 및 기회균형 모집요강 데이터를 전체 삭제합니다.
             </p>
           </div>
           <button
@@ -293,10 +293,15 @@
         </button>
       </div>
     </div>
+
+    <!-- 3. 학년도 보관함 (농어촌) -->
+    <YearArchivePanel module="rural" />
   </div>
 </template>
 
 <script setup>
+import { getCurrentAcademicYear } from '../../utils/academicYear.js'
+const AY = getCurrentAcademicYear() // 대입 학년도 (한국시간 3월 1일 자동 전환)
 import { ref, computed } from 'vue';
 import * as XLSX from 'xlsx';
 import {
@@ -318,6 +323,9 @@ import {
   resetAllRuralDBs
 } from '../../api/ruralApi';
 import { dialog } from '../common/dialog';
+import { getDefaultArchiveYear } from '../../api/yearArchiveApi';
+import YearArchivePanel from '../common/YearArchivePanel.vue';
+const archiveNotice = () => `\n\n※ 삭제 전에 현재 농어촌 자료를 ${getDefaultArchiveYear()}학년도 보관함에 자동 보관합니다. 보관에 실패하면 삭제하지 않습니다.`;
 
 const resetting = ref(false);
 const uploading = ref(false);
@@ -453,7 +461,7 @@ async function processUploadedFiles() {
 async function handleResetTracks() {
   const confirmed = await dialog.confirm({
     title: '전형 요강 DB 초기화',
-    message: '동기화된 2027학년도 농어촌 및 기회균형 모집요강 데이터를 전체 삭제하시겠습니까?',
+    message: `동기화된 ${AY}학년도 농어촌 및 기회균형 모집요강 데이터를 전체 삭제하시겠습니까?` + archiveNotice(),
     confirmText: '초기화 실행',
     level: 'danger',
     dangerNotice: '삭제된 모집요강 전형 데이터는 복구할 수 없습니다. 상단 동기화 버튼을 통해 다시 불러와야 합니다.',
@@ -484,7 +492,7 @@ async function handleResetTracks() {
 async function handleResetAcademic() {
   const confirmed = await dialog.confirm({
     title: '학적 및 자격 검증 DB 초기화',
-    message: '학생 주소/학적 엑셀 이력 및 자동/수동 검증 결과를 전체 삭제하고 초기화하시겠습니까?',
+    message: '학생 주소/학적 엑셀 이력 및 자동/수동 검증 결과를 전체 삭제하고 초기화하시겠습니까?' + archiveNotice(),
     confirmText: '초기화 실행',
     level: 'danger',
     dangerNotice: '삭제된 자격 검증 이력 및 수동 승인 사유는 복구할 수 없습니다.',
@@ -515,7 +523,7 @@ async function handleResetAcademic() {
 async function handleResetApplications() {
   const confirmed = await dialog.confirm({
     title: '신청 현황 & 대장 DB 초기화',
-    message: '학생들이 제출한 1~6지망 농어촌 신청서 및 서명 데이터를 전체 삭제하시겠습니까?',
+    message: '학생들이 제출한 1~6지망 농어촌 신청서 및 서명 데이터를 전체 삭제하시겠습니까?' + archiveNotice(),
     confirmText: '초기화 실행',
     level: 'danger',
     dangerNotice: '학생들의 지망 신청서 내역이 전체 삭제되며 복구할 수 없습니다.',
@@ -546,7 +554,7 @@ async function handleResetApplications() {
 async function handleResetAll() {
   const confirmed = await dialog.confirm({
     title: '⚠️ 농어촌 시스템 전체 DB 일괄 초기화',
-    message: '전형 요강, 자격 검증 내역, 학생 신청 현황 등 농어촌 시스템의 모든 데이터베이스를 일괄 초기화하시겠습니까?',
+    message: '전형 요강, 자격 검증 내역, 학생 신청 현황 등 농어촌 시스템의 모든 데이터베이스를 일괄 초기화하시겠습니까?' + archiveNotice(),
     confirmText: '전체 데이터 초기화 실행',
     level: 'danger',
     dangerNotice: '농어촌 전형 관리 시스템의 모든 데이터(요강, 검증이력, 신청대장)가 영구 삭제됩니다.',

@@ -266,6 +266,7 @@
 import { ref, computed, watch, onMounted } from 'vue'
 import { useAuthStore } from '../../../stores/auth'
 import { fetchCounselLogs, saveCounselRecord, deleteCounselRecord, getDistinctTeachers, getDistinctYears } from '../../../api/counselApi.js'
+import { getCurrentAcademicYear } from '../../composables/useStatData.js'
 
 const auth = useAuthStore()
 
@@ -344,12 +345,12 @@ async function handleDeleteLog(log) {
   }
 }
 
-const selectedYear = ref(props.initialYear || '2027')
+const selectedYear = ref(props.initialYear || getCurrentAcademicYear())
 const selectedTeacher = ref(props.initialTeacher || props.currentTeacherName || localStorage.getItem('pcm_teacher_name') || '담임교사')
 const selectedClass = ref('ALL') // 'ALL' | '1' ~ '11' | '졸업생'
 const sortBy = ref('DATE_ASC') // 'DATE_ASC' | 'DATE_DESC' | 'CODE_ASC'
 
-const availableYears = ref(['2027', '2026', '2025'])
+const availableYears = ref([0, 1, 2].map(i => String(Number(getCurrentAcademicYear()) - i)))
 const teacherList = ref([])
 const rawLogs = ref([])
 

@@ -227,6 +227,7 @@ export const MODULE_ROUTE_MAP = {
   rural: '/rural',
   junior_college: '/junior-college',
   exam_intent: '/exam-intent-manage',
+  kcue_result: '/kcue-result-entry',
   principal: '/admin'
 }
 
@@ -239,6 +240,7 @@ export const MODULE_CODE_MAP = {
   rural: 'ru',
   junior_college: 'jc',
   exam_intent: 'ei',
+  kcue_result: 'kr',
   principal: 'pr'
 }
 
@@ -250,6 +252,7 @@ export const CODE_TO_MODULE_MAP = {
   ru: 'rural',
   jc: 'junior_college',
   ei: 'exam_intent',
+  kr: 'kcue_result',
   pr: 'principal'
 }
 
@@ -583,7 +586,7 @@ export function getModuleIdByPath(path) {
   if (cleanPath === '/rollbook') return 'rollbook'
   if (cleanPath === '/rural') return 'rural'
   if (cleanPath === '/junior-college') return 'junior_college'
-  if (cleanPath === '/kcue-result' || cleanPath === '/kcue-result-manage') return 'kcue_result'
+  if (cleanPath === '/kcue-result' || cleanPath === '/kcue-result-manage' || cleanPath === '/kcue-result-entry') return 'kcue_result'
   if (cleanPath === '/exam-intent' || cleanPath === '/exam-intent-manage') return 'exam_intent'
   if (cleanPath === '/admin' || cleanPath === '/teacher' || cleanPath === '/student') return 'principal'
   if (cleanPath.startsWith('/guest/')) {

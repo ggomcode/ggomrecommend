@@ -111,6 +111,11 @@ const routes = [
     meta: { requiresStudent: true },
   },
   {
+    // 학생용 Secret 링크 전용 (앱 로그인 없이 학번 + 전화번호로 서버 본인 확인). 토큰 없이 들어오면 라우터가 차단
+    path: '/kcue-result-entry',
+    component: () => import('../views/KcueResultEntryView.vue'),
+  },
+  {
     path: '/kcue-result-manage',
     component: () => import('../views/KcueResultManageView.vue'),
     meta: { requiresTeacherOrAdmin: true },
@@ -181,6 +186,15 @@ router.beforeEach(async to => {
       return { path: '/login', query: { error: 'secret_closed', module: verifiedModuleId } }
     }
 
+    // 2-1) 학생용 합불 입력 통로: 게스트 세션을 만들지 않고 입력 화면만 연다.
+    //      화면에는 데이터가 없고, 학번 + 전화번호 전체를 서버가 확인한 뒤에만 그 학생의 지원 내역을 내려준다.
+    if (verifiedModuleId === 'kcue_result') {
+      if (isGuestEntryPath || to.path !== '/kcue-result-entry') {
+        return { path: '/kcue-result-entry', query: { sec: token } }
+      }
+      return true
+    }
+
     // 3) 검증 통과: 시크릿 토큰 또는 봉인 설정에 저장된 시트 복호화 키 자동 적용 + 게스트 세션 승인 및 1일 한정 티켓 등록
     if (verifyResult.statPassword) {
       setStatSessionPassword(verifyResult.statPassword)
@@ -198,6 +212,11 @@ router.beforeEach(async to => {
     }
 
     return true
+  }
+
+  // 학생용 합불 입력 통로는 유효한 Secret 토큰으로만 열림 (토큰이 있으면 위에서 이미 통과)
+  if (to.path === '/kcue-result-entry') {
+    return { path: '/login', query: { error: 'secret_invalid', module: 'kcue_result' } }
   }
 
   // 0-1. 활성화된 게스트 세션의 모듈 내부 탭 이동 및 새로고침 검증

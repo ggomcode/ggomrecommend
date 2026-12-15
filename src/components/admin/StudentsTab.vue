@@ -575,6 +575,7 @@ import {
   downloadStudentRosterTemplate,
   resetAllStudentAndGradeData
 } from '../../api/admin.js'
+import { getDefaultArchiveYear } from '../../api/yearArchiveApi.js'
 import { supabase } from '../../utils/supabaseClient.js'
 import HelpBox from '../common/HelpBox.vue'
 import { dialog } from '../common/dialog.js'
@@ -597,7 +598,7 @@ const resetting = ref(false)
 async function handleResetAll() {
   if (!(await dialog.confirm({
     title: '🚨 학생 명단 및 성적 전체 초기화 (Truncate)',
-    message: '등록된 전교생 학적 명단(enrolled_students)과 학기별 내신 성적 데이터가 전체 삭제됩니다. 정말 초기화하시겠습니까?',
+    message: `등록된 전교생 학적 명단(enrolled_students)과 학기별 내신 성적 데이터가 전체 삭제됩니다. 정말 초기화하시겠습니까?\n\n※ 삭제 전에 학교장추천·농어촌 자료(학생 명단 포함)를 ${getDefaultArchiveYear()}학년도 보관함에 자동 보관합니다. 보관에 실패하면 삭제하지 않습니다.`,
     confirmText: '전체 초기화',
     level: 'danger',
     dangerNotice: '이 작업은 복구할 수 없으며, 저장된 모든 학생 명단과 성적이 영구적으로 지워집니다.',

@@ -423,6 +423,7 @@
 </template>
 
 <script setup>
+import { getSeniorSchoolYear } from '../../utils/academicYear.js'
 import { ref, computed, watch, onMounted, nextTick } from 'vue';
 import {
   FileSpreadsheet,
@@ -1127,7 +1128,7 @@ async function executePrintFromModal() {
         seqNo,
         studentPhone: printStudentPhone.value,
         parentPhone: printParentPhone.value,
-        gradYear: isEnrolled ? null : (auth.gradYear || 2026),
+        gradYear: isEnrolled ? null : (auth.gradYear || getSeniorSchoolYear()),
         ruralType: prefRuralType.value === '유형II' ? 'TYPE_2' : 'TYPE_1',
         isWarningAcknowledged: warningAcknowledged.value || prefRuralSelfCheck.value
       },

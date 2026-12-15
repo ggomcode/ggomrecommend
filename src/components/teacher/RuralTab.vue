@@ -697,7 +697,7 @@ async function handleReevaluateAll() {
   }
 }
 
-// 학사 일정(2027-01-06 졸업식) 기준 졸업생 판정
+// 학사 일정(대입 학년도 1월 6일 졸업식) 기준 졸업생 판정
 const isGrad = (s) => isGraduatedStudent(s);
 
 const grade3List = computed(() => studentList.value.filter(s => !isGrad(s)));
