@@ -178,6 +178,20 @@ export async function staffIsAllowed() {
   }
 }
 
+/** 학급 목록: [{ student_type, class_no, grad_year, students }] */
+export async function staffClasses() {
+  return rpc('kcue_staff_classes', {})
+}
+
+/** 한 학급 학생 전원 (재학생: classNo / 졸업생: gradYear) */
+export async function staffListStudents(studentType, classNo, gradYear) {
+  return rpc('kcue_staff_list_students', {
+    p_student_type: studentType,
+    p_class_no: classNo ?? null,
+    p_grad_year: gradYear ?? null
+  })
+}
+
 export async function staffFindStudents(query) {
   return rpc('kcue_staff_find_students', { p_query: String(query || '').trim() })
 }

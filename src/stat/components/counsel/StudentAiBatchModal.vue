@@ -41,13 +41,16 @@
                   :disabled="isProcessing"
                   class="rounded accent-indigo-600"
                 />
-                <span>이미 분석된 학생은 건너뛰기</span>
+                <span title="새 사이클을 시작할 때 적용됩니다. 멈춘 사이클을 이어갈 때는 그 사이클 방식 그대로 진행합니다.">이미 분석된 학생은 건너뛰기</span>
               </label>
             </div>
           </div>
           <div class="text-[11px] text-slate-600 leading-relaxed">
-            ※ Google Gemini 무료 티어 호출 한도(15 RPM)를 안전하게 준수하기 위해 <strong>학생당 약 3.5초 간격으로 순차 진행</strong>됩니다. 
-            완료된 리포트는 Supabase DB에 영구 보존됩니다.
+            ※ Google Gemini 무료 티어 호출 한도(15 RPM)를 안전하게 준수하기 위해 <strong>학생당 약 3.5초 간격으로 순차 진행</strong>됩니다.
+            완료된 리포트는 학생마다 바로 DB에 저장되며, 호출 한도가 다 되면 그 학생에서 멈췄다가 <strong>다음에 누를 때 그 학생부터 이어서</strong> 진행합니다.
+          </div>
+          <div v-if="pendingCycleInfo && !isProcessing" class="text-[11px] font-bold text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
+            ⏸️ 지난번 사이클이 중간에 멈춰 있습니다: {{ pendingCycleInfo.total - pendingCycleInfo.remaining }}/{{ pendingCycleInfo.total }}명 완료 · {{ pendingCycleInfo.firstName }} 학생부터 {{ pendingCycleInfo.remaining }}명 남음
           </div>
         </div>
 
@@ -55,7 +58,7 @@
         <div v-if="hasStarted" class="space-y-2 p-4 rounded-2xl bg-slate-50 border border-slate-200">
           <div class="flex items-center justify-between text-xs">
             <span class="font-bold text-slate-800">
-              {{ isProcessing ? `[진행 중] ${currentStatusText}` : (isComplete ? '🎉 일괄 분석 완료!' : '일시 중단됨') }}
+              {{ isProcessing ? `[진행 중] ${currentStatusText}` : (isComplete ? `🎉 ${currentStatusText || '일괄 분석 완료!'}` : '일시 중단됨') }}
             </span>
             <span class="font-mono font-bold text-indigo-700">
               {{ stats.processed }} / {{ stats.total }} ({{ progressPercent }}%)
@@ -88,6 +91,9 @@
               <span class="text-rose-600 block text-[10px]">실패</span>
               <span class="font-mono">{{ stats.failed }}명</span>
             </div>
+          </div>
+          <div v-if="stopNotice && !isProcessing" class="text-[11px] font-bold text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-1.5 whitespace-pre-line">
+            {{ stopNotice }}
           </div>
         </div>
 
@@ -157,7 +163,7 @@
             class="px-5 py-2.5 rounded-xl text-xs font-bold bg-linear-to-r from-indigo-600 to-blue-600 hover:from-indigo-700 hover:to-blue-700 text-white transition-all cursor-pointer shadow-md border-none flex items-center gap-1.5"
           >
             <span>⚡</span>
-            <span>{{ stats.processed > 0 ? '이어서 일괄 분석' : '일괄 분석 시작' }}</span>
+            <span>{{ pendingCycleInfo ? `이어서 분석 (${pendingCycleInfo.remaining}명 남음)` : '일괄 분석 시작' }}</span>
           </button>
 
           <button
@@ -178,13 +184,18 @@
 
 <script setup>
 import { ref, computed, reactive, watch } from 'vue'
-import { 
-  getGeminiApiKey, 
-  fetchStudentAiCounsel, 
-  saveStudentAiCounsel, 
-  generateStudentIndividualAiCounsel 
+import {
+  getGeminiApiKey,
+  saveStudentAiCounsel,
+  generateStudentIndividualAiCounsel,
+  fetchStudentCounselTimestamps,
+  loadStudentCounselCycle,
+  saveStudentCounselCycle,
+  classifyGeminiFailure,
+  geminiStopReasonText
 } from '../../../api/geminiApi.js'
 import { maskName } from '../../../utils/maskUtils'
+import { dialog } from '../../../components/common/dialog.js'
 
 const props = defineProps({
   isOpen: { type: Boolean, default: false },
@@ -203,6 +214,9 @@ const shouldStop = ref(false)
 const hasStarted = ref(false)
 const isComplete = ref(false)
 const currentStatusText = ref('')
+const stopNotice = ref('')
+// 지난번 중간에 멈춘 사이클 정보 { remaining, total, firstName }
+const pendingCycleInfo = ref(null)
 
 const stats = reactive({
   total: 0,
@@ -239,6 +253,8 @@ watch(() => props.isOpen, (open) => {
         statusText: '대기 중'
       }
     })
+    stopNotice.value = ''
+    refreshPendingCycleInfo()
   }
 })
 
@@ -315,30 +331,62 @@ function buildPayloadForStudent(student) {
   }
 }
 
-async function startBatch() {
-  const apiKey = await getGeminiApiKey()
-  if (!apiKey) {
-    alert('Google Gemini API Key가 등록되지 않았습니다. 관리자 [환경 설정] > [Gemini AI 환경 설정]에서 키를 등록해 주세요.')
-    return
-  }
+/**
+ * 일괄 생성 '사이클' 방식
+ *  - 한 사이클 = 대상 학생 전원을 한 번씩 생성. 학생 한 명 끝날 때마다 바로 저장.
+ *  - 호출 한도 소진·서버 지연·API 키 오류면 그 학생에서 바로 멈춤 → 다음에 누르면 그 학생부터 자동으로 이어감
+ *  - 이어서 진행해 사이클을 완성하면, 1번 학생부터 다시 할지 물어봄
+ *  (사이클 상태에는 시작 시각과 방식만 저장하고, 남은 학생은 각 리포트의 생성 시각으로 계산)
+ */
+function remainingKeysOf(tsMap, cycle) {
+  return studentStatusList.value
+    .filter(st => {
+      if (!tsMap.has(st.key)) return true
+      return cycle.mode === 'all' && tsMap.get(st.key) < cycle.startedAtMs
+    })
+    .map(st => st.key)
+}
 
-  isProcessing.value = true
-  shouldStop.value = false
-  hasStarted.value = true
-  isComplete.value = false
-
-  const list = studentStatusList.value
-  const yr = props.academicYear || '2027'
-
-  for (let i = 0; i < list.length; i++) {
-    if (shouldStop.value) {
-      currentStatusText.value = '일시 중단되었습니다.'
-      break
+async function refreshPendingCycleInfo() {
+  pendingCycleInfo.value = null
+  try {
+    const yr = props.academicYear || '2027'
+    const cycle = await loadStudentCounselCycle(yr, props.classLabel)
+    if (!cycle) return
+    const tsMap = await fetchStudentCounselTimestamps(yr, studentStatusList.value.map(s => s.key))
+    const remaining = remainingKeysOf(tsMap, cycle)
+    if (remaining.length > 0) {
+      const first = studentStatusList.value.find(s => s.key === remaining[0])
+      pendingCycleInfo.value = { remaining: remaining.length, total: studentStatusList.value.length, firstName: first?.name || '' }
     }
+  } catch {}
+}
 
-    const item = list[i]
-    if (item.status === 'SUCCESS' || item.status === 'SKIPPED') {
-      continue
+async function runCycle(apiKey, yr, cycle, remainingKeys) {
+  const list = studentStatusList.value
+  const remainingSet = new Set(remainingKeys)
+
+  for (const st of list) {
+    if (remainingSet.has(st.key)) {
+      st.status = 'PENDING'
+      st.statusText = '대기 중'
+    } else {
+      st.status = 'SKIPPED'
+      st.statusText = cycle.mode === 'missing' ? '기분석 건너뜀' : '이번 사이클 완료'
+    }
+  }
+  stats.total = list.length
+  stats.skipped = list.length - remainingSet.size
+  stats.processed = stats.skipped
+  stats.success = 0
+  stats.failed = 0
+
+  const targets = list.filter(st => remainingSet.has(st.key))
+  for (let i = 0; i < targets.length; i++) {
+    const item = targets[i]
+    if (shouldStop.value) {
+      stopNotice.value = `일시 중단했습니다. 다음에 [이어서 분석]을 누르면 ${item.name} 학생부터 이어서 진행합니다.`
+      return { completed: false }
     }
 
     item.status = 'PROCESSING'
@@ -346,69 +394,127 @@ async function startBatch() {
     currentStatusText.value = `${item.name} (${item.classStr}) 심층 분석 중...`
 
     try {
-      // 1. 이미 분석된 데이터 조회
-      if (skipExisting.value) {
-        const cached = await fetchStudentAiCounsel(yr, item.key)
-        if (cached && cached.report) {
-          item.status = 'SKIPPED'
-          item.statusText = '기분석 건너뜀'
-          stats.skipped++
-          stats.processed++
-          continue
-        }
-      }
-
-      // 2. 비식별화 페이로드 생성
       const payload = buildPayloadForStudent(item.raw)
-
-      // 3. Gemini API 호출
       const res = await generateStudentIndividualAiCounsel(apiKey, yr, payload, (msg) => {
-        if (msg.includes('재시도')) {
-          item.statusText = '1차 자동 재시도 중...'
-        } else if (msg.includes('강등') || msg.includes('낮추어')) {
-          item.statusText = '2차 모델 강등 진행 중...'
-        } else {
-          item.statusText = msg.length > 25 ? msg.substring(0, 23) + '..' : msg
-        }
+        item.statusText = msg.length > 25 ? msg.substring(0, 23) + '..' : msg
       })
+      if (!res.success || !res.data) throw new Error('AI 응답 데이터 구조 오류')
 
-      if (res.success && res.data) {
-        // 4. DB 및 localStorage 저장
-        await saveStudentAiCounsel(yr, item.key, res.data)
-        item.status = 'SUCCESS'
-        item.statusText = '생성 완료'
-        stats.success++
-        stats.processed++
-        emit('student-analyzed', { studentKey: item.key, reportData: res.data })
-      } else {
-        throw new Error('AI 응답 데이터 구조 오류')
-      }
+      // DB 및 localStorage 저장 (교사 메모는 저장 함수가 그대로 유지)
+      await saveStudentAiCounsel(yr, item.key, res.data)
+      item.status = 'SUCCESS'
+      item.statusText = '생성 완료'
+      stats.success++
+      stats.processed++
+      emit('student-analyzed', { studentKey: item.key, reportData: res.data })
 
-      // 5. 15 RPM 한도 준수를 위한 3.5초 안전 대기
-      if (i < list.length - 1 && !shouldStop.value) {
+      // 분당 호출 한도 준수를 위한 3.5초 대기
+      if (i < targets.length - 1 && !shouldStop.value) {
         currentStatusText.value = `${item.name} 완료 (다음 학생 대기 중...)`
         await new Promise(r => setTimeout(r, 3500))
       }
     } catch (err) {
       console.warn(`[BatchAI] ${item.name} 분석 실패:`, err)
+      const kind = classifyGeminiFailure(err)
       item.status = 'FAILED'
-      item.statusText = '실패'
+      if (kind !== 'other') {
+        // 한도 소진 등은 뒤 학생도 똑같이 실패하므로 여기서 멈춤
+        item.statusText = kind === 'quota' ? '중단 (한도 소진)' : kind === 'busy' ? '중단 (서버 지연)' : '중단 (API 키)'
+        stopNotice.value = `${item.name} 학생에서 멈췄습니다. ${geminiStopReasonText(kind)}\n다음에 [이어서 분석]을 누르면 ${item.name} 학생부터 이어서 진행합니다. (이미 끝난 ${stats.success + stats.skipped}명은 그대로 저장되어 있습니다.)`
+        return { completed: false }
+      }
+      // 이 학생만의 문제(응답 형식 오류 등)는 건너뛰고 계속 → 사이클에 남아 다음에 다시 시도
+      item.statusText = '실패 (다음에 재시도)'
       stats.failed++
       stats.processed++
-      // 오류 발생 시 2초 대기 후 다음 학생 계속 진행
       await new Promise(r => setTimeout(r, 2000))
     }
   }
 
-  isProcessing.value = false
-  if (stats.processed >= stats.total && !shouldStop.value) {
-    isComplete.value = true
-    currentStatusText.value = `전체 ${stats.total}명 분석 완료 (신규 ${stats.success}명, 건너뜀 ${stats.skipped}명)`
-    emit('batch-complete', {
-      successCount: stats.success,
-      skippedCount: stats.skipped,
-      failCount: stats.failed
-    })
+  if (stats.failed > 0) {
+    stopNotice.value = `실패한 ${stats.failed}명은 사이클에 남아 있습니다. 다음에 [이어서 분석]을 누르면 이 학생들만 다시 시도합니다.`
+    return { completed: false }
+  }
+  return { completed: true }
+}
+
+async function startBatch() {
+  const apiKey = await getGeminiApiKey()
+  if (!apiKey) {
+    alert('Google Gemini API Key가 등록되지 않았습니다. 관리자 [환경 설정] > [Gemini AI 환경 설정]에서 키를 등록해 주세요.')
+    return
+  }
+
+  const yr = props.academicYear || '2027'
+  const scope = props.classLabel
+  const allKeys = studentStatusList.value.map(s => s.key)
+
+  isProcessing.value = true
+  shouldStop.value = false
+  hasStarted.value = true
+  isComplete.value = false
+  stopNotice.value = ''
+  currentStatusText.value = '학생별 분석 기록 확인 중...'
+
+  try {
+    const tsMap = await fetchStudentCounselTimestamps(yr, allKeys)
+    let cycle = await loadStudentCounselCycle(yr, scope)
+    let remaining = cycle ? remainingKeysOf(tsMap, cycle) : []
+    // 지난 사이클이 중간에 멈춘 상태면 묻지 않고 이어서
+    const resumedWithPriorDone = !!cycle && remaining.length > 0 && remaining.length < allKeys.length
+
+    if (!cycle || remaining.length === 0) {
+      cycle = { startedAtMs: Date.now(), mode: skipExisting.value ? 'missing' : 'all' }
+      remaining = remainingKeysOf(tsMap, cycle)
+      if (remaining.length === 0) {
+        currentStatusText.value = '모든 학생이 이미 분석되어 있습니다. 전체를 새로 만들려면 [이미 분석된 학생은 건너뛰기] 체크를 해제하세요.'
+        isComplete.value = true
+        return
+      }
+      await saveStudentCounselCycle(yr, scope, cycle)
+    } else {
+      const first = studentStatusList.value.find(s => s.key === remaining[0])
+      currentStatusText.value = `지난번 멈춘 ${first?.name || ''} 학생부터 이어서 진행합니다 (${remaining.length}명 남음)...`
+    }
+
+    let result = await runCycle(apiKey, yr, cycle, remaining)
+
+    if (result.completed) {
+      await saveStudentCounselCycle(yr, scope, null)
+      if (resumedWithPriorDone) {
+        const again = await dialog.confirm({
+          title: '✨ 1사이클 완성',
+          message: `지난번 멈춘 지점부터 이어서 진행해 ${props.classLabel} ${allKeys.length}명의 AI 상담 리포트가 모두 채워졌습니다.\n\n호출 한도가 남아 있다면 1번 학생부터 다시 진행해 전원을 최신 내용으로 새로 만들까요?\n(중간에 한도가 다 되면 거기서 멈추고, 다음에 누를 때 그 학생부터 이어집니다. 기존 리포트는 새로 만들어질 때까지 그대로 유지됩니다.)`,
+          confirmText: '1번 학생부터 다시',
+          cancelText: '여기서 마치기'
+        })
+        if (again) {
+          cycle = { startedAtMs: Date.now(), mode: 'all' }
+          await saveStudentCounselCycle(yr, scope, cycle)
+          result = await runCycle(apiKey, yr, cycle, allKeys)
+          if (result.completed) await saveStudentCounselCycle(yr, scope, null)
+        }
+      }
+    }
+
+    if (result.completed) {
+      isComplete.value = true
+      currentStatusText.value = `전체 ${stats.total}명 사이클 완료 (이번 생성 ${stats.success}명, 이전 완료·건너뜀 ${stats.skipped}명)`
+      emit('batch-complete', {
+        successCount: stats.success,
+        skippedCount: stats.skipped,
+        failCount: stats.failed
+      })
+    } else {
+      currentStatusText.value = '중단됨 — 다음에 이어서 진행할 수 있습니다.'
+    }
+  } catch (err) {
+    console.error('[BatchAI] 일괄 분석 오류:', err)
+    stopNotice.value = err?.message || '일괄 분석 중 오류가 발생했습니다.'
+  } finally {
+    isProcessing.value = false
+    await refreshPendingCycleInfo()
   }
 }
 </script>
+

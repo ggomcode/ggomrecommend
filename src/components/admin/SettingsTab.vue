@@ -844,9 +844,9 @@
             <span>✨ 대입통계시스템 전체 AI 심층 분석 일괄 생성·갱신</span>
           </h2>
           <div class="flex items-center gap-2">
-            <span v-if="comprehensiveAiReportState?.analyzedAt && aiIncompleteSectionLabels.length > 0" class="text-[11px] font-bold text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 px-2.5 py-0.5 rounded-full border border-amber-200 dark:border-amber-800 flex items-center gap-1" :title="'미완료: ' + aiIncompleteSectionLabels.join(', ')">
-              <span>⚠️</span>
-              <span>일부 완료 {{ COMPREHENSIVE_AI_SECTIONS.length - aiIncompleteSectionLabels.length }}/{{ COMPREHENSIVE_AI_SECTIONS.length }} ({{ comprehensiveAiReportState.analyzedAt }} 갱신)</span>
+            <span v-if="comprehensiveAiReportState?.analyzedAt && aiIncompleteSectionLabels.length > 0" class="text-[11px] font-bold text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 px-2.5 py-0.5 rounded-full border border-amber-200 dark:border-amber-800 flex items-center gap-1" :title="'이번 사이클 남은 주제: ' + aiIncompleteSectionLabels.join(', ') + ' (버튼을 누르면 이어서 진행)'">
+              <span>⏸️</span>
+              <span>사이클 진행 중 {{ COMPREHENSIVE_AI_SECTIONS.length - aiIncompleteSectionLabels.length }}/{{ COMPREHENSIVE_AI_SECTIONS.length }} · {{ aiIncompleteSectionLabels[0] }}부터 이어서 ({{ comprehensiveAiReportState.analyzedAt }} 갱신)</span>
             </span>
             <span v-else-if="comprehensiveAiReportState?.analyzedAt" class="text-[11px] font-bold text-purple-700 dark:text-purple-300 bg-purple-50 dark:bg-purple-950/40 px-2.5 py-0.5 rounded-full border border-purple-200 dark:border-purple-800 flex items-center gap-1">
               <span>✨</span>
@@ -891,7 +891,7 @@
               >
                 <span v-if="isGeneratingAllAi" class="animate-spin text-sm">🔄</span>
                 <span v-else>✨</span>
-                <span>{{ isGeneratingAllAi ? (allAiProgressMessage || '전체 통계 AI 심층 분석 중… (6개 주제를 하나씩 생성·저장)') : (comprehensiveAiReportState ? '✨ 전체 대입통계 AI 분석 재갱신' : '✨ 전체 대입통계 AI 심층 분석 실행 및 DB 저장') }}</span>
+                <span>{{ isGeneratingAllAi ? (allAiProgressMessage || '전체 통계 AI 심층 분석 중… (6개 주제를 하나씩 생성·저장)') : (aiIncompleteSectionLabels.length > 0 ? `▶ ${aiIncompleteSectionLabels[0]}부터 이어서 진행` : (comprehensiveAiReportState ? '✨ 전체 대입통계 AI 분석 재갱신' : '✨ 전체 대입통계 AI 심층 분석 실행 및 DB 저장')) }}</span>
               </button>
             </div>
           </div>
@@ -3456,43 +3456,71 @@ async function handleGenerateAllStatAiReport() {
     return
   }
 
-  // 지난번에 일부 주제만 실패했다면: 실패한 주제만 이어서 할지 선택
-  const existing = await fetchComprehensiveAiReport(aiTargetAcademicYear.value).catch(() => null)
-  let onlySections = null
-  const pending = (existing?.incompleteSections || []).filter(id => COMPREHENSIVE_AI_SECTIONS.some(s => s.id === id))
-  if (existing?.sectionMeta && pending.length > 0 && pending.length < COMPREHENSIVE_AI_SECTIONS.length) {
-    const names = pending.map(id => COMPREHENSIVE_AI_SECTIONS.find(s => s.id === id).label).join(', ')
-    const onlyPending = await dialog.confirm({
-      title: '미완료 주제 이어서 생성',
-      message: `지난번에 다음 주제가 생성되지 않았습니다.\n\n${names}\n\n이 주제만 이어서 생성할까요?\n('전체 다시'를 누르면 6개 주제를 모두 새로 생성합니다.)`,
-      confirmText: '미완료만 이어서',
-      cancelText: '전체 다시'
-    })
-    if (onlyPending) onlySections = pending
+  const yr = aiTargetAcademicYear.value
+  const labelOf = (id) => COMPREHENSIVE_AI_SECTIONS.find(s => s.id === id)?.label || id
+  const numOf = (id) => COMPREHENSIVE_AI_SECTIONS.findIndex(s => s.id === id) + 1
+  const total = COMPREHENSIVE_AI_SECTIONS.length
+
+  // 지난 사이클이 중간에 멈췄다면(예: 4번에서 한도 소진) 묻지 않고 그 주제부터 이어서 진행
+  const existing = await fetchComprehensiveAiReport(yr).catch(() => null)
+  const pending = existing?.sectionMeta
+    ? (existing.incompleteSections || []).filter(id => COMPREHENSIVE_AI_SECTIONS.some(s => s.id === id))
+    : []
+  const isResume = pending.length > 0 && pending.length < total
+
+  const stopReasonText = (f) => {
+    if (f.kind === 'quota') return 'Gemini 호출 한도를 모두 사용했습니다. 한도는 보통 매일 한국시간 오후 4~5시쯤 회복됩니다.'
+    if (f.kind === 'busy') return 'Google 서버가 바쁘거나 응답이 늦습니다. 몇 분 뒤 다시 시도해 주세요.'
+    if (f.kind === 'key') return 'API Key에 문제가 있습니다. 위 카드에서 API Key를 확인해 주세요.'
+    return '아래 오류 내용을 확인해 주세요.'
   }
 
   isGeneratingAllAi.value = true
-  allAiProgressMessage.value = ''
+  allAiProgressMessage.value = isResume ? `${numOf(pending[0])}번 ${labelOf(pending[0])}부터 이어서 진행합니다...` : ''
   try {
-    const payload = await compileComprehensiveStatPayload(aiTargetAcademicYear.value)
-    const res = await generateComprehensiveAiStatReport(key, aiTargetAcademicYear.value, payload, (msg) => {
-      allAiProgressMessage.value = msg
-    }, { onlySections, existingReport: existing })
-    // 주제별 저장은 생성 함수 안에서 끝날 때마다 이미 완료됨
-    comprehensiveAiReportState.value = res.report
-    await loadComprehensiveAiReport(aiTargetAcademicYear.value, true)
+    const payload = await compileComprehensiveStatPayload(yr)
+    const runOnce = (onlySections, existingReport) => generateComprehensiveAiStatReport(
+      key, yr, payload, (msg) => { allAiProgressMessage.value = msg }, { onlySections, existingReport }
+    )
 
-    const doneNames = res.done.map(id => COMPREHENSIVE_AI_SECTIONS.find(s => s.id === id).label).join(', ')
-    if (res.failed.length === 0) {
+    let res = await runOnce(isResume ? pending : null, existing)
+    let ranFull = !isResume
+    comprehensiveAiReportState.value = res.report
+
+    // 이어서 진행해 한 사이클을 완성했으면: 한도가 남아 있을 수 있으니 1번부터 다시 할지 묻기
+    if (res.cycleComplete && isResume) {
+      await loadComprehensiveAiReport(yr, true)
+      const again = await dialog.confirm({
+        title: '✨ 1사이클 완성',
+        message: `중단됐던 ${numOf(pending[0])}번 ${labelOf(pending[0])}부터 ${total}번까지 이어서 생성해 ${total}개 주제가 모두 채워졌습니다.\n\n호출 한도가 남아 있다면 1번(종합 총평)부터 다시 진행해 전체를 최신 내용으로 새로 만들까요?\n(중간에 한도가 다 되면 거기서 멈추고, 다음에 누를 때 그 주제부터 이어집니다. 기존 내용은 새로 만들어질 때까지 그대로 유지됩니다.)`,
+        confirmText: '1번부터 다시 진행',
+        cancelText: '여기서 마치기'
+      })
+      if (again) {
+        ranFull = true
+        allAiProgressMessage.value = '1번 종합 총평부터 다시 진행합니다...'
+        res = await runOnce(null, res.report)
+        comprehensiveAiReportState.value = res.report
+      } else {
+        return
+      }
+    }
+
+    await loadComprehensiveAiReport(yr, true)
+
+    if (res.cycleComplete) {
       await dialog.alert({
         title: '✨ 대입통계 전체 AI 심층 분석 완료',
-        message: `${aiTargetAcademicYear.value}학년도 AI 심층 분석이 주제별로 생성되어 DB에 저장되었습니다.\n\n완료: ${doneNames}\n\n'대입 통계 시스템'의 각 탭(대학 그룹별 분석, 성적대별 경향, 학년별 성적비교, 학부모 상담 등)에 바로 반영됩니다.`
+        message: `${yr}학년도 AI 심층 분석 ${ranFull ? `${total}개 주제가 모두` : '남은 주제가'} 생성되어 DB에 저장되었습니다.\n\n'대입 통계 시스템'의 각 탭(대학 그룹별 분석, 성적대별 경향, 학년별 성적비교, 학부모 상담 등)에 바로 반영됩니다.`
       })
     } else {
-      const failLines = res.failed.map(f => `· ${f.label}: ${f.message}`).join('\n')
+      const f = res.failure
+      const doneText = res.done.length > 0
+        ? `이번에 완료·저장된 주제: ${res.done.map(id => `${numOf(id)}번 ${labelOf(id)}`).join(', ')}\n\n`
+        : ''
       await dialog.alert({
-        title: 'AI 심층 분석 일부 완료',
-        message: `완료되어 저장된 주제: ${doneNames}\n\n생성하지 못한 주제 (기존 내용 또는 자동 진단 문구가 그대로 표시됨):\n${failLines}\n\n잠시 뒤 버튼을 다시 누르면 실패한 주제만 이어서 생성할 수 있습니다.`,
+        title: `AI 심층 분석 중단 (${numOf(f.id)}번 ${f.label}에서 멈춤)`,
+        message: `${doneText}${stopReasonText(f)}\n\n다음에 이 버튼을 누르면 ${numOf(f.id)}번 ${f.label}부터 ${total}번까지 자동으로 이어서 진행합니다. 아직 생성되지 않은 주제는 기존 내용 또는 자동 진단 문구가 그대로 표시됩니다.\n\n[오류 내용]\n${f.message}`,
         level: 'error'
       })
     }

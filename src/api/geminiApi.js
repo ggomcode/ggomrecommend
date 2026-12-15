@@ -774,11 +774,32 @@ export async function callGeminiGenerateContent(key, initialModel, requestBody, 
     advice = '사용 가능한 모델 목록을 가져오지 못해 기본 모델 이름으로 시도했습니다. 관리자 환경설정에서 [모델선택]을 눌러 실제 모델로 바꾼 뒤 다시 시도해 주세요.'
   }
 
-  throw new Error(
+  const finalErr = new Error(
     `${title}\n` +
     `시도한 모델 ${lastByModel.size}개가 모두 실패했습니다.\n${detail}\n\n` +
     `📌 해결 방법 안내:\n${advice}`
   )
+  finalErr.failureKinds = [...kinds] // 호출한 쪽에서 '한도 소진' 등을 구분할 때 사용
+  throw finalErr
+}
+
+/**
+ * callGeminiGenerateContent 가 던진 오류의 종류
+ *  quota: 호출 한도 소진 / busy: 서버 지연·과부하 / key: API 키 오류 / other: 그 밖(응답 형식 오류 등)
+ */
+export function classifyGeminiFailure(err) {
+  const kinds = err?.failureKinds || []
+  if (kinds.length > 0 && kinds.every(k => k === 'ratelimit')) return 'quota'
+  if (kinds.length > 0 && kinds.every(k => k === 'timeout' || k === 'overload')) return 'busy'
+  if (/API_KEY_INVALID|API Key가 (올바르지|유효하지)|API key not valid/i.test(err?.message || '')) return 'key'
+  return 'other'
+}
+
+export function geminiStopReasonText(kind) {
+  if (kind === 'quota') return 'Gemini 호출 한도를 모두 사용했습니다. 한도는 보통 매일 한국시간 오후 4~5시쯤 회복됩니다.'
+  if (kind === 'busy') return 'Google 서버가 바쁘거나 응답이 늦습니다. 몇 분 뒤 다시 시도해 주세요.'
+  if (kind === 'key') return 'API Key에 문제가 있습니다. 관리자 환경설정에서 API Key를 확인해 주세요.'
+  return '오류 내용을 확인해 주세요.'
 }
 
 /**
@@ -1168,8 +1189,10 @@ function pickSectionSpec(id, payload) {
 /**
  * @param options.onlySections  이 주제들만 생성 (없으면 전체)
  * @param options.existingReport 지금 저장된 리포트 (나머지 주제는 그대로 유지)
- * @returns { report, done: [id], failed: [{ id, label, message }] }
- *   주제 하나가 끝날 때마다 saveComprehensiveAiReport 로 바로 저장합니다.
+ * @returns { success, report, done: [id], failure: { id, label, message, kind } | null, remaining: [id], cycleComplete }
+ *   주제 하나가 끝날 때마다 saveComprehensiveAiReport 로 바로 저장하고, 남은 주제를 report.incompleteSections 에 순서대로 기록합니다.
+ *   한 주제라도 실패하면 거기서 멈추고, 다음 실행 때 그 주제부터 이어서 진행합니다.
+ *   (kind: quota 한도 소진 / busy 서버 지연·과부하 / key API 키 오류 / other 기타)
  */
 export async function generateComprehensiveAiStatReport(apiKey, academicYear, statsPayload, onProgress = null, options = {}) {
   const key = apiKey || await getGeminiApiKey()
@@ -1199,18 +1222,12 @@ export async function generateComprehensiveAiStatReport(apiKey, academicYear, st
   })
 
   const done = []
-  const failed = []
-  let fatalError = null
+  let failure = null // { id, label, message, kind }
 
   for (let i = 0; i < runIds.length; i++) {
     const id = runIds[i]
     const label = COMPREHENSIVE_AI_SECTIONS.find(s => s.id === id).label
-    const step = `[${i + 1}/${runIds.length}] ${label}`
-
-    if (fatalError) {
-      failed.push({ id, label, message: '앞 단계의 API Key 오류로 건너뜀' })
-      continue
-    }
+    const step = `[${allIds.indexOf(id) + 1}/${allIds.length}] ${label}`
 
     const spec = pickSectionSpec(id, statsPayload)
     const contextSummary = id !== 'summary' && report.overallSummary
@@ -1250,36 +1267,35 @@ ${JSON.stringify(spec.data)}
       report.sectionMeta[id] = { at, model: usedModel || targetModel }
       report.analyzedAt = at
       report.model = usedModel || targetModel
-      report.incompleteSections = allIds.filter(sid => !report.sectionMeta[sid])
+      // 이번 사이클에서 아직 남은 주제 (순서 유지) → 중간에 멈춰도 다음 실행 때 여기서부터 이어감
+      report.incompleteSections = runIds.slice(i + 1)
       onProgress?.(`${step} 저장 중...`)
       await saveComprehensiveAiReport(yr, report)
       done.push(id)
     } catch (err) {
-      const message = err?.message || String(err)
-      failed.push({ id, label, message })
-      if (/API_KEY_INVALID|API Key가 (올바르지|유효하지)|API key not valid/i.test(message)) {
-        fatalError = err
-      }
+      // 한 주제라도 실패하면 그 자리에서 멈춤 (한도 소진·과부하 때 뒤 주제까지 헛되이 시도하지 않음)
+      failure = { id, label, message: err?.message || String(err), kind: classifyGeminiFailure(err) }
+      break
     }
 
     // 다음 주제 전에 잠깐 쉬어 호출 한도·과부하 완화
-    if (i < runIds.length - 1 && !fatalError) {
+    if (i < runIds.length - 1) {
       await new Promise(r => setTimeout(r, 2000))
     }
   }
 
-  // 이번에 실패한 주제는 '이어서 생성' 대상으로 기록 (성공 주제가 하나라도 있으면 이미 저장됨)
-  report.incompleteSections = allIds.filter(sid => !report.sectionMeta[sid] || failed.some(f => f.id === sid))
-  if (done.length > 0 && failed.length > 0) {
-    try { await saveComprehensiveAiReport(yr, report) } catch {}
-  }
+  const remaining = failure ? runIds.slice(runIds.indexOf(failure.id)) : []
+  report.incompleteSections = remaining
 
-  if (done.length === 0) {
-    const detail = failed.map(f => `· ${f.label}: ${f.message}`).join('\n')
-    throw new Error(`AI 심층 분석을 하나도 생성하지 못했습니다.\n\n${detail}`)
+  return {
+    success: !failure,
+    report,
+    done,
+    failure,
+    remaining,
+    // 이번 실행으로 6개 주제 한 사이클이 모두 채워졌는지
+    cycleComplete: !failure
   }
-
-  return { success: true, report, done, failed }
 }
 
 /**
@@ -1330,6 +1346,14 @@ export async function saveStudentAiCounsel(academicYear, studentKey, reportData)
   if (!studentKey) return false
   const yr = String(academicYear || '2027')
   const storageKey = `${STUDENT_COUNSEL_PREFIX}${yr}_${studentKey}`
+
+  // AI 리포트를 새로 만들어 저장할 때 교사 상담 메모가 지워지지 않도록 기존 메모를 이어 붙임
+  if (reportData && !('teacherMemo' in reportData)) {
+    const prev = await fetchStudentAiCounsel(yr, studentKey).catch(() => null)
+    if (prev?.teacherMemo) {
+      reportData = { ...reportData, teacherMemo: prev.teacherMemo, memoUpdatedAt: prev.memoUpdatedAt }
+    }
+  }
   const jsonStr = JSON.stringify(reportData)
 
   // 1. 로컬 스토리지에 무조건 먼저 안전 저장 (DB/네트워크 오류 시에도 생성된 결과 보존)
@@ -1469,8 +1493,103 @@ ${JSON.stringify(anonymizedPayload, null, 2)}
     data: {
       academicYear: yr,
       analyzedAt: nowStr,
+      generatedAtMs: Date.now(), // 일괄 생성 사이클에서 '이번 사이클에 만들어졌는지' 판단용
       model: usedModel || targetModel,
       report: parsed
+    }
+  }
+}
+
+/**
+ * 12-1. 학생들의 AI 상담 리포트 생성 시각 한꺼번에 조회 (일괄 생성 사이클 판단용)
+ * @returns Map(studentKey → generatedAtMs) — 리포트가 있으나 시각 기록이 없으면 0, 리포트가 없으면 키 없음
+ */
+export async function fetchStudentCounselTimestamps(academicYear, studentKeys) {
+  const yr = String(academicYear || '2027')
+  const map = new Map()
+  const keys = (studentKeys || []).filter(Boolean)
+  const toConfigKey = (k) => `${STUDENT_COUNSEL_PREFIX}${yr}_${k}`
+  const readTs = (jsonStr) => {
+    try {
+      const v = JSON.parse(jsonStr)
+      if (!v || !v.report) return undefined
+      return Number(v.generatedAtMs) || 0
+    } catch { return undefined }
+  }
+
+  if (supabase && keys.length > 0) {
+    const byConfigKey = new Map(keys.map(k => [toConfigKey(k), k]))
+    const cfgKeys = [...byConfigKey.keys()]
+    for (let i = 0; i < cfgKeys.length; i += 100) {
+      try {
+        const { data, error } = await supabase
+          .from('config')
+          .select('key, value')
+          .in('key', cfgKeys.slice(i, i + 100))
+        if (error) throw error
+        for (const row of data || []) {
+          const ts = readTs(row.value)
+          if (ts !== undefined) map.set(byConfigKey.get(row.key), ts)
+        }
+      } catch (e) {
+        console.warn('[geminiApi] 학생 AI 상담 리포트 일괄 조회 실패:', e)
+      }
+    }
+  }
+
+  // DB에 없으면 이 PC의 백업본 확인
+  for (const k of keys) {
+    if (map.has(k)) continue
+    try {
+      const localVal = localStorage.getItem(`pcm_${toConfigKey(k)}`)
+      const ts = localVal ? readTs(localVal) : undefined
+      if (ts !== undefined) map.set(k, ts)
+    } catch {}
+  }
+  return map
+}
+
+/**
+ * 12-2. 학생 AI 상담 일괄 생성 '사이클' 상태 (학급 단위)
+ *  { startedAtMs, mode: 'all' | 'missing' } — 학생 명단은 저장하지 않고, 각 리포트의 생성 시각과 비교해 남은 학생을 계산
+ */
+const COUNSEL_CYCLE_PREFIX = 'ai_counsel_cycle_'
+
+function counselCycleKey(academicYear, scopeId) {
+  return `${COUNSEL_CYCLE_PREFIX}${String(academicYear || '2027')}_${String(scopeId || 'ALL').replace(/[^0-9A-Za-z가-힣_-]/g, '')}`
+}
+
+export async function loadStudentCounselCycle(academicYear, scopeId) {
+  const key = counselCycleKey(academicYear, scopeId)
+  if (supabase) {
+    try {
+      const { data, error } = await supabase.from('config').select('value').eq('key', key).maybeSingle()
+      if (!error && data) {
+        const v = data.value ? JSON.parse(data.value) : null
+        return v && v.startedAtMs ? v : null
+      }
+    } catch (e) {
+      console.warn('[geminiApi] 상담 일괄 생성 사이클 조회 실패:', e)
+    }
+  }
+  try {
+    const v = JSON.parse(localStorage.getItem(`pcm_${key}`) || 'null')
+    return v && v.startedAtMs ? v : null
+  } catch { return null }
+}
+
+export async function saveStudentCounselCycle(academicYear, scopeId, cycle) {
+  const key = counselCycleKey(academicYear, scopeId)
+  const jsonStr = cycle ? JSON.stringify(cycle) : ''
+  try {
+    if (cycle) localStorage.setItem(`pcm_${key}`, jsonStr)
+    else localStorage.removeItem(`pcm_${key}`)
+  } catch {}
+  if (supabase) {
+    try {
+      await supabase.from('config').upsert({ key, value: jsonStr }, { onConflict: 'key' })
+    } catch (e) {
+      console.warn('[geminiApi] 상담 일괄 생성 사이클 저장 실패:', e)
     }
   }
 }

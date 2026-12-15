@@ -106,39 +106,29 @@
         >연결 저장</button>
       </div>
 
-      <!-- 1단계 -->
-      <div>
-        <p class="text-xs font-bold text-slate-700 mb-1.5">1단계 결과 <span class="font-normal text-slate-400">(단계별 전형만)</span></p>
-        <div class="grid grid-cols-3 gap-1.5">
+      <!-- 1단계 (단계별 전형으로 판단된 경우만) -->
+      <div v-if="showStage1">
+        <p class="text-xs font-bold text-slate-700 mb-1.5">1단계 결과</p>
+        <div class="grid grid-cols-2 gap-1.5">
           <button v-for="o in stage1Choices" :key="o.v" type="button" @click="setStage1(o.v)" :class="choiceClass(form.stage1 === o.v)">{{ o.t }}</button>
         </div>
       </div>
+      <button
+        v-else
+        type="button"
+        @click="stage1Manual = true"
+        class="text-[11px] text-slate-400 underline bg-transparent border-none p-0 cursor-pointer"
+      >1단계가 있는 전형이면 눌러서 1단계 결과 입력</button>
 
-      <!-- 최종 -->
-      <div>
-        <p class="text-xs font-bold text-slate-700 mb-1.5">최종 결과</p>
+      <!-- 최초 발표: 최초 합격 / 예비 합격 (1단계 불합격이면 숨김) -->
+      <div v-if="form.stage1 !== '불합격'">
+        <p class="text-xs font-bold text-slate-700 mb-1.5">최초 발표 <span class="font-normal text-slate-400">(해당될 때만 선택)</span></p>
         <div class="grid grid-cols-2 gap-1.5">
-          <button v-for="o in finalChoices" :key="o.v" type="button" @click="setFinal(o.v)" :class="choiceClass(form.final === o.v)">{{ o.t }}</button>
-        </div>
-      </div>
-
-      <!-- 불합격 사유 -->
-      <div v-if="form.final === '불합격'">
-        <p class="text-xs font-bold text-slate-700 mb-1.5">불합격 사유</p>
-        <div class="grid grid-cols-3 gap-1.5">
-          <button v-for="o in failChoices" :key="o.v" type="button" @click="form.fail_reason = o.v" :class="choiceClass(form.fail_reason === o.v)">{{ o.t }}</button>
-        </div>
-      </div>
-
-      <!-- 최초 후보순위 -->
-      <div v-if="showWait">
-        <p class="text-xs font-bold text-slate-700 mb-1.5">최초 후보(예비) 순위</p>
-        <div class="grid grid-cols-2 gap-1.5">
-          <button type="button" @click="setWait('후보순위없음')" :class="choiceClass(form.wait_type === '후보순위없음')">후보순위 없음</button>
-          <button type="button" @click="setWait('직접입력')" :class="choiceClass(form.wait_type === '직접입력')">예비 번호 있음</button>
+          <button type="button" @click="setInitial('first')" :class="choiceClass(initial === 'first')">최초 합격</button>
+          <button type="button" @click="setInitial('wait')" :class="choiceClass(initial === 'wait')">예비 합격</button>
         </div>
         <input
-          v-if="form.wait_type === '직접입력'"
+          v-if="initial === 'wait'"
           v-model="form.wait_rank"
           type="text"
           inputmode="numeric"
@@ -148,8 +138,34 @@
         />
       </div>
 
+      <!-- 최종 결과 -->
+      <div>
+        <p class="text-xs font-bold text-slate-700 mb-1.5">최종 결과</p>
+        <div class="grid grid-cols-3 gap-1.5">
+          <button
+            v-for="o in finalUiChoices"
+            :key="o.v"
+            type="button"
+            :disabled="finalLocked && finalUi !== o.v"
+            @click="setFinalUi(o.v)"
+            :class="[choiceClass(finalUi === o.v), finalLocked && finalUi !== o.v ? 'opacity-40 cursor-not-allowed' : '']"
+          >{{ o.t }}</button>
+        </div>
+        <p v-if="initial === 'first'" class="text-[11px] text-indigo-600 mt-1.5 m-0">최초 합격이므로 최종 결과는 '합격'으로 고정됩니다.</p>
+        <p v-else-if="form.stage1 === '불합격'" class="text-[11px] text-rose-600 mt-1.5 m-0">1단계 불합격이므로 최종 결과는 '불합격'으로 고정됩니다.</p>
+        <p v-else-if="initial === 'wait' && finalUi === '합격'" class="text-[11px] text-slate-500 mt-1.5 m-0">예비 번호로 합격 → 충원(추가) 합격으로 저장됩니다.</p>
+      </div>
+
+      <!-- 불합격 사유 (1단계 불합격이 아닌 불합격) -->
+      <div v-if="finalUi === '불합격' && form.stage1 !== '불합격'">
+        <p class="text-xs font-bold text-slate-700 mb-1.5">불합격 사유</p>
+        <div class="grid grid-cols-2 gap-1.5">
+          <button v-for="o in failChoices" :key="o.v" type="button" @click="form.fail_reason = o.v" :class="choiceClass(form.fail_reason === o.v)">{{ o.t }}</button>
+        </div>
+      </div>
+
       <!-- 등록 -->
-      <div v-if="form.final === '합격' || form.final === '충원합격'">
+      <div v-if="finalUi === '합격'">
         <p class="text-xs font-bold text-slate-700 mb-1.5">등록 여부</p>
         <div class="grid grid-cols-2 gap-1.5">
           <button type="button" @click="form.register = 'Y'" :class="choiceClass(form.register === 'Y')">등록함</button>
@@ -259,24 +275,50 @@ watch(
   { immediate: true }
 )
 
+/*
+ * 화면 ↔ 원본 시트('YYYY수시') 열 값 대응
+ *  1단계        : 합격 / 불합격                       (단계별 전형만)
+ *  최종단계      : 최초 합격 → '합격' / 예비 합격 후 합격 → '충원합격' / '불합격' / 발표 전 → ''
+ *  불합격사유    : 1단계 불합격 → '1단계 불합격' / '불합격' / '미응시'
+ *  최초후보순위  : 예비 번호 있음 → '직접입력' + 번호(Z열) / 예비 없이 불합격 → '후보순위없음' / 합격·발표 전 → ''
+ *  등록여부      : 'Y' / ''
+ */
 const stage1Choices = [
   { v: '합격', t: '합격' },
-  { v: '불합격', t: '불합격' },
-  { v: '', t: '해당 없음' }
+  { v: '불합격', t: '불합격' }
 ]
-const finalChoices = [
-  { v: '합격', t: '최초 합격' },
-  { v: '충원합격', t: '충원(추가) 합격' },
-  { v: '불합격', t: '불합격' },
-  { v: '', t: '발표 전' }
+const finalUiChoices = [
+  { v: '', t: '발표 전' },
+  { v: '합격', t: '합격' },
+  { v: '불합격', t: '불합격' }
 ]
 const failChoices = [
   { v: '불합격', t: '불합격' },
-  { v: '1단계 불합격', t: '1단계 불합격' },
   { v: '미응시', t: '미응시' }
 ]
 
-const showWait = computed(() => form.value.final === '충원합격' || (form.value.final === '불합격' && form.value.fail_reason === '불합격'))
+// 1단계 표시: 서버가 단계별 전형으로 판단했거나, 이미 값이 있거나, 직접 열었을 때
+// (서버 SQL 적용 전이라 has_stage1 이 아예 없으면 예전처럼 항상 표시)
+const stage1Manual = ref(false)
+const showStage1 = computed(() => {
+  const a = current.value
+  if (!a) return false
+  return a.has_stage1 === undefined || !!a.has_stage1 || form.value.stage1 !== '' || stage1Manual.value
+})
+
+// 최초 발표: 'first' 최초 합격 / 'wait' 예비 합격 / '' 선택 안 함
+const initial = ref('')
+// 최종 결과 (화면): '' 발표 전 / '합격' / '불합격'
+const finalUi = ref('')
+const finalLocked = computed(() => initial.value === 'first' || form.value.stage1 === '불합격')
+
+function deriveUiFromForm() {
+  const v = form.value
+  initial.value = v.final === '합격' ? 'first'
+    : (v.wait_type === '직접입력' || v.final === '충원합격') ? 'wait' : ''
+  finalUi.value = (v.final === '합격' || v.final === '충원합격') ? '합격' : (v.final === '불합격' ? '불합격' : '')
+  if (v.final === '불합격' && v.fail_reason !== '미응시' && v.fail_reason !== '1단계 불합격') form.value.fail_reason = '불합격'
+}
 
 function choiceClass(active) {
   return [
@@ -343,6 +385,9 @@ function resetSelection() {
   matchChoice.value = ''
   formError.value = ''
   form.value = emptyResult()
+  initial.value = ''
+  finalUi.value = ''
+  stage1Manual.value = false
 }
 
 function pickFromList(a) {
@@ -374,6 +419,8 @@ async function onSelect() {
     isReentry.value = false
     form.value = emptyResult()
   }
+  stage1Manual.value = false
+  deriveUiFromForm()
 
   staffMatchChoice.value = currentSigOrNone.value
   step.value = props.mode === 'student' && a.needs_confirm ? 'match' : 'form'
@@ -420,38 +467,72 @@ async function saveStaffMatch() {
 }
 
 function setStage1(v) {
-  form.value.stage1 = v
-  if (v === '불합격') {
-    form.value.final = '불합격'
-    form.value.fail_reason = '1단계 불합격'
-    form.value.wait_type = ''
+  // 같은 버튼을 다시 누르면 선택 해제
+  form.value.stage1 = form.value.stage1 === v ? '' : v
+  if (form.value.stage1 === '불합격') {
+    initial.value = ''
     form.value.wait_rank = ''
-    form.value.register = ''
+    finalUi.value = '불합격'
+  } else if (v === '불합격' && finalUi.value === '불합격') {
+    // 1단계 불합격을 해제하면 최종 결과도 풀어 줌
+    finalUi.value = ''
   }
 }
 
-function setFinal(v) {
-  form.value.final = v
-  if (v === '합격' || v === '충원합격' || v === '') form.value.fail_reason = ''
-  if (v === '불합격' && !form.value.fail_reason) form.value.fail_reason = form.value.stage1 === '불합격' ? '1단계 불합격' : '불합격'
-  if (v !== '합격' && v !== '충원합격') form.value.register = ''
-  if (v === '합격' || v === '') { form.value.wait_type = ''; form.value.wait_rank = '' }
+function setInitial(v) {
+  // 같은 버튼을 다시 누르면 선택 해제
+  initial.value = initial.value === v ? '' : v
+  if (initial.value === 'first') {
+    finalUi.value = '합격'       // 최초 합격 → 최종 합격 고정
+    form.value.wait_rank = ''
+  } else if (v === 'first') {
+    finalUi.value = ''           // 최초 합격 해제 → 최종 결과 고정 해제
+  }
+  if (initial.value !== 'wait') form.value.wait_rank = ''
 }
 
-function setWait(v) {
-  form.value.wait_type = v
-  if (v !== '직접입력') form.value.wait_rank = ''
+function setFinalUi(v) {
+  if (finalLocked.value) return
+  // 예비 없이 '합격'을 누르면 최초 합격으로 봄
+  if (v === '합격' && initial.value === '') initial.value = 'first'
+  finalUi.value = v
+  if (v === '불합격' && form.value.fail_reason !== '미응시') form.value.fail_reason = '불합격'
 }
 
-/** 화면에 보이지 않는 항목은 비워서 보낸다 */
+/** 화면 선택 → 원본 시트와 같은 값으로 변환 */
 function cleanedValues() {
   const v = { ...form.value }
-  v.wait_rank = String(v.wait_rank || '').replace(/\D/g, '')
-  if (v.final !== '불합격') v.fail_reason = ''
+  const rank = String(v.wait_rank || '').replace(/\D/g, '')
+  v.wait_type = ''
+  v.wait_rank = ''
+
+  if (v.stage1 === '불합격') {
+    v.final = '불합격'
+    v.fail_reason = '1단계 불합격'
+    v.wait_type = '후보순위없음'
+    v.register = ''
+    return v
+  }
+
+  if (initial.value === 'first') {
+    v.final = '합격'
+  } else if (finalUi.value === '합격') {
+    v.final = initial.value === 'wait' ? '충원합격' : '합격'
+  } else if (finalUi.value === '불합격') {
+    v.final = '불합격'
+  } else {
+    v.final = ''
+  }
+
+  if (initial.value === 'wait' && rank) {
+    v.wait_type = '직접입력'
+    v.wait_rank = rank
+  } else if (v.final === '불합격') {
+    v.wait_type = '후보순위없음'
+  }
+
+  v.fail_reason = v.final === '불합격' ? (v.fail_reason === '미응시' ? '미응시' : '불합격') : ''
   if (v.final !== '합격' && v.final !== '충원합격') v.register = ''
-  const waitVisible = v.final === '충원합격' || (v.final === '불합격' && v.fail_reason === '불합격')
-  if (!waitVisible) { v.wait_type = ''; v.wait_rank = '' }
-  if (v.wait_type !== '직접입력') v.wait_rank = ''
   return v
 }
 
@@ -459,6 +540,10 @@ async function submit() {
   const a = current.value
   if (!a) return
   formError.value = ''
+  if (initial.value === 'wait' && form.value.stage1 !== '불합격' && !String(form.value.wait_rank || '').replace(/\D/g, '')) {
+    formError.value = '예비 합격을 골랐다면 예비 번호를 숫자로 입력하세요.'
+    return
+  }
   const vals = cleanedValues()
   if (!Object.values(vals).some(x => x !== '')) {
     formError.value = '입력한 내용이 없습니다. 결과를 하나 이상 선택하세요.'

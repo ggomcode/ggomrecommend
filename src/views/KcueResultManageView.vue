@@ -34,26 +34,41 @@
 
       <!-- 학생별 입력 -->
       <div v-else-if="tab === 'input'" class="grid md:grid-cols-[320px_1fr] gap-5">
-        <section class="space-y-3">
+        <section class="space-y-3 md:sticky md:top-28 md:self-start">
+          <!-- 학급 선택 -->
+          <div>
+            <label class="block text-xs font-bold text-slate-600 mb-1.5">학급 선택</label>
+            <select
+              v-model="classChoice"
+              @change="loadClass"
+              class="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-sm font-bold focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            >
+              <option value="">— 학급을 고르세요 —</option>
+              <optgroup v-if="classOptions.some(c => c.student_type === '재학생')" label="재학생">
+                <option v-for="c in classOptions.filter(c => c.student_type === '재학생')" :key="c.value" :value="c.value">{{ c.label }}</option>
+              </optgroup>
+              <optgroup v-if="classOptions.some(c => c.student_type === '졸업생')" label="졸업생">
+                <option v-for="c in classOptions.filter(c => c.student_type === '졸업생')" :key="c.value" :value="c.value">{{ c.label }}</option>
+              </optgroup>
+            </select>
+          </div>
+
+          <!-- 이름 검색 (보조) -->
           <form @submit.prevent="search" class="flex gap-2">
             <input
               v-model="query"
               type="text"
-              placeholder="이름 또는 학번 (예: 홍길동, 301, 2025301)"
-              class="flex-1 min-w-0 px-3 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              placeholder="이름·학번으로 찾기 (예: 홍길동, 301)"
+              class="flex-1 min-w-0 px-3 py-2 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
             />
-            <button type="submit" :disabled="searching" class="px-4 py-2.5 rounded-xl bg-indigo-600 text-white text-sm font-bold disabled:bg-slate-300 cursor-pointer">검색</button>
+            <button type="submit" :disabled="searching" class="px-3.5 py-2 rounded-xl bg-slate-700 text-white text-sm font-bold disabled:bg-slate-300 cursor-pointer">검색</button>
           </form>
-          <div class="flex gap-1.5">
-            <button v-for="f in typeFilters" :key="f.key" @click="typeFilter = f.key" :class="[
-              'px-3 py-1.5 rounded-lg text-xs font-bold border cursor-pointer',
-              typeFilter === f.key ? 'bg-slate-800 text-white border-slate-800' : 'bg-white text-slate-600 border-slate-200'
-            ]">{{ f.label }}</button>
-          </div>
           <p v-if="searchError" class="text-xs font-bold text-rose-600 m-0">{{ searchError }}</p>
-          <div class="space-y-1.5 max-h-[65vh] overflow-y-auto pr-1">
+          <p v-if="listTitle" class="text-[11px] font-bold text-slate-500 m-0 px-1">{{ listTitle }} · {{ students.length }}명</p>
+          <div v-if="searching" class="py-6 text-center text-xs text-slate-500">불러오는 중...</div>
+          <div v-else class="space-y-1.5 max-h-[calc(100vh-20rem)] min-h-40 overflow-y-auto pr-1">
             <button
-              v-for="s in filteredStudents"
+              v-for="s in students"
               :key="s.student_type + s.student_code + s.name_hash"
               @click="openStudent(s)"
               :class="[
@@ -70,13 +85,14 @@
                 <span v-if="s.needs_confirm" class="text-amber-700"> · 확인 {{ s.needs_confirm }}</span>
               </div>
             </button>
-            <p v-if="searched && filteredStudents.length === 0" class="text-xs text-slate-500 text-center py-6 m-0">검색 결과가 없습니다.</p>
+            <p v-if="searched && students.length === 0" class="text-xs text-slate-500 text-center py-6 m-0">해당 학생이 없습니다.</p>
+            <p v-if="!searched" class="text-xs text-slate-400 text-center py-6 m-0">위에서 학급을 고르면 학생 전원이 번호순으로 나옵니다.</p>
           </div>
         </section>
 
         <section>
           <div v-if="!student" class="p-8 rounded-2xl bg-white border border-dashed border-slate-300 text-sm text-slate-500 text-center">
-            왼쪽에서 학생을 검색해 선택하세요.
+            왼쪽에서 학급을 고른 뒤 학생을 선택하세요.
           </div>
           <div v-else class="space-y-3">
             <div class="p-3.5 rounded-2xl bg-white border border-slate-200 flex items-center justify-between gap-2">
@@ -165,6 +181,8 @@ import { dialog } from '../components/common/dialog'
 import KcueResultPanel from '../components/kcueResult/KcueResultPanel.vue'
 import {
   staffIsAllowed,
+  staffClasses,
+  staffListStudents,
   staffFindStudents,
   staffFetchApps,
   staffSubmitResult,
@@ -184,15 +202,53 @@ const searching = ref(false)
 const searched = ref(false)
 const searchError = ref('')
 const students = ref([])
-const typeFilter = ref('all')
-const typeFilters = [
-  { key: 'all', label: '재학생+졸업생' },
-  { key: '재학생', label: '재학생' },
-  { key: '졸업생', label: '졸업생' }
-]
-const filteredStudents = computed(() =>
-  typeFilter.value === 'all' ? students.value : students.value.filter(s => s.student_type === typeFilter.value)
-)
+const listTitle = ref('')
+
+// ── 학급 선택 ──
+const CLASS_PREF_KEY = 'pcm_kcue_result_class'
+const classes = ref([])
+const classChoice = ref('')
+const classOptions = computed(() => classes.value.map(c => {
+  const isGrad = c.student_type === '졸업생'
+  const value = isGrad ? `졸업생|${c.grad_year ?? ''}` : `재학생|${c.class_no ?? ''}`
+  const name = isGrad
+    ? (c.grad_year ? `${c.grad_year}년 졸업` : '졸업연도 미상')
+    : (c.class_no != null ? `3학년 ${c.class_no}반` : '반 미상')
+  return { value, student_type: c.student_type, label: `${name} (${c.students}명)`, raw: c }
+}))
+
+async function loadClasses() {
+  try {
+    const data = await staffClasses()
+    classes.value = Array.isArray(data) ? data : []
+    const saved = localStorage.getItem(CLASS_PREF_KEY) || ''
+    if (saved && classOptions.value.some(c => c.value === saved)) {
+      classChoice.value = saved
+      await loadClass()
+    }
+  } catch (e) {
+    searchError.value = e.message
+  }
+}
+
+async function loadClass() {
+  const opt = classOptions.value.find(c => c.value === classChoice.value)
+  if (!opt) return
+  try { localStorage.setItem(CLASS_PREF_KEY, opt.value) } catch (e) {}
+  searching.value = true
+  searchError.value = ''
+  try {
+    const c = opt.raw
+    const data = await staffListStudents(c.student_type, c.class_no, c.grad_year)
+    students.value = Array.isArray(data) ? data : []
+    listTitle.value = opt.label.replace(/\s*\(\d+명\)$/, '')
+    searched.value = true
+  } catch (e) {
+    searchError.value = e.message
+  } finally {
+    searching.value = false
+  }
+}
 
 const student = ref(null)
 const apps = ref([])
@@ -213,11 +269,17 @@ function isCurrentStudent(s) {
 }
 
 async function search() {
+  if (!query.value.trim()) {
+    // 빈 검색은 선택한 학급으로 되돌림
+    if (classChoice.value) return loadClass()
+    return
+  }
   searching.value = true
   searchError.value = ''
   try {
     const data = await staffFindStudents(query.value)
     students.value = Array.isArray(data) ? data : []
+    listTitle.value = `'${query.value.trim()}' 검색 결과`
     searched.value = true
   } catch (e) {
     searchError.value = e.message
@@ -324,6 +386,9 @@ onMounted(async () => {
   fetchSchoolName().catch(() => {})
   allowed.value = await staffIsAllowed()
   checking.value = false
-  if (allowed.value) loadReview()
+  if (allowed.value) {
+    loadClasses()
+    loadReview()
+  }
 })
 </script>
