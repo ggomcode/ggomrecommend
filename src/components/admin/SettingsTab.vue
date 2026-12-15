@@ -844,12 +844,16 @@
             <span>✨ 대입통계시스템 전체 AI 심층 분석 일괄 생성·갱신</span>
           </h2>
           <div class="flex items-center gap-2">
-            <span v-if="comprehensiveAiReportState?.analyzedAt" class="text-[11px] font-bold text-purple-700 dark:text-purple-300 bg-purple-50 dark:bg-purple-950/40 px-2.5 py-0.5 rounded-full border border-purple-200 dark:border-purple-800 flex items-center gap-1">
+            <span v-if="comprehensiveAiReportState?.analyzedAt && aiIncompleteSectionLabels.length > 0" class="text-[11px] font-bold text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 px-2.5 py-0.5 rounded-full border border-amber-200 dark:border-amber-800 flex items-center gap-1" :title="'미완료: ' + aiIncompleteSectionLabels.join(', ')">
+              <span>⚠️</span>
+              <span>일부 완료 {{ COMPREHENSIVE_AI_SECTIONS.length - aiIncompleteSectionLabels.length }}/{{ COMPREHENSIVE_AI_SECTIONS.length }} ({{ comprehensiveAiReportState.analyzedAt }} 갱신)</span>
+            </span>
+            <span v-else-if="comprehensiveAiReportState?.analyzedAt" class="text-[11px] font-bold text-purple-700 dark:text-purple-300 bg-purple-50 dark:bg-purple-950/40 px-2.5 py-0.5 rounded-full border border-purple-200 dark:border-purple-800 flex items-center gap-1">
               <span>✨</span>
               <span>AI 분석 완료 ({{ comprehensiveAiReportState.analyzedAt }} 갱신)</span>
             </span>
-            <span v-else class="text-[11px] font-bold text-slate-400 bg-slate-100 dark:bg-slate-800 px-2.5 py-0.5 rounded-full">
-              미생성 (동적 알고리즘 진단 모드)
+            <span v-else class="text-[11px] font-bold text-slate-400 bg-slate-100 dark:bg-slate-800 px-2.5 py-0.5 rounded-full" title="저장된 AI 분석이 없어, 각 화면에는 실제 데이터로 자동 계산한 진단 문구가 표시되고 있습니다.">
+              AI 분석 미생성 (자동 진단 문구 표시 중)
             </span>
           </div>
         </div>
@@ -887,7 +891,7 @@
               >
                 <span v-if="isGeneratingAllAi" class="animate-spin text-sm">🔄</span>
                 <span v-else>✨</span>
-                <span>{{ isGeneratingAllAi ? (allAiProgressMessage || '전체 통계 AI 심층 분석 중… (약 5~10초 소요)') : (comprehensiveAiReportState ? '✨ 전체 대입통계 AI 분석 재갱신' : '✨ 전체 대입통계 AI 심층 분석 실행 및 DB 저장') }}</span>
+                <span>{{ isGeneratingAllAi ? (allAiProgressMessage || '전체 통계 AI 심층 분석 중… (6개 주제를 하나씩 생성·저장)') : (comprehensiveAiReportState ? '✨ 전체 대입통계 AI 분석 재갱신' : '✨ 전체 대입통계 AI 심층 분석 실행 및 DB 저장') }}</span>
               </button>
             </div>
           </div>
@@ -1653,8 +1657,8 @@ import {
   saveGeminiApiKey, 
   testGeminiApiKey, 
   fetchComprehensiveAiReport, 
-  saveComprehensiveAiReport, 
   generateComprehensiveAiStatReport,
+  COMPREHENSIVE_AI_SECTIONS,
   getSelectedGeminiModel,
   saveSelectedGeminiModel,
   fetchAvailableGeminiModels
@@ -1798,6 +1802,14 @@ const isFetchingModels = ref(false)
 const aiTargetAcademicYear = ref(getCurrentAcademicYear())
 const aiAvailableYears = ref(['2027', '2026', '2025', '2024'])
 const comprehensiveAiReportState = ref(null)
+// 주제별 생성 중 아직 만들어지지 않은 주제 이름 (예전 한 번에 생성한 리포트는 sectionMeta 가 없으므로 완료로 봄)
+const aiIncompleteSectionLabels = computed(() => {
+  const r = comprehensiveAiReportState.value
+  if (!r?.sectionMeta) return []
+  return (r.incompleteSections || [])
+    .map(id => COMPREHENSIVE_AI_SECTIONS.find(s => s.id === id)?.label)
+    .filter(Boolean)
+})
 const isGeneratingAllAi = ref(false)
 const allAiProgressMessage = ref('')
 
@@ -3444,21 +3456,46 @@ async function handleGenerateAllStatAiReport() {
     return
   }
 
+  // 지난번에 일부 주제만 실패했다면: 실패한 주제만 이어서 할지 선택
+  const existing = await fetchComprehensiveAiReport(aiTargetAcademicYear.value).catch(() => null)
+  let onlySections = null
+  const pending = (existing?.incompleteSections || []).filter(id => COMPREHENSIVE_AI_SECTIONS.some(s => s.id === id))
+  if (existing?.sectionMeta && pending.length > 0 && pending.length < COMPREHENSIVE_AI_SECTIONS.length) {
+    const names = pending.map(id => COMPREHENSIVE_AI_SECTIONS.find(s => s.id === id).label).join(', ')
+    const onlyPending = await dialog.confirm({
+      title: '미완료 주제 이어서 생성',
+      message: `지난번에 다음 주제가 생성되지 않았습니다.\n\n${names}\n\n이 주제만 이어서 생성할까요?\n('전체 다시'를 누르면 6개 주제를 모두 새로 생성합니다.)`,
+      confirmText: '미완료만 이어서',
+      cancelText: '전체 다시'
+    })
+    if (onlyPending) onlySections = pending
+  }
+
   isGeneratingAllAi.value = true
   allAiProgressMessage.value = ''
   try {
     const payload = await compileComprehensiveStatPayload(aiTargetAcademicYear.value)
     const res = await generateComprehensiveAiStatReport(key, aiTargetAcademicYear.value, payload, (msg) => {
       allAiProgressMessage.value = msg
-    })
-    await saveComprehensiveAiReport(aiTargetAcademicYear.value, res.data)
-    comprehensiveAiReportState.value = res.data
+    }, { onlySections, existingReport: existing })
+    // 주제별 저장은 생성 함수 안에서 끝날 때마다 이미 완료됨
+    comprehensiveAiReportState.value = res.report
     await loadComprehensiveAiReport(aiTargetAcademicYear.value, true)
 
-    await dialog.alert({
-      title: '✨ 대입통계 전체 AI 심층 분석 완료',
-      message: `${aiTargetAcademicYear.value}학년도 대입 수시 지원 결과 및 학력 비교에 대한 전체 AI 심층 분석이 생성되어 Supabase DB에 영구 저장되었습니다!\n\n이제 '대입 통계 시스템'의 모든 탭(대학 그룹별 분석, 성적대별 경향, 학년별 성적비교, 학부모 상담 등)에 즉시 일괄 반영됩니다.`
-    })
+    const doneNames = res.done.map(id => COMPREHENSIVE_AI_SECTIONS.find(s => s.id === id).label).join(', ')
+    if (res.failed.length === 0) {
+      await dialog.alert({
+        title: '✨ 대입통계 전체 AI 심층 분석 완료',
+        message: `${aiTargetAcademicYear.value}학년도 AI 심층 분석이 주제별로 생성되어 DB에 저장되었습니다.\n\n완료: ${doneNames}\n\n'대입 통계 시스템'의 각 탭(대학 그룹별 분석, 성적대별 경향, 학년별 성적비교, 학부모 상담 등)에 바로 반영됩니다.`
+      })
+    } else {
+      const failLines = res.failed.map(f => `· ${f.label}: ${f.message}`).join('\n')
+      await dialog.alert({
+        title: 'AI 심층 분석 일부 완료',
+        message: `완료되어 저장된 주제: ${doneNames}\n\n생성하지 못한 주제 (기존 내용 또는 자동 진단 문구가 그대로 표시됨):\n${failLines}\n\n잠시 뒤 버튼을 다시 누르면 실패한 주제만 이어서 생성할 수 있습니다.`,
+        level: 'error'
+      })
+    }
   } catch (err) {
     console.error('전체 AI 분석 실패:', err)
     await dialog.alert({

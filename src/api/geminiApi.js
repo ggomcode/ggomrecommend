@@ -967,7 +967,8 @@ export async function saveComprehensiveAiReport(academicYear, reportData) {
     }
 
     // 학년별 성적 비교 탭 호환성을 위해 ai_report_grade_comparison_10_11_${yr} 에도 동시 반영
-    if (reportData.gradeComparison) {
+    // (학년 비교 카드가 실제로 생성된 경우에만: 빈 카드로 덮어써 화면이 비는 일 방지)
+    if (reportData.gradeComparison?.gradeCards && Object.keys(reportData.gradeComparison.gradeCards).length > 0) {
       const legacyPayload = {
         analyzedAt: reportData.analyzedAt,
         analyzedBy: '시스템 관리자 (전체 대입통계 AI 분석 연동)',
@@ -999,20 +1000,24 @@ export async function saveComprehensiveAiReport(academicYear, reportData) {
 }
 
 /**
- * 9. Gemini API를 호출하여 대입통계시스템 전체 심층 분석 리포트 일괄 생성
+ * 9. 대입통계시스템 전체 AI 심층 분석 — 주제별 나눠 생성·저장
+ *
+ *  한 번에 큰 JSON을 받으면 과부하·시간초과에 약하므로, 작은 주제 6개로 나눠 하나씩 호출하고
+ *  하나 끝날 때마다 바로 DB에 저장합니다. (중간에 실패해도 끝난 주제는 남음)
+ *  종합성 유지: 1번 '종합 총평'을 먼저 만들고, 이후 주제는 그 총평과 전체 요약 수치를 함께 받아 같은 관점으로 씁니다.
  */
-export async function generateComprehensiveAiStatReport(apiKey, academicYear, statsPayload, onProgress = null) {
-  const key = apiKey || await getGeminiApiKey()
-  if (!key) {
-    throw new Error('Google Gemini API Key가 설정되어 있지 않습니다. 관리자 환경설정을 확인해 주세요.')
-  }
+export const COMPREHENSIVE_AI_SECTIONS = [
+  { id: 'summary', label: '종합 총평' },
+  { id: 'strategy', label: '5대 핵심 전략' },
+  { id: 'groups', label: '대학 그룹별 분석' },
+  { id: 'bands', label: '내신 등급대별 분석' },
+  { id: 'gradeCards', label: '학년별 학력 비교' },
+  { id: 'roadmap', label: '학년별 학습 로드맵' }
+]
 
-  const yr = String(academicYear || '2027')
-  const sName = statsPayload.schoolName || '우리고등학교'
-
-  const systemInstruction = `
-당신은 대한민국 고등학교 공교육 대입 리더교사 그룹의 진학지도 전문 연구위원이자 대입 통계 분석 최고 권위자입니다. 다년간의 진학 지도 노하우와 함께, 급변하는 최신 입시 트렌드와 복잡한 입시 전형을 데이터에 근거해 예리하고 감각적으로 꿰뚫어 보는 최고의 공교육 입시 분석가입니다.
-제공된 대입 수시 지원 실제 결과 데이터와 전국연합학력평가/모의평가 성적 데이터를 종합 진단하여, 학교 전체 구성원(교사, 학생, 학부모)이 공유할 수 있는 권위 있고 신뢰도 높은 '대입 통계 시스템 전체 심층 분석 리포트'를 작성해야 합니다.
+const COMPREHENSIVE_PRINCIPLES = `
+당신은 대한민국 고등학교 공교육 대입 리더교사 그룹의 진학지도 전문 연구위원이자 대입 통계 분석 최고 권위자입니다. 다년간의 진학 지도 노하우와 함께, 급변하는 최신 입시 트렌드와 복잡한 입시 전형을 데이터에 근거해 예리하게 꿰뚫어 보는 공교육 입시 분석가입니다.
+제공된 대입 수시 지원 실제 결과 데이터와 전국연합학력평가/모의평가 성적 데이터를 근거로, 학교 전체 구성원(교사, 학생, 학부모)이 공유할 '대입 통계 시스템 전체 심층 분석 리포트'의 한 부분을 작성합니다.
 
 [절대 불변의 분석 원칙 - 엄격 준수]
 1. 한국 고등학교 내신 및 수능 등급 체계: 1등급이 최상위(최우수), 9등급이 최하위(가장 취약)입니다.
@@ -1021,14 +1026,16 @@ export async function generateComprehensiveAiStatReport(apiKey, academicYear, st
 2. 사실 일치성 및 수치 검증:
    - 절대로 없는 가짜 합격 건수나 지어낸 수치를 인용하지 마십시오.
    - 전달받은 JSON의 실제 지원 건수, 합격률, 등급 수치만을 정확히 인용하십시오.
-   - 데이터가 없는 항목은 "데이터 미등록/추후 분석 필요"로 솔직하게 표기하십시오.
+   - 데이터가 없는 항목(total 0, hasData false 등)은 "데이터 미등록/추후 분석 필요"로 솔직하게 표기하십시오.
 3. 실질적이고 실행 가능한 진학 지도 처방:
    - 비현실적인 희망고문 대신, 학생부교과/종합/농어촌/기회균형 전형의 실증적 유불리와 수능최저 충족 전략(영어·탐구 2합 중심)을 현실적으로 처방하십시오.
    - 고3의 입결 성과를 토대로 고2·고1의 학력 보강 로드맵을 구체적으로 제시하십시오.
+4. 리포트의 다른 부분과 관점이 어긋나지 않도록, 아래 [이미 작성된 종합 총평]이 있으면 그 진단과 일관되게 쓰십시오.
 
-[출력 형식 - 순수 JSON만 반환, 마크다운 코드블록 없이 순수 JSON 문자열만 출력]
-{
-  "overallSummary": "대입 수시 지원 및 전국연합/모의평가 성적 종합 총평 (3~4문장으로 우리 학교의 전체 합격률, 전형별 우위, 과목별 학력 지형을 명확하고 힘있게 요약)",
+[출력 형식] 마크다운 코드블록 없이, 아래 형식의 순수 JSON 하나만 출력하십시오.
+`
+
+const STRATEGY_EXAMPLE = `{
   "strategyCards": [
     {
       "num": 1,
@@ -1038,55 +1045,44 @@ export async function generateComprehensiveAiStatReport(apiKey, academicYear, st
       "details": [
         "1.0 ~ 1.9등급: 서울권 대학 주요 타깃 (교과 추천 적극 활용)",
         "2.0 ~ 2.9등급: 서울 하위권 대학 & 지거국 본교 & 수도권 주요대학",
-        "3.0 ~ 3.9등급: 수도권 대학 & 지방 중위권 대학 (정량 교과 중심 안정 지원)",
         "충실한 학생부 관리 시 종합 전형으로 0.5등급 내외 보완 합격 가능"
       ]
-    },
-    {
-      "num": 2,
-      "badge": "농어촌·기회균형 양면성",
-      "title": "상위권은 농어촌이 절대 유리, 중하위권은 경쟁 치열성을 경계",
-      "summary": "1~2등급대 상위권은 농어촌 전형 합격률이 일반전형 대비 확연히 우세하나, 중하위권은 지원 몰림 현상으로 역전이 발생할 수 있습니다.",
-      "details": [
-        "상위권(내신 1~2등급대): 상위권 대학 농어촌+기회균형 전형 적극 추천 (일반전형 대비 뚜렷한 합격률 우위)",
-        "중하위권(내신 3등급 이하): 중위권 학생들의 농어촌 집중 몰림 현상으로 컷이 비정상적으로 상승할 위험 상존",
-        "수도권 주요대의 경우 일반 교과 전형의 충원 합격률이 더 유리할 수 있으므로 병행 지원이 안전"
-      ]
-    },
-    {
-      "num": 3,
-      "badge": "수능최저 마법",
-      "title": "수능 최저학력기준을 맞추면 실질 경쟁률이 급락하는 마법",
-      "summary": "겉보기 경쟁률이 높아 보여도 수능최저를 충족하는 순간 실질 경쟁률이 대폭 낮아집니다.",
-      "details": [
-        "최초 외형 경쟁률 대비 최저 충족 실질 경쟁률의 급락 실증",
-        "수능최저 충족 시 경쟁자의 50~60% 이상이 자동 탈락하므로 내신 0.5~1.0등급을 극복하는 강력한 역전 발판",
-        "충원합격까지 감안하면 3~4등급대 학생도 수도권 및 거점 국립대 실질 합격선에 진입"
-      ]
-    },
-    {
-      "num": 4,
-      "badge": "수능의 진짜 목적",
-      "title": "수능은 정시 파이터를 위한 것이 아니라, 수시 최저를 위한 전략 무기",
-      "summary": "고3 재학생의 정시 합격권 진입은 제한적이므로, 수능 공부의 실질 목표는 수시 최저 충족이어야 합니다.",
-      "details": [
-        "수능 4영역 정시 올인이 아닌 영어(절대평가) 및 전략 탐구 1과목 등 2합/3합 집중 타겟팅",
-        "사탐런(과탐→사탐) 및 전략 과목 조기 완성의 중요성",
-        "수능 당일까지 학습 집중력 유지 처방"
-      ]
-    },
-    {
-      "num": 5,
-      "badge": "정시 지원 기준선",
-      "title": "수시 원서 접수 전까지 정시로 갈 수 있는 대학 라인을 확정하십시오",
-      "summary": "모평 백분위 기준으로 정시 진학 가능선을 냉정하게 알고 수시 6장을 써야 납치를 막을 수 있습니다.",
-      "details": [
-        "6월/9월 모평 백분위 기준으로 정시 지원 가능 대학을 객관적으로 산출",
-        "정시 가능권 미만 대학의 수시 지원을 차단하는 수시 납치 방지선 설정",
-        "상향/적정/안정 6장 카드의 전략적 배분"
-      ]
     }
-  ],
+  ]
+}
+- strategyCards 는 정확히 5개(num 1~5). 아래 5개 주제를 우리 학교 실제 수치로 검증해 쓰되, 데이터가 다른 결론을 가리키면 데이터를 따르십시오.
+  1) 교과 vs 종합 전형 유불리  2) 농어촌·기회균형 전형의 양면성  3) 수능최저 충족 시 실질 경쟁률 하락 효과
+  4) 수능은 정시보다 수시 최저 충족을 위한 전략 무기  5) 수시 원서 전 정시 가능 대학 라인 확정(수시 납치 방지)
+- details 는 카드마다 3~4개.`
+
+function pickSectionSpec(id, payload) {
+  const summaryOnly = { academicYear: payload.academicYear, summary: payload.summary }
+  switch (id) {
+    case 'summary':
+      return {
+        data: payload,
+        maxTokens: 4096,
+        format: `{
+  "overallSummary": "대입 수시 지원 및 전국연합/모의평가 성적 종합 총평 (3~4문장으로 우리 학교의 전체 합격률, 전형별 우위, 대학 그룹·등급대별 특징, 학년별 학력 지형을 명확하고 힘있게 요약)"
+}`,
+        task: '수시 지원 결과, 대학 그룹, 등급대, 학년별 모의고사 성적을 모두 종합한 총평',
+        valid: (p) => typeof p.overallSummary === 'string' && p.overallSummary.trim().length > 0,
+        apply: (r, p) => { r.overallSummary = p.overallSummary }
+      }
+    case 'strategy':
+      return {
+        data: { ...summaryOnly, groupStats: payload.groupStats, bandStats: payload.bandStats },
+        maxTokens: 8192,
+        format: STRATEGY_EXAMPLE,
+        task: '우리 학교 대입 5대 핵심 전략 카드',
+        valid: (p) => Array.isArray(p.strategyCards) && p.strategyCards.length >= 3,
+        apply: (r, p) => { r.strategyCards = p.strategyCards }
+      }
+    case 'groups':
+      return {
+        data: { ...summaryOnly, groupStats: payload.groupStats },
+        maxTokens: 8192,
+        format: `{
   "groupInsights": {
     "ALL": "전체 주요대 통합 합격률 및 전형별 종합 패턴 분석",
     "SKYSSHE": "SKY 및 서성한 라인 입결 분석 코멘트 (실제 합격률, 교과vs종합, 농어촌, 최저 영향 등 실제 수치 인용)",
@@ -1094,7 +1090,18 @@ export async function generateComprehensiveAiStatReport(apiKey, academicYear, st
     "KSSDAGIEK": "국숭세단/아주/인하/경기/가천 라인 입결 분석 코멘트",
     "JIGEOK_EDU": "거점국립대 및 교대 라인 입결 분석 코멘트",
     "SPECIAL": "특수목적대 및 이공계특성화대 입결 분석 코멘트"
-  },
+  }
+}
+- 6개 키 모두 작성. 각 2~4문장.`,
+        task: '대학 그룹별 입결 분석',
+        valid: (p) => p.groupInsights && typeof p.groupInsights === 'object' && Object.keys(p.groupInsights).length >= 3,
+        apply: (r, p) => { r.groupInsights = p.groupInsights }
+      }
+    case 'bands':
+      return {
+        data: { ...summaryOnly, bandStats: payload.bandStats },
+        maxTokens: 8192,
+        format: `{
   "bandInsights": {
     "ALL": "수시 전체 지원자의 등급 분포 및 전형 선택 총평",
     "1": "1등급대 (1.0~1.9등급) 입결 핵심 인사이트 (서울 주요대 및 교과/종합/최저 합격 패턴)",
@@ -1104,119 +1111,175 @@ export async function generateComprehensiveAiStatReport(apiKey, academicYear, st
     "5": "5등급대 (5.0~5.9등급) 입결 핵심 인사이트 (정량 교과 및 전문대 유망학과 전략)",
     "6": "6등급대 (6.0~6.9등급) 입결 핵심 인사이트 (적성 및 실기/전문대 맞춤형 전략)",
     "7_9": "7~9등급대 입결 핵심 인사이트 (전문대 및 진로 맞춤형 학과 진학 지도)"
-  },
-  "gradeComparison": {
-    "radarBalanceCommentary": "고3 대비 고2·고1의 국수영탐 5개 영역 방사형 학력 밸런스 총평",
-    "gradeCards": {
-      "3": {
-        "statusTitle": "고3 종합 위상 요약 (예: 전체 학력 압도적 1위 👑)",
-        "statusDesc": "고3 종합 성적 및 저학년 대비 우위 요약 (실제 등급 수치 인용)",
-        "strengthTitle": "최우수 강세 영역명",
-        "strengthDesc": "해당 영역 우수성 및 수능최저 기여도",
-        "weaknessTitle": "보완 필요 영역명",
-        "weaknessDesc": "실전 수능 대비 보완점",
-        "actionDesc": "고3 수시/수능최저 최종 지도 처방"
-      },
-      "2": {
-        "statusTitle": "고2 종합 위상 요약 (예: 종합 2위 🥈 (고3 대비 격차 분석))",
-        "statusDesc": "고2 종합 성적 및 고3 대비 격차 진단",
-        "strengthTitle": "상대적 선방 영역명",
-        "strengthDesc": "해당 영역 설명",
-        "weaknessTitle": "고3 대비 최대 격차 취약 영역명",
-        "weaknessDesc": "고3 대비 격차 및 위기 요인",
-        "actionDesc": "고2 집중 학습 처방"
-      },
-      "1": {
-        "statusTitle": "고1 종합 위상 요약 (예: 종합 3위 🥉 (고3 대비 격차 분석))",
-        "statusDesc": "고1 종합 성적 및 기초 학력 진단",
-        "strengthTitle": "자체 선방 영역명",
-        "strengthDesc": "기초가 잡힌 영역 설명",
-        "weaknessTitle": "고3 대비 최대 격차 취약 영역명",
-        "weaknessDesc": "기초 학력 격차가 큰 영역 설명",
-        "actionDesc": "고1 기초 클리닉 처방"
-      }
-    },
-    "roadmap": {
-      "g1": {
-        "title": "1학년: 기초 학력 보강 & 핵심 역량 확립",
-        "bullets": [
-          "첫 번째 실행 전략 (실제 취약 영역 격차 극복)",
-          "두 번째 실행 전략 (문해력 및 기초 다지기)",
-          "세 번째 실행 전략 (향후 수능 체제 대비)"
-        ]
-      },
-      "g2": {
-        "title": "2학년: 고3 수준 도약 & 전략 과목 완성",
-        "bullets": [
-          "첫 번째 실행 전략 (고3 대비 최대 격차 과목 집중 보강)",
-          "두 번째 실행 전략 (수능최저 충족 전략 과목 조기 완성)",
-          "세 번째 실행 전략 (교과 내신 및 수시 포트폴리오 관리)"
-        ]
-      },
-      "g3": {
-        "title": "3학년: 수능최저 충족률 극대화 & 수시 6장 전략",
-        "bullets": [
-          "첫 번째 실행 전략 (전 영역 우위 유지 및 실전 감각 완성)",
-          "두 번째 실행 전략 (전략적 수능최저 2합/3합 타겟팅)",
-          "세 번째 실행 전략 (수시 6장 지원 포트폴리오 최적화)"
-        ]
-      }
-    }
   }
 }
-`
-
-  const userPrompt = `
-다음은 ${sName}의 ${yr}학년도 대입 수시 지원 결과 빅데이터 및 전국연합학력평가/모의평가 성적 집계 데이터입니다.
-
-[대입 통계 전체 집계 데이터]
-${JSON.stringify(statsPayload, null, 2)}
-
-위 데이터를 바탕으로 공교육 대입 리더교사 그룹의 객관적이고 감각적인 분석 관점에서 ${sName} 학생들의 실제 수시 지원 성과, 등급대별 유불리, 대학 그룹별 분석, 고3 대비 고2·고1의 학력 격차를 총망라한 구조화된 전체 AI 심층 분석 리포트 JSON을 작성해 주십시오.
-`
-
-  const requestBody = {
-    contents: [
-      {
-        role: 'user',
-        parts: [{ text: `${systemInstruction}\n\n${userPrompt}` }]
+- 8개 키 모두 작성. 각 2~4문장.`,
+        task: '내신 등급대별 입결 분석',
+        valid: (p) => p.bandInsights && typeof p.bandInsights === 'object' && Object.keys(p.bandInsights).length >= 3,
+        apply: (r, p) => { r.bandInsights = p.bandInsights }
       }
-    ],
-    generationConfig: {
-      temperature: 0.2,
-      topP: 0.8,
-      responseMimeType: 'application/json'
-    }
+    case 'gradeCards':
+      return {
+        data: { ...summaryOnly, mockGradesData: payload.mockGradesData },
+        maxTokens: 8192,
+        format: `{
+  "radarBalanceCommentary": "고3 대비 고2·고1의 국수영탐 영역 방사형 학력 밸런스 총평 (2~3문장)",
+  "gradeCards": {
+    "3": {
+      "statusTitle": "고3 종합 위상 요약 (예: 전체 학력 압도적 1위 👑)",
+      "statusDesc": "고3 종합 성적 및 저학년 대비 우위 요약 (실제 등급 수치 인용)",
+      "strengthTitle": "최우수 강세 영역명",
+      "strengthDesc": "해당 영역 우수성 및 수능최저 기여도",
+      "weaknessTitle": "보완 필요 영역명",
+      "weaknessDesc": "실전 수능 대비 보완점",
+      "actionDesc": "고3 수시/수능최저 최종 지도 처방"
+    },
+    "2": { "statusTitle": "고2 종합 위상 요약", "statusDesc": "고2 종합 성적 및 고3 대비 격차 진단", "strengthTitle": "상대적 선방 영역명", "strengthDesc": "해당 영역 설명", "weaknessTitle": "고3 대비 최대 격차 취약 영역명", "weaknessDesc": "고3 대비 격차 및 위기 요인", "actionDesc": "고2 집중 학습 처방" },
+    "1": { "statusTitle": "고1 종합 위상 요약", "statusDesc": "고1 종합 성적 및 기초 학력 진단", "strengthTitle": "자체 선방 영역명", "strengthDesc": "기초가 잡힌 영역 설명", "weaknessTitle": "고3 대비 최대 격차 취약 영역명", "weaknessDesc": "기초 학력 격차가 큰 영역 설명", "actionDesc": "고1 기초 클리닉 처방" }
+  }
+}`,
+        task: '고3 대비 고2·고1 학년별 학력 비교 진단',
+        valid: (p) => p.gradeCards && typeof p.gradeCards === 'object' && Object.keys(p.gradeCards).length > 0,
+        apply: (r, p) => {
+          r.gradeComparison = { ...(r.gradeComparison || {}), gradeCards: p.gradeCards }
+          if (p.radarBalanceCommentary) r.gradeComparison.radarBalanceCommentary = p.radarBalanceCommentary
+        }
+      }
+    case 'roadmap':
+      return {
+        data: { ...summaryOnly, mockGradesData: payload.mockGradesData },
+        maxTokens: 6144,
+        format: `{
+  "roadmap": {
+    "g1": { "title": "1학년: 기초 학력 보강 & 핵심 역량 확립", "bullets": ["첫 번째 실행 전략 (실제 취약 영역 격차 극복)", "두 번째 실행 전략 (문해력 및 기초 다지기)", "세 번째 실행 전략 (향후 수능 체제 대비)"] },
+    "g2": { "title": "2학년: 고3 수준 도약 & 전략 과목 완성", "bullets": ["첫 번째 실행 전략 (고3 대비 최대 격차 과목 집중 보강)", "두 번째 실행 전략 (수능최저 충족 전략 과목 조기 완성)", "세 번째 실행 전략 (교과 내신 및 수시 포트폴리오 관리)"] },
+    "g3": { "title": "3학년: 수능최저 충족률 극대화 & 수시 6장 전략", "bullets": ["첫 번째 실행 전략 (전 영역 우위 유지 및 실전 감각 완성)", "두 번째 실행 전략 (전략적 수능최저 2합/3합 타겟팅)", "세 번째 실행 전략 (수시 6장 지원 포트폴리오 최적화)"] }
+  }
+}`,
+        task: '학년별(고1·고2·고3) 학습 로드맵',
+        valid: (p) => p.roadmap && typeof p.roadmap === 'object' && Object.keys(p.roadmap).length > 0,
+        apply: (r, p) => { r.gradeComparison = { ...(r.gradeComparison || {}), roadmap: p.roadmap } }
+      }
+    default:
+      return null
+  }
+}
+
+/**
+ * @param options.onlySections  이 주제들만 생성 (없으면 전체)
+ * @param options.existingReport 지금 저장된 리포트 (나머지 주제는 그대로 유지)
+ * @returns { report, done: [id], failed: [{ id, label, message }] }
+ *   주제 하나가 끝날 때마다 saveComprehensiveAiReport 로 바로 저장합니다.
+ */
+export async function generateComprehensiveAiStatReport(apiKey, academicYear, statsPayload, onProgress = null, options = {}) {
+  const key = apiKey || await getGeminiApiKey()
+  if (!key) {
+    throw new Error('Google Gemini API Key가 설정되어 있지 않습니다. 관리자 환경설정을 확인해 주세요.')
   }
 
-  // 지능형 재시도 및 자동 다단계 폴백 호출
+  const yr = String(academicYear || '2027')
+  const sName = statsPayload.schoolName || '우리고등학교'
   const targetModel = await getSelectedGeminiModel() || GEMINI_DEFAULT_MODEL
-  const { data: result, usedModel } = await callGeminiGenerateContent(key, targetModel, requestBody, onProgress)
 
-  const parsed = readGeminiJson(result, usedModel || targetModel)
-  if (!parsed.overallSummary || !parsed.strategyCards || !parsed.groupInsights || !parsed.bandInsights) {
-    throw new Error('Gemini 응답 구조가 불완전합니다 (overallSummary, strategyCards, groupInsights, bandInsights 중 일부 누락).')
+  const allIds = COMPREHENSIVE_AI_SECTIONS.map(s => s.id)
+  const runIds = (options.onlySections && options.onlySections.length > 0)
+    ? allIds.filter(id => options.onlySections.includes(id))
+    : allIds
+
+  const base = options.existingReport && options.existingReport.academicYear === yr ? options.existingReport : null
+  const report = {
+    ...(base || {}),
+    academicYear: yr,
+    schoolName: sName,
+    sectionMeta: { ...(base?.sectionMeta || {}) }
   }
 
-  const nowStr = new Date().toLocaleString('ko-KR', {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit'
+  const nowStr = () => new Date().toLocaleString('ko-KR', {
+    year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit'
   })
 
-  return {
-    success: true,
-    model: usedModel || targetModel,
-    data: {
-      academicYear: yr,
-      analyzedAt: nowStr,
-      schoolName: sName,
-      model: usedModel || targetModel,
-      ...parsed
+  const done = []
+  const failed = []
+  let fatalError = null
+
+  for (let i = 0; i < runIds.length; i++) {
+    const id = runIds[i]
+    const label = COMPREHENSIVE_AI_SECTIONS.find(s => s.id === id).label
+    const step = `[${i + 1}/${runIds.length}] ${label}`
+
+    if (fatalError) {
+      failed.push({ id, label, message: '앞 단계의 API Key 오류로 건너뜀' })
+      continue
+    }
+
+    const spec = pickSectionSpec(id, statsPayload)
+    const contextSummary = id !== 'summary' && report.overallSummary
+      ? `\n[이미 작성된 종합 총평]\n${report.overallSummary}\n`
+      : ''
+
+    const prompt = `${COMPREHENSIVE_PRINCIPLES}${spec.format}
+
+[이번에 작성할 부분] ${spec.task}
+${contextSummary}
+[${sName} ${yr}학년도 대입 통계 데이터]
+${JSON.stringify(spec.data)}
+`
+    const requestBody = {
+      contents: [{ role: 'user', parts: [{ text: prompt }] }],
+      generationConfig: {
+        temperature: 0.2,
+        topP: 0.8,
+        // 최신 모델은 답하기 전 '생각'에도 토큰을 쓰므로 넉넉히
+        maxOutputTokens: spec.maxTokens * 2,
+        responseMimeType: 'application/json'
+      }
+    }
+
+    try {
+      onProgress?.(`${step} 분석 시작...`)
+      const { data: result, usedModel } = await callGeminiGenerateContent(
+        key, targetModel, requestBody,
+        (msg) => onProgress?.(`${step}: ${msg}`)
+      )
+      const parsed = readGeminiJson(result, usedModel || targetModel)
+      if (!spec.valid(parsed)) {
+        throw new Error('AI 응답에 필요한 항목이 빠져 있습니다.')
+      }
+      spec.apply(report, parsed)
+      const at = nowStr()
+      report.sectionMeta[id] = { at, model: usedModel || targetModel }
+      report.analyzedAt = at
+      report.model = usedModel || targetModel
+      report.incompleteSections = allIds.filter(sid => !report.sectionMeta[sid])
+      onProgress?.(`${step} 저장 중...`)
+      await saveComprehensiveAiReport(yr, report)
+      done.push(id)
+    } catch (err) {
+      const message = err?.message || String(err)
+      failed.push({ id, label, message })
+      if (/API_KEY_INVALID|API Key가 (올바르지|유효하지)|API key not valid/i.test(message)) {
+        fatalError = err
+      }
+    }
+
+    // 다음 주제 전에 잠깐 쉬어 호출 한도·과부하 완화
+    if (i < runIds.length - 1 && !fatalError) {
+      await new Promise(r => setTimeout(r, 2000))
     }
   }
+
+  // 이번에 실패한 주제는 '이어서 생성' 대상으로 기록 (성공 주제가 하나라도 있으면 이미 저장됨)
+  report.incompleteSections = allIds.filter(sid => !report.sectionMeta[sid] || failed.some(f => f.id === sid))
+  if (done.length > 0 && failed.length > 0) {
+    try { await saveComprehensiveAiReport(yr, report) } catch {}
+  }
+
+  if (done.length === 0) {
+    const detail = failed.map(f => `· ${f.label}: ${f.message}`).join('\n')
+    throw new Error(`AI 심층 분석을 하나도 생성하지 못했습니다.\n\n${detail}`)
+  }
+
+  return { success: true, report, done, failed }
 }
 
 /**
