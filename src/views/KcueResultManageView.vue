@@ -113,6 +113,7 @@
               mode="staff"
               :submit-fn="staffSubmitResult"
               :match-fn="staffSetMatch"
+              :min-checks="minChecks"
               @changed="loadApps"
             />
           </div>
@@ -189,8 +190,10 @@ import {
   staffSetMatch,
   staffReview,
   staffRebuild,
-  formatDateTime
+  formatDateTime,
+  staffMinCheck,
 } from '../api/kcueResultApi'
+import { buildMinChecksFromPayload } from '../stat/utils/minScoreCheck'
 
 const checking = ref(true)
 const allowed = ref(false)
@@ -252,6 +255,7 @@ async function loadClass() {
 
 const student = ref(null)
 const apps = ref([])
+const minChecks = ref({})   // 지원 건별 수능최저 판정 (참고)
 const appsLoading = ref(false)
 const appsError = ref('')
 const panelKey = ref(0)
@@ -301,6 +305,10 @@ async function loadApps() {
   try {
     const data = await staffFetchApps(student.value)
     apps.value = Array.isArray(data?.apps) ? data.apps : []
+    // 수능최저 참고 (서버에 없으면 조용히 건너뜀)
+    const who = student.value
+    minChecks.value = {}
+    staffMinCheck(who).then((p) => { if (student.value === who) minChecks.value = buildMinChecksFromPayload(p) }).catch(() => {})
   } catch (e) {
     appsError.value = e.message
   } finally {

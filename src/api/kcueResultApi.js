@@ -159,6 +159,11 @@ export async function studentFetchApps() {
   return rpc('kcue_student_apps', { p_token: requireToken() })
 }
 
+/** 수능최저 참고 자료 (내 지원 건별 최저 기준 + 내 모의고사·수능 행) — 서버 phase8 이 없으면 null */
+export async function studentMinCheck() {
+  try { return await rpc('kcue_student_min_check', { p_token: requireToken() }) } catch (e) { return null }
+}
+
 export async function studentConfirmMatch(appKey, sig) {
   return rpc('kcue_student_confirm_match', { p_token: requireToken(), p_app_key: appKey, p_sig: sig })
 }
@@ -202,6 +207,17 @@ export async function staffFetchApps(student) {
     p_student_code: student.student_code,
     p_name_hash: student.name_hash
   })
+}
+
+/** 수능최저 참고 자료 (교사용) — 서버 phase8 이 없으면 null */
+export async function staffMinCheck(student) {
+  try {
+    return await rpc('kcue_staff_min_check', {
+      p_student_type: student.student_type,
+      p_student_code: student.student_code,
+      p_name_hash: student.name_hash
+    })
+  } catch (e) { return null }
 }
 
 export async function staffSubmitResult(appKey, vals, confirm = false) {

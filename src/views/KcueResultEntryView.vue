@@ -106,6 +106,7 @@
           mode="student"
           :submit-fn="studentSubmitResult"
           :match-fn="studentConfirmMatch"
+          :min-checks="minChecks"
           @changed="onChanged"
         />
       </template>
@@ -124,8 +125,10 @@ import {
   studentLogout,
   studentFetchApps,
   studentConfirmMatch,
-  studentSubmitResult
+  studentSubmitResult,
+  studentMinCheck,
 } from '../api/kcueResultApi'
+import { buildMinChecksFromPayload } from '../stat/utils/minScoreCheck'
 
 const codeInput = ref('')
 const phoneInput = ref('')
@@ -136,6 +139,7 @@ const studentCode = ref('')
 const loading = ref(false)
 const loadError = ref('')
 const apps = ref([])
+const minChecks = ref({})   // 지원 건별 수능최저 판정 (참고)
 
 const codeDigits = computed(() => String(codeInput.value || '').replace(/\D/g, ''))
 const phoneDigits = computed(() => String(phoneInput.value || '').replace(/\D/g, ''))
@@ -167,6 +171,8 @@ async function load() {
   try {
     const data = await studentFetchApps()
     apps.value = Array.isArray(data?.apps) ? data.apps : []
+    // 수능최저 참고 (서버에 없으면 조용히 건너뜀)
+    studentMinCheck().then((p) => { minChecks.value = buildMinChecksFromPayload(p) }).catch(() => {})
   } catch (e) {
     if (e.sessionExpired) {
       endSession('본인 확인 시간이 지났습니다. 다시 확인해 주세요.')

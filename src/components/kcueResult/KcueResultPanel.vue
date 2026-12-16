@@ -88,6 +88,13 @@
         <p v-if="current.exam_no" class="text-xs text-slate-500 m-0 mt-0.5">수험번호 {{ current.exam_no }}</p>
       </div>
 
+      <!-- 수능최저 (참고) -->
+      <div v-if="currentMin.state !== 'none'" class="p-3 rounded-xl border text-xs" :class="MIN_CHECK_STYLE[currentMin.state]">
+        <p class="font-bold m-0">수능최저 (참고): {{ currentMin.label }}<span v-if="currentMin.exam" class="font-semibold"> · {{ currentMin.exam }} 기준</span></p>
+        <p v-if="currentMin.detail" class="m-0 mt-1 leading-relaxed">{{ currentMin.detail }}</p>
+        <p class="m-0 mt-1 text-[11px] opacity-80">기준: {{ currentMin.req }}<br />시스템이 판단한 참고용이라 실제와 다를 수 있습니다.</p>
+      </div>
+
       <!-- 교사용: 담임 입력과의 연결 -->
       <div v-if="mode === 'staff' && current.origin === 'transfer' && (current.candidates || []).length > 0" class="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
         <div class="flex items-center justify-between gap-2">
@@ -173,6 +180,10 @@
         </div>
       </div>
 
+      <p v-if="passAgainstMin" class="text-xs font-bold text-white m-0 p-2.5 rounded-xl bg-rose-600">
+        ⚠ 시스템 판단으로는 수능최저 미충족입니다. 합격이 맞는지 한 번 더 확인하세요.
+      </p>
+
       <p v-if="formError" class="text-xs font-bold text-rose-600 m-0 p-2.5 rounded-xl bg-rose-50 border border-rose-200">{{ formError }}</p>
 
       <div class="flex gap-2 pt-1">
@@ -206,6 +217,7 @@
             <p class="text-xs text-slate-600 m-0 truncate">{{ [a.track, a.dept].filter(Boolean).join(' · ') || a.eval_unit }}</p>
             <p v-if="a.exam_no" class="text-[11px] text-slate-400 m-0">수험번호 {{ a.exam_no }}</p>
             <p v-if="a.origin === 'susi_only'" class="text-[11px] text-amber-700 m-0">담임 입력 · 전송기록 없음 (실제 미지원 의심 · 통계 제외)</p>
+            <span v-if="minOf(a).state !== 'none'" class="inline-block mt-1 px-1.5 py-0.5 rounded-md text-[10px] font-bold border" :class="MIN_CHECK_STYLE[minOf(a).state]">{{ minOf(a).label }} (참고)</span>
           </div>
           <span v-if="hasEntered(a.effective)" class="shrink-0 px-2 py-1 rounded-lg text-[11px] font-bold bg-emerald-100 text-emerald-800">✅ 입력됨</span>
           <span v-else class="shrink-0 px-2 py-1 rounded-lg text-[11px] font-bold bg-slate-100 text-slate-500">미입력</span>
@@ -232,13 +244,20 @@ import {
   formatDateTime,
   summarizeValues
 } from '../../api/kcueResultApi'
+import { minWarnOnPass, MIN_CHECK_STYLE } from '../../stat/utils/minScoreCheck'
 
 const props = defineProps({
   apps: { type: Array, default: () => [] },
   mode: { type: String, default: 'student' }, // 'student' | 'staff'
   submitFn: { type: Function, required: true }, // (appKey, vals, confirm) => { status, existing?, effective? }
-  matchFn: { type: Function, required: true } // (appKey, sigOrNull) => any
+  matchFn: { type: Function, required: true }, // (appKey, sigOrNull) => any
+  minChecks: { type: Object, default: () => ({}) } // { app_key: 수능최저 판정(참고) } — lib/minScoreCheck
 })
+const NO_MIN = { state: 'none', label: '', detail: '', exam: '', req: '' }
+const minOf = (a) => (a && props.minChecks?.[a.app_key]) || NO_MIN
+const currentMin = computed(() => minOf(current.value))
+// 최저 미충족인데 최초·충원(최종) 합격으로 입력 (1단계 합격만은 경고 안 함)
+const passAgainstMin = computed(() => minWarnOnPass(currentMin.value) && finalUi.value === '합격')
 const emit = defineEmits(['changed'])
 
 const NONE = '__none__'
@@ -552,6 +571,16 @@ async function submit() {
   if (vals.wait_type === '직접입력' && !vals.wait_rank) {
     formError.value = '예비 번호를 숫자로 입력하세요.'
     return
+  }
+  if (passAgainstMin.value) {
+    const ok = await dialog.confirm({
+      title: '수능최저 미충족으로 보입니다',
+      message: `시스템 판단(참고용)으로는 이 전형의 수능최저를 충족하지 못했습니다.\n${currentMin.value.detail || ''}\n\n그래도 '합격'으로 저장할까요?`,
+      confirmText: '합격으로 저장',
+      cancelText: '다시 확인',
+      level: 'warn'
+    })
+    if (!ok) return
   }
 
   busy.value = true

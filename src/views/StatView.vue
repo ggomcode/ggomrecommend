@@ -289,6 +289,7 @@ import StatFilterBar from '../stat/components/StatFilterBar.vue'
 import OverviewTab from '../stat/components/tabs/OverviewTab.vue'
 import MultiYearTab from '../stat/components/tabs/MultiYearTab.vue'
 import UniversityTab from '../stat/components/tabs/UniversityTab.vue'
+import ClassResultTab from '../stat/components/tabs/ClassResultTab.vue'
 import GradeTab from '../stat/components/tabs/GradeTab.vue'
 import CalendarTab from '../stat/components/tabs/CalendarTab.vue'
 import StudentTab from '../stat/components/tabs/StudentTab.vue'
@@ -376,6 +377,7 @@ const menuGroups = computed(() => [
     title: '대입 현황 & 분석',
     items: [
       { id: 'university', name: '대입 통계', iconComponent: Building2 },
+      { id: 'classResult', name: '대입 통계(학급별)', iconComponent: Users, badge: 'NEW' },
       { id: 'overview', name: '고3 수능/모의 분석', iconComponent: BarChart3 },
       { id: 'multiYear', name: '5개년 추이 분석', iconComponent: TrendingUp },
       { id: 'scatter', name: '대입 합불 산점도', iconComponent: ChartScatter, badge: 'NEW' },
@@ -437,6 +439,7 @@ const activeTabComponent = computed(() => {
     case 'ruralStat': return hasRuralSheet.value ? RuralStatTab : OverviewTab
     case 'multiYear': return MultiYearTab
     case 'university': return UniversityTab
+    case 'classResult': return ClassResultTab
     case 'grade': return GradeTab
     case 'calendar': return CalendarTab
     case 'student': return StudentTab

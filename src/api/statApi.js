@@ -1601,10 +1601,18 @@ async function parseSingleMockTab(cleanId, targetTab, customPassword = null) {
 
   const ws = wb.Sheets[wb.SheetNames[0]]
   const rows = XLSX.utils.sheet_to_json(ws, { header: 1 })
+  return parseMockTabRows(rows, targetTab, password)
+}
+
+/**
+ * 모의고사 탭의 행 배열(첫 줄 = 머리글) → 학생 성적 기록
+ *  · 시트 CSV 를 읽은 경우와, 합불 입력 화면이 서버(미러)에서 받은 평문 행을 쓰는 경우가 같은 규칙으로 읽힘
+ */
+export function parseMockTabRows(rows, targetTab, password = null) {
   if (!rows || rows.length < 2) return []
 
   const rawHeaders = rows[0] || []
-  
+
   // A열(0-index: 0), CA열(79번째, 0-index: 78), encrypted_data 열 또는 U2FsdGVkX1 암호문 열 탐색
   let encColIdx = rawHeaders.findIndex(h => String(h || '').trim() === 'encrypted_data')
   if (encColIdx === -1) {

@@ -1,0 +1,100 @@
+-- =====================================================================
+-- KCUE 대입통계 Supabase · 8단계: 합불 입력 화면에 '수능최저 충족 여부(참고)' 보여 주기
+-- ---------------------------------------------------------------------
+-- 전제   : phase1 ~ phase7 실행 완료 (sheet_current/sync_rows 에 'YYYY모의결과'·'YYYY모의가채점' 미러가 있어야 판정됨)
+-- 실행   : Supabase SQL Editor 에서 전체 실행 (재실행 안전)
+-- 기존 영향: 없음 (함수 3개만 추가)
+--
+-- [내용]
+--  학생 한 명에 대해 아래 두 가지만 돌려준다. 판정은 화면(꼼스탯 6장 카드와 같은 코드)이 한다.
+--   1) apps  : 그 학생 지원 건별 최저학력기준 문구·계열 (통계 행 캐시 'staff' 에서 _app_key 로 찾음)
+--   2) tabs  : 그 학년도 모의결과·모의가채점 탭의 머리글 + 그 학생 행만 (이름과 반이 같은 행)
+--  · 학생: kcue_student_min_check(token)  — 자기 것만
+--  · 교사: kcue_staff_min_check(student_type, student_code, name_hash) — 허용 목록(staff) 확인
+-- =====================================================================
+
+begin;
+
+create or replace function kcue_private.min_check_payload(p_student_code text, p_name_hash text, p_student_type text)
+returns jsonb language plpgsql stable security definer set search_path = '' as $$
+declare
+  v_year  text := (select value from kcue_private.settings where key = 'apps:year');
+  v_name  text;
+  v_class integer;
+  v_no    integer;
+  v_apps  jsonb;
+  v_tabs  jsonb;
+begin
+  select a.name, a.class_no, a.student_no into v_name, v_class, v_no
+  from kcue_private.applications a
+  where a.student_code = p_student_code and a.name_hash = p_name_hash and a.student_type = p_student_type
+  limit 1;
+  if v_name is null then
+    return jsonb_build_object('apps', '{}'::jsonb, 'tabs', '[]'::jsonb);
+  end if;
+
+  -- 1) 지원 건별 최저 기준 (통계 행 캐시)
+  select coalesce(jsonb_object_agg(e ->> '_app_key',
+           jsonb_build_object('req', coalesce(e ->> '최저학력기준', ''), 'field', coalesce(e ->> '계열', ''))), '{}'::jsonb)
+    into v_apps
+  from kcue_private.stat_cache c
+  cross join lateral jsonb_array_elements(c.rows) e
+  where c.year = v_year and c.audience = 'staff'
+    and coalesce(e ->> '_app_key', '') <> ''
+    and (e ->> '_app_key') in (select a.app_key from kcue_private.applications a
+                               where a.student_code = p_student_code and a.name_hash = p_name_hash);
+
+  -- 2) 모의결과·가채점 탭: 머리글 + 두 번째 머리글(과목명/등급 줄) + 이 학생 행
+  select coalesce(jsonb_agg(jsonb_build_object('name', t.sheet_name, 'header', t.header, 'rows', t.rows) order by t.sheet_name), '[]'::jsonb)
+    into v_tabs
+  from (
+    select sc.sheet_name, b.header,
+           (select coalesce(jsonb_agg(r.c order by r.row_no), '[]'::jsonb)
+            from kcue_private.sync_rows r
+            where r.batch_id = sc.batch_id
+              and (
+                -- 두 줄 머리글의 둘째 줄 (학생 자료가 아닌 줄)
+                (r.row_no <= 2 and exists (select 1 from jsonb_array_elements_text(r.c) x
+                                           where x ~ '등급|표준점수|백분위|원점수|과목명'))
+                -- 이 학생: 이름이 같고, 반 번호가 들어 있는 행
+                or (r.c @> jsonb_build_array(v_name)
+                    and (v_class is null
+                         or r.c @> jsonb_build_array(v_class)
+                         or r.c @> jsonb_build_array(v_class::text)
+                         or exists (select 1 from jsonb_array_elements_text(r.c) x
+                                    where x ~ ('^0?' || v_class::text || '(반)?$'))))
+              )) as rows
+    from kcue_private.sheet_current sc
+    join kcue_private.sync_batches b on b.id = sc.batch_id
+    where sc.sheet_name like v_year || '%'
+      and (sc.sheet_name like '%모의결과%' or sc.sheet_name like '%가채점%')
+  ) t;
+
+  return jsonb_build_object('year', v_year, 'class_no', v_class, 'student_no', v_no, 'apps', v_apps, 'tabs', v_tabs);
+end;
+$$;
+
+create or replace function public.kcue_student_min_check(p_token text)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare s record;
+begin
+  select * into s from kcue_private.student_from_session(p_token);
+  return kcue_private.min_check_payload(s.student_code, s.name_hash, '재학생');
+end;
+$$;
+
+create or replace function public.kcue_staff_min_check(p_student_type text, p_student_code text, p_name_hash text)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+begin
+  perform kcue_private.require_staff();
+  return kcue_private.min_check_payload(p_student_code, p_name_hash, p_student_type);
+end;
+$$;
+
+revoke execute on function kcue_private.min_check_payload(text, text, text)          from public, anon, authenticated;
+revoke execute on function public.kcue_student_min_check(text)                       from public, anon, authenticated;
+revoke execute on function public.kcue_staff_min_check(text, text, text)             from public, anon, authenticated;
+grant  execute on function public.kcue_student_min_check(text)                       to anon, authenticated;
+grant  execute on function public.kcue_staff_min_check(text, text, text)             to authenticated;
+
+commit;
