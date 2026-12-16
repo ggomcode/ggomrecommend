@@ -496,7 +496,7 @@ async function handleLogout() {
 @media print {
   @page {
     size: A4 portrait !important;
-    margin: 8mm 10mm !important;
+    margin: 15mm !important;
   }
 }
 </style>

@@ -52,9 +52,9 @@
         <span>기준: {{ selectedAcademicYear }}학년도 대입 최종 합격 실적</span>
       </div>
       <div class="flex items-baseline justify-between mt-1">
-        <h1 class="text-xl font-black text-black tracking-tight m-0">
+        <h2 class="text-sm font-black text-black tracking-tight m-0">
           주요 대학 및 권역별 합격 건수 현황표
-        </h1>
+        </h2>
         <span class="text-xs font-mono font-bold text-black">
           총 합격 건수: {{ totalPassedAppsCount }}건 (실인원 {{ totalUniquePassedStudents }}명)<template v-if="sheetSyncedAt"> · ({{ sheetSyncedAt }} 현재)</template>
         </span>
@@ -69,6 +69,9 @@
           <h4 class="text-xs font-bold text-slate-700 m-0 print:text-xs print:font-black">
             주요 대학 및 특수목적대 (31개)
           </h4>
+          <span class="text-[10px] text-slate-400 font-semibold" title="연세대(원주)·중앙대(안성)·한국외대(글로벌)·건국대(글로컬)·동국대(경주)·홍익대(세종)·단국대(천안)·고려대(세종)은 '그 밖의 대학(권역별)'에 셉니다. 한양대(에리카)는 따로 칸이 있습니다.">
+            · 본교 기준 (분교 캠퍼스는 권역별 집계)
+          </span>
         </div>
         <span class="text-[11px] text-slate-400 font-mono print:hidden">
           합격 {{ majorGroupPassedApplyCount }}건 (실인원 {{ majorGroupPassedStudentCount }}명)
@@ -76,14 +79,14 @@
       </div>
 
       <!-- Responsive fluid table grid (화면 폭에 따라 유동적 배치 & 인쇄용 최적화) -->
-      <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 xl:grid-cols-8 gap-1.5 print:grid-cols-6 print:gap-px print:border print:border-black print:bg-black">
+      <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 xl:grid-cols-8 gap-1.5 print:grid-cols-6 print:gap-0 print:bg-white pc-grid">
         <div
           v-for="target in MAJOR_TARGETS"
           :key="target.id"
           @click="openCategoryDetail(target)"
           :class="[
             'group rounded-xl border transition-all duration-150 flex flex-col justify-between overflow-hidden select-none',
-            'print:rounded-none print:border-none print:bg-white',
+            'print:rounded-none print:bg-white pc-cell',
             statsMap[target.id]?.studentCount > 0
               ? 'bg-white border-indigo-200 hover:border-indigo-400 hover:shadow-xs cursor-pointer'
               : 'bg-slate-50/70 border-slate-200/70 cursor-default opacity-85'
@@ -93,7 +96,7 @@
           <div
             :class="[
               'px-2 py-1.5 text-center text-[11px] font-bold truncate border-b transition-colors',
-              'print:bg-slate-100 print:text-black print:border-black print:py-1 print:text-[9.5px] print:whitespace-normal print:overflow-visible print:wrap-break-word print:leading-tight',
+              'print:text-black pc-name print:py-1 print:text-[9.5px] print:whitespace-normal print:overflow-visible print:wrap-break-word print:leading-tight',
               target.id === 'MED'
                 ? 'bg-rose-50 text-rose-800 border-rose-200 font-black'
                 : statsMap[target.id]?.studentCount > 0
@@ -159,14 +162,14 @@
       </div>
 
       <!-- Regional fluid table grid -->
-      <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-1.5 print:grid-cols-6 print:gap-px print:border print:border-black print:bg-black">
+      <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-1.5 print:grid-cols-6 print:gap-0 print:bg-white pc-grid">
         <div
           v-for="target in REGIONAL_TARGETS"
           :key="target.id"
           @click="openCategoryDetail(target)"
           :class="[
             'group rounded-xl border transition-all duration-150 flex flex-col justify-between overflow-hidden select-none',
-            'print:rounded-none print:border-none print:bg-white',
+            'print:rounded-none print:bg-white pc-cell',
             statsMap[target.id]?.studentCount > 0
               ? 'bg-white border-emerald-200 hover:border-emerald-400 hover:shadow-xs cursor-pointer'
               : 'bg-slate-50/70 border-slate-200/70 cursor-default opacity-85'
@@ -176,7 +179,7 @@
           <div
             :class="[
               'px-2 py-1.5 text-center text-[11px] font-bold truncate border-b transition-colors',
-              'print:bg-slate-100 print:text-black print:border-black print:py-1 print:text-[9.5px] print:whitespace-normal print:overflow-visible print:wrap-break-word print:leading-tight',
+              'print:text-black pc-name print:py-1 print:text-[9.5px] print:whitespace-normal print:overflow-visible print:wrap-break-word print:leading-tight',
               statsMap[target.id]?.studentCount > 0
                 ? 'bg-emerald-50/60 text-slate-800 border-emerald-100 group-hover:bg-emerald-100/70'
                 : 'bg-slate-100/80 text-slate-600 border-slate-200'
@@ -648,6 +651,29 @@ const MAJOR_TARGETS = [
 // -------------------------------------------------------------
 // 4. 그 밖의 대학 권역별 분류 정의 (사용자 지정 권역)
 // -------------------------------------------------------------
+// 주요 대학은 본교 합격만 셈. 아래 분교 캠퍼스는 주요 대학 칸에서 빼고 '그 밖의 대학(권역별)'로 보냄
+//  (한양대 에리카는 자기 칸이 따로 있으므로 그대로, 의치한약수는 캠퍼스와 관계없이 학과로 셈)
+const BRANCH_CAMPUSES = [
+  { univ: /연세대/, campus: /원주|미래/ },
+  { univ: /중앙대/, campus: /안성/ },
+  { univ: /한국외국어대|한국외대/, campus: /글로벌/ },
+  { univ: /건국대/, campus: /글로컬|충주/ },
+  { univ: /동국대/, campus: /경주|WISE|와이즈/ },
+  { univ: /홍익대/, campus: /세종/ },
+  { univ: /단국대/, campus: /천안/ },
+  { univ: /고려대/, campus: /세종/ },
+]
+function isBranchCampus(app) {
+  const u = String(app?.univName || '')
+  return BRANCH_CAMPUSES.some((b) => b.univ.test(u) && b.campus.test(u))
+}
+const KEEP_BRANCH_IDS = new Set(['MED', 'HANYANG_ERICA'])
+MAJOR_TARGETS.forEach((t) => {
+  if (KEEP_BRANCH_IDS.has(t.id)) return
+  const base = t.matcher
+  t.matcher = (app) => !isBranchCampus(app) && base(app)
+})
+
 function matchesAnyMajorTarget(app) {
   // 의치한약수(MED)를 제외한 30개 대학 중 하나에 해당하면 주요 대학으로 분류
   return MAJOR_TARGETS.slice(1).some(t => t.matcher(app))
@@ -818,7 +844,7 @@ function handlePrint() {
 @media print {
   @page {
     size: A4 portrait !important;
-    margin: 8mm 10mm !important;
+    margin: 15mm !important;
   }
   /* Hide interactive web chrome during print */
   :global(body) {
@@ -841,6 +867,29 @@ function handlePrint() {
     max-width: 100% !important;
     break-inside: avoid;
     page-break-inside: avoid;
+  }
+  /* 합격 현황표: 배경색 없이 선만, 대학 이름 칸만 아주 옅은 회색 */
+  .pc-grid {
+    background: #fff !important;
+    border-top: 1px solid #000 !important;
+    border-left: 1px solid #000 !important;
+  }
+  .pc-cell {
+    background: #fff !important;
+    opacity: 1 !important;
+    border: 0 !important;
+    border-right: 1px solid #000 !important;
+    border-bottom: 1px solid #000 !important;
+  }
+  .pc-cell > div {
+    background: #fff !important;
+  }
+  .pc-cell > .pc-name {
+    background: #f4f4f4 !important;
+    color: #000 !important;
+    border-bottom: 1px solid #000 !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
   }
 }
 </style>

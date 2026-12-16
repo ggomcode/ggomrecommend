@@ -7,6 +7,15 @@
           <h2 class="text-lg font-black text-slate-900 m-0">{{ selectedAcademicYear }}학년도 학급별 지원·합불 현황 <span class="text-sm font-bold text-indigo-600">· {{ viewLabel }}</span></h2>
           <p class="text-xs text-slate-500 m-0 mt-0.5">지원 한 건을 한 줄로 보여 줍니다. 학급·계열·전형 등은 위쪽 필터에서 고릅니다.</p>
         </div>
+        <!-- 추가입력: 대교협 자료에 없는 지원(종이 원서 등)을 직접 추가 -->
+        <div v-if="canEdit" class="ml-auto flex items-center gap-2">
+          <span class="hidden md:block text-[11px] text-slate-500 text-right leading-snug max-w-72">
+            대교협 원서 전송·담임 입력 어디에도 없는 지원<br />(종이 원서 등)은 [추가입력]으로 넣은 뒤 결과를 입력하세요.
+          </span>
+          <button type="button" @click="openManual"
+            title="대교협 원서 전송 자료에도, 담임이 입력한 대교협 수시 시트에도 없는 지원(종이 원서로 낸 경우 등)을 직접 추가합니다. 추가한 지원은 표에 '추가입력'으로 표시되고, 그 줄에서 합불을 입력하면 됩니다."
+            class="px-3 py-2 rounded-xl bg-slate-900 text-white text-sm font-bold hover:bg-slate-700 whitespace-nowrap">＋ 추가입력</button>
+        </div>
       </div>
 
       <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
@@ -61,7 +70,11 @@
                 </td>
               </template>
               <td class="px-2 py-1.5 border border-slate-200 text-center text-slate-400">{{ row.idx + 1 }}</td>
-              <td class="px-2 py-1.5 border border-slate-200 font-bold text-slate-900 whitespace-nowrap">{{ row.app.univName }}</td>
+              <td class="px-2 py-1.5 border border-slate-200 font-bold text-slate-900 whitespace-nowrap">
+                {{ row.app.univName }}
+                <span v-if="isManualApp(row.app)" class="ml-1 px-1.5 py-0.5 rounded-md text-[9px] font-black bg-violet-100 text-violet-700" title="대교협 자료에 없어 직접 추가한 지원">추가입력</span>
+                <button v-if="canEdit && isManualApp(row.app)" type="button" @click="deleteManual(row)" class="ml-1 text-[10px] text-slate-400 underline hover:text-rose-600" title="추가입력한 지원을 지웁니다">지원 지우기</button>
+              </td>
               <td class="px-2 py-1.5 border border-slate-200 text-slate-600">{{ row.app.admissionDetailType || row.app.admissionType }}</td>
               <td class="px-2 py-1.5 border border-slate-200 text-slate-600">{{ row.app.dept }}</td>
               <td class="px-2 py-1.5 border border-slate-200 text-center">
@@ -140,6 +153,86 @@
       </div>
     </div>
 
+
+    <!-- 추가입력 창 -->
+    <div v-if="manual.open" class="fixed inset-0 z-90 bg-black/40 flex items-center justify-center p-4" @click.self="manual.open = false">
+      <div class="bg-white rounded-3xl shadow-2xl w-full max-w-lg p-5 space-y-4">
+        <div>
+          <p class="text-base font-black text-slate-900 m-0">지원 추가입력</p>
+          <p class="text-xs text-slate-500 m-0 mt-1 leading-relaxed">
+            대교협 원서 전송 자료에도, 담임이 입력한 대교협 수시 시트에도 없는 지원(종이 원서 등)을 넣습니다.
+            추가한 지원은 표에 '추가입력'으로 나오고, 그 줄에서 합불을 입력하면 됩니다. 통계에는 1분 안에 반영됩니다.
+          </p>
+        </div>
+
+        <div class="grid grid-cols-3 gap-2 items-end">
+          <label class="text-xs font-bold text-slate-600">구분
+            <select v-model="manual.studentType" class="mt-1 w-full px-2 py-2 rounded-xl border border-slate-300 text-sm">
+              <option value="재학생">재학생</option>
+              <option value="졸업생">졸업생</option>
+            </select>
+          </label>
+          <template v-if="manual.studentType === '재학생'">
+            <label class="text-xs font-bold text-slate-600">학급
+              <select v-model="manual.classNo" class="mt-1 w-full px-2 py-2 rounded-xl border border-slate-300 text-sm">
+                <option value="">선택</option>
+                <option v-for="c in manualClassOptions" :key="c" :value="String(c)">{{ c }}반</option>
+              </select>
+            </label>
+            <label class="text-xs font-bold text-slate-600">번호
+              <select v-model="manual.studentNo" class="mt-1 w-full px-2 py-2 rounded-xl border border-slate-300 text-sm">
+                <option value="">선택</option>
+                <option v-for="n in 40" :key="n" :value="String(n)">{{ n }}번{{ rosterName(manual.classNo, n) ? ` ${maskName(rosterName(manual.classNo, n))}` : '' }}</option>
+              </select>
+            </label>
+          </template>
+          <template v-else>
+            <label class="text-xs font-bold text-slate-600">졸업 학년도
+              <input v-model="manual.gradYear" type="text" inputmode="numeric" maxlength="4" placeholder="예: 2025"
+                class="mt-1 w-full px-2 py-2 rounded-xl border border-slate-300 text-sm" />
+            </label>
+            <label class="text-xs font-bold text-slate-600">졸업 당시 학번
+              <input v-model="manual.hakbun" type="text" inputmode="numeric" maxlength="5" placeholder="예: 30512"
+                class="mt-1 w-full px-2 py-2 rounded-xl border border-slate-300 text-sm" />
+            </label>
+          </template>
+        </div>
+
+        <label class="block text-xs font-bold text-slate-600">이름
+          <input v-model="manual.name" type="text" list="manual-name-list" placeholder="이름"
+            class="mt-1 w-full px-3 py-2 rounded-xl border border-slate-300 text-sm" />
+          <datalist id="manual-name-list">
+            <option v-for="n in manualNameOptions" :key="n" :value="n" />
+          </datalist>
+        </label>
+        <label class="block text-xs font-bold text-slate-600">대학명
+          <input v-model="manual.univ" type="text" list="manual-univ-list" placeholder="예: 서강대학교(서울)"
+            class="mt-1 w-full px-3 py-2 rounded-xl border border-slate-300 text-sm" />
+          <datalist id="manual-univ-list">
+            <option v-for="u in univOptions" :key="u" :value="u" />
+          </datalist>
+        </label>
+        <div class="grid grid-cols-2 gap-2">
+          <label class="text-xs font-bold text-slate-600">세부전형
+            <input v-model="manual.track" type="text" placeholder="예: 학생부종합(기회균형)"
+              class="mt-1 w-full px-3 py-2 rounded-xl border border-slate-300 text-sm" />
+          </label>
+          <label class="text-xs font-bold text-slate-600">지원학과(부)
+            <input v-model="manual.dept" type="text" placeholder="예: 컴퓨터공학과"
+              class="mt-1 w-full px-3 py-2 rounded-xl border border-slate-300 text-sm" />
+          </label>
+        </div>
+
+        <p v-if="manual.error" class="text-xs font-bold text-rose-600 m-0 p-2.5 rounded-xl bg-rose-50 border border-rose-200">{{ manual.error }}</p>
+
+        <div class="flex gap-2">
+          <button type="button" @click="manual.open = false" class="flex-1 py-2.5 rounded-xl border border-slate-300 bg-white text-sm font-bold text-slate-600">닫기</button>
+          <button type="button" :disabled="manual.busy" @click="saveManual" class="flex-2 py-2.5 rounded-xl bg-indigo-600 text-white text-sm font-bold disabled:bg-slate-300">
+            {{ manual.busy ? '추가하는 중...' : '추가하기' }}
+          </button>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -154,7 +247,7 @@ import { ref, computed, onMounted, watch, nextTick } from 'vue'
 import { Doughnut, Bar } from 'vue-chartjs'
 import { Chart as ChartJS, BarController, LineController } from 'chart.js'
 import { useData } from '../../composables/useStatData'
-import { staffIsAllowed, staffSubmitResult, staffClearResult } from '../../../api/kcueResultApi'
+import { staffIsAllowed, staffSubmitResult, staffClearResult, staffManualAdd, staffManualDelete } from '../../../api/kcueResultApi'
 import { judgeMinScore, minWarnOnPass, MIN_CHECK_STYLE } from '../../utils/minScoreCheck'
 
 ChartJS.register(BarController, LineController)   // 막대 그래프 안에 합격률 선을 함께 그림
@@ -559,4 +652,88 @@ async function clearRow(row) {
     busyKey.value = ''
   }
 }
+// ── 추가입력 (대교협 자료에 없는 지원: 종이 원서 등) ──
+const isManualApp = (a) => a?.dataOrigin === 'manual' || a?.rawRow?._origin === 'manual'
+const manual = ref({ open: false, busy: false, error: '', studentType: '재학생', classNo: '', studentNo: '', gradYear: '', hakbun: '', name: '', univ: '', track: '', dept: '' })
+const manualClassOptions = computed(() => [...new Set([...classList.value.map(Number).filter(Boolean), ...Array.from({ length: 11 }, (_, i) => i + 1)])].sort((x, y) => x - y))
+// 자료에 있는 재학생 이름 (학급·번호로 찾기)
+const rosterName = (classNo, no) => {
+  if (!classNo || !no) return ''
+  const hit = rows.value.find((a) => !isGrad(a) && String(a.classNum) === String(classNo) && String(a.studentNum) === String(no))
+  return hit ? hit.name : ''
+}
+const manualNameOptions = computed(() => {
+  const m = manual.value
+  const list = rows.value.filter((a) => (m.studentType === '재학생'
+    ? !isGrad(a) && (!m.classNo || String(a.classNum) === String(m.classNo))
+    : isGrad(a)))
+  return [...new Set(list.map((a) => a.name))].sort((x, y) => x.localeCompare(y, 'ko'))
+})
+const univOptions = computed(() => [...new Set(rows.value.map((a) => a.univName).filter(Boolean))].sort((x, y) => x.localeCompare(y, 'ko')))
+// 학급·번호를 고르면 이름을 자동으로 채움 (자료에 있을 때)
+watch(() => [manual.value.classNo, manual.value.studentNo], ([c, n]) => {
+  if (manual.value.studentType !== '재학생') return
+  const nm = rosterName(c, n)
+  if (nm) manual.value.name = nm
+})
+
+function openManual() {
+  const [c, n] = String(selectedClass.value).match(/^\d+$/) ? [String(selectedClass.value), ''] : ['', '']
+  manual.value = { open: true, busy: false, error: '', studentType: '재학생', classNo: c, studentNo: n, gradYear: '', hakbun: '', name: '', univ: '', track: '', dept: '' }
+}
+
+async function saveManual() {
+  const m = manual.value
+  m.error = ''
+  const p = { student_type: m.studentType, name: m.name.trim(), univ_name: m.univ.trim(), track: m.track.trim(), dept: m.dept.trim() }
+  if (m.studentType === '재학생') {
+    if (!m.classNo || !m.studentNo) { m.error = '학급과 번호를 고르세요.'; return }
+    p.class_no = m.classNo; p.student_no = m.studentNo
+  } else {
+    if (!/^\d{4}$/.test(m.gradYear) || !/^\d{5}$/.test(m.hakbun)) { m.error = '졸업 학년도(4자리)와 졸업 당시 학번(5자리)을 입력하세요.'; return }
+    p.grad_year = m.gradYear; p.hakbun = m.hakbun
+  }
+  if (!p.name) { m.error = '이름을 입력하세요.'; return }
+  if (!p.univ_name) { m.error = '대학명을 입력하세요.'; return }
+  m.busy = true
+  try {
+    const res = await staffManualAdd(p)
+    if (res?.status !== 'saved') throw new Error('추가하지 못했습니다.')
+    // 통계 다시 계산(1분)을 기다리지 않고 표에 바로 넣음
+    const grad = m.studentType === '졸업생'
+    const classNum = grad ? `${m.gradYear}졸업` : String(Number(m.classNo))
+    const studentNum = grad ? String(Number(m.hakbun.slice(3, 5))) : String(Number(m.studentNo))
+    const same = rows.value.find((a) => a.name === p.name && String(a.classNum) === classNum && String(a.studentNum) === studentNum)
+    applications.value.push({
+      id: `manual_${res.app_key}`, grade: 3, classNum, studentNum, name: p.name,
+      studentKey: same?.studentKey || `3-${classNum}-${studentNum}_${p.name}`,
+      isGraduate: grad, studentType: m.studentType, schoolType: /전문대|보건대|기능대|폴리텍/.test(p.univ_name) ? '전문대' : '일반대',
+      univName: p.univ_name, period: '수시', admissionType: p.track, admissionMajorType: p.track, admissionDetailType: p.track,
+      field: same?.field || '', dept: p.dept, region: '', minScoreReq: '',
+      stage1: '', finalStage: '', failReason: '', candidateRank: '', registerStatus: '', hasResult: false,
+      dataOrigin: 'manual', rawRow: { _app_key: res.app_key, _origin: 'manual' },
+    })
+    m.open = false
+  } catch (e) {
+    const msg = String(e.message || '')
+    m.error = /kcue_staff_manual_add|Could not find|function/.test(msg)
+      ? '서버에 추가입력 기능이 아직 없습니다. 관리자에게 10단계 SQL 실행을 요청하세요.'
+      : (msg || '추가하는 중 오류가 발생했습니다.')
+  } finally {
+    m.busy = false
+  }
+}
+
+async function deleteManual(row) {
+  const app = row.app
+  if (!window.confirm(`${maskName(row.st.name)} · ${app.univName}\n추가입력한 이 지원을 지울까요?`)) return
+  try {
+    await staffManualDelete(appKeyOf(app))
+    const i = applications.value.indexOf(app)
+    if (i >= 0) applications.value.splice(i, 1)
+  } catch (e) {
+    window.alert(e.message || '지우는 중 오류가 발생했습니다.')
+  }
+}
+
 </script>

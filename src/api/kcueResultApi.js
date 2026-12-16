@@ -209,6 +209,19 @@ export async function staffFetchApps(student) {
   })
 }
 
+/**
+ * 추가입력: 대교협 전송·담임 입력에 없는 지원(종이 원서 등) 직접 추가 (교사·관리자, 서버 phase10 필요)
+ * @param p {student_type, class_no, student_no, grad_year, hakbun, name, univ_name, track, dept}
+ */
+export async function staffManualAdd(p) {
+  return rpc('kcue_staff_manual_add', { p })
+}
+
+/** 추가입력한 지원 지우기 (교사·관리자) */
+export async function staffManualDelete(appKey) {
+  return rpc('kcue_staff_manual_delete', { p_app_key: appKey })
+}
+
 /** 합불 결과 지우기 (교사·관리자, 서버 phase8 필요) */
 export async function staffClearResult(appKey) {
   return rpc('kcue_staff_clear_result', { p_app_key: appKey })

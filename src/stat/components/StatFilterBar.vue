@@ -183,7 +183,7 @@ const {
 } = useData()
 
 const hasActiveFilter = computed(() => {
-  return selectedClass.value !== 'ALL' ||
+  return selectedClass.value !== 'ENROLLED' ||   // 기본값 '재학생 전체'와 다르면 필터가 걸린 것
     selectedField.value !== 'ALL' ||
     selectedType.value !== 'ALL' ||
     selectedMajorType.value !== 'ALL' ||

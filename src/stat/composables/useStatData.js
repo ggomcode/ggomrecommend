@@ -1295,7 +1295,7 @@ async function resetMultiYearStatsForYear(year) {
 
 
 // Filters
-const selectedClass = ref('ALL') // ALL, ENROLLED, 1..11, 졸업생
+const selectedClass = ref('ENROLLED') // ALL, ENROLLED, 1..11, 졸업생 — 처음 진입·초기화 때 기본은 '재학생 전체'
 const selectedField = ref('ALL') // ALL, 인문, 자연, 예체능
 const selectedType = ref('ALL') // ALL, 교과, 종합, 실기, 논술
 const selectedMajorType = ref('ALL') // ALL, 일반학생, GROUP_RURAL, GROUP_OPP_NON_RURAL, or specific admissionMajorType
@@ -1498,7 +1498,7 @@ export function useStatData() {
 
   // Reset all filters
   const resetFilters = () => {
-    selectedClass.value = 'ALL'
+    selectedClass.value = 'ENROLLED'
     selectedField.value = 'ALL'
     selectedType.value = 'ALL'
     selectedMajorType.value = 'ALL'

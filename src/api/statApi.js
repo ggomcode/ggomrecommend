@@ -6,11 +6,29 @@ import { isMedicalDept } from '../stat/utils/medicalDept.js'
 
 export const latestSheetSyncedAt = ref('')
 
+/**
+ * 1단계·최종단계 칸 정리: 최종단계에 1단계 결과가 적힌 경우('1단계 합격', '1차합격', '1단계 불합격' 등)
+ *  → 1단계 칸으로 옮기고 최종단계는 비움 (1단계 불합격은 최종 불합격으로 둠)
+ */
+export function normalizeStageCells(stage1Raw, finalRaw) {
+  let stage1 = String(stage1Raw || '').trim()
+  let finalStage = String(finalRaw || '').trim()
+  const compact = finalStage.replace(/\s+/g, '')
+  if (/^(1단계|1차|일차|서류)/.test(compact) && !/최종|최초|충원|추가|추합/.test(compact)) {
+    const isFail = compact.includes('불합')
+    if (!stage1) stage1 = isFail ? '불합격' : '합격'
+    finalStage = isFail ? '불합격' : ''
+  }
+  return { stage1, finalStage }
+}
+
 function formatSyncedAtKorean(raw) {
   if (!raw) return ''
   const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토']
   const s = String(raw).trim()
-  const m = s.match(/(\d{4})[-./](\d{1,2})[-./](\d{1,2})[\sT]+(\d{1,2}):(\d{2})/)
+  // 시간대가 붙은 값(DB의 '…+00', ISO 'Z' 등)은 아래에서 한국 시간으로 바꿈. 시간대 없는 값만 적힌 그대로 씀
+  const hasZone = /(Z|[+-]\d{2}(:?\d{2})?)$/i.test(s) && /[T\s]\d{1,2}:\d{2}/.test(s)
+  const m = hasZone ? null : s.match(/(\d{4})[-./](\d{1,2})[-./](\d{1,2})[\sT]+(\d{1,2}):(\d{2})/)
   if (m) {
     const [, y, mo, d, h, mi] = m
     const w = WEEKDAYS[new Date(Date.UTC(Number(y), Number(mo) - 1, Number(d))).getUTCDay()]
@@ -872,8 +890,9 @@ export function parseKcueRows(csvText, customPassword = null, preparsedObjects =
       score9Grade: getNum('(9등급)일반등급', '일반등급'),
       univConvertedScore: getNum('내점수(환산)', '대학환산점수'),
       univConvertedGrade: getNum('내등급(환산)', '대학환산등급'),
-      stage1: String(getVal('1단계')).trim(),
-      finalStage: String(getVal('최종단계')).trim(),
+      // 최종단계 칸에 '1단계 합격'·'1차 합격'처럼 적힌 값은 1단계 결과로 옮기고 최종단계는 비움
+      //  → 합격 집계(최초·충원 합격만)에서 1단계 합격이 섞이지 않음
+      ...normalizeStageCells(String(getVal('1단계')).trim(), String(getVal('최종단계')).trim()),
       failReason: String(getVal('불합격사유')).trim(),
       candidateRank: String(getVal('최초후보순위')).trim(),
       registerStatus: String(getVal('등록여부')).trim(),
@@ -1059,7 +1078,8 @@ export async function fetchKcueStatRowsFromSupabase(year) {
     return null
   }
   if (!data || data.ready !== true || !Array.isArray(data.rows)) return null
-  return { rows: data.rows, builtAt: data.built_at || null }
+  // resultsUpdatedAt: 합불 DB 마지막 수정 시각 (10단계 SQL). 없으면 통계 계산 시각
+  return { rows: data.rows, builtAt: data.built_at || null, resultsUpdatedAt: data.results_updated_at || null }
 }
 
 export async function fetchAndParseKcueYearData(sheetId, year, type = '수시', customPassword = null, options = {}) {
@@ -1071,8 +1091,10 @@ export async function fetchAndParseKcueYearData(sheetId, year, type = '수시', 
     try {
       const sb = await fetchKcueStatRowsFromSupabase(year)
       if (sb) {
-        if (sb.builtAt) {
-          const formatted = formatSyncedAtKorean(sb.builtAt)
+        // '(… 현재)' 표시 = 합불 DB가 마지막으로 바뀐 시각 (없으면 통계 계산 시각), 한국 시간
+        const stamp = sb.resultsUpdatedAt || sb.builtAt
+        if (stamp) {
+          const formatted = formatSyncedAtKorean(stamp)
           if (formatted) latestSheetSyncedAt.value = formatted
         }
         return parseKcueRows(null, null, sb.rows)

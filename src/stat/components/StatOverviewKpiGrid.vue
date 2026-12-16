@@ -1,6 +1,6 @@
 <template>
   <!-- Top 7 KPI Cards Grid -->
-  <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-3 sm:gap-4">
+  <div class="kpi-grid grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-3 sm:gap-4">
     <!-- 1. Enrolled Students -->
     <div class="bg-white rounded-2xl p-4 border border-slate-200/80 shadow-xs hover:shadow-md transition-shadow">
       <div class="flex items-center justify-between text-slate-400 mb-2">
@@ -135,3 +135,18 @@ const {
   currentApplicantRate
 } = useData()
 </script>
+
+<style scoped>
+/* 인쇄: 7개 카드를 한 줄에 작게 */
+@media print {
+  .kpi-grid { grid-template-columns: repeat(7, minmax(0, 1fr)) !important; gap: 1.5mm !important; }
+  .kpi-grid > div { padding: 1.5mm 2mm !important; border-radius: 4px !important; box-shadow: none !important; border-color: #999 !important; }
+  .kpi-grid > div > div:first-child { margin-bottom: 0.5mm !important; }
+  .kpi-grid > div > div:first-child > span:first-child { font-size: 7.5pt !important; letter-spacing: 0 !important; white-space: nowrap; color: #000 !important; }
+  .kpi-grid > div > div:first-child > span:last-child { display: none !important; }
+  .kpi-grid > div > div:nth-child(2) { font-size: 13pt !important; line-height: 1.15 !important; }
+  .kpi-grid > div > div:nth-child(2) span { font-size: 7pt !important; }
+  .kpi-grid > div > div:nth-child(n+3) { margin-top: 0.3mm !important; font-size: 6.5pt !important; line-height: 1.2 !important; }
+  .kpi-grid > div > div:nth-child(n+3) span { display: none !important; }
+}
+</style>
