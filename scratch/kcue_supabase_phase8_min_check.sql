@@ -91,6 +91,46 @@ begin
 end;
 $$;
 
+-- 입력값 검증 다시 정의: 예비번호(wait_rank)에 숫자뿐 아니라 글자·기호도 허용 (예: A-12, 12(2차))
+--   · 앞뒤 공백 제거, 20자 이내, 줄바꿈·제어문자만 막음. 나머지 규칙은 2단계와 같음
+create or replace function kcue_private.validate_result(p_vals jsonb)
+returns jsonb language plpgsql stable security definer set search_path = '' as $$
+declare
+  v_opts jsonb;
+  v_out  jsonb := '{}'::jsonb;
+  f text;
+  v text;
+begin
+  if p_vals is null or jsonb_typeof(p_vals) <> 'object' then
+    raise exception 'invalid values';
+  end if;
+  select value::jsonb into v_opts from kcue_private.settings where key = 'apps:result_options';
+
+  foreach f in array kcue_private.result_fields() loop
+    v := btrim(coalesce(p_vals ->> f, ''));
+    if f = 'wait_rank' then
+      if char_length(v) > 20 then raise exception '예비번호는 20자 이내로 입력하세요'; end if;
+      if v ~ '[[:cntrl:]]' then raise exception '예비번호에 줄바꿈 등은 넣을 수 없습니다'; end if;
+    else
+      if not (v_opts -> f) ? v then raise exception '허용되지 않는 값입니다: % = %', f, v; end if;
+    end if;
+    v_out := v_out || jsonb_build_object(f, v);
+  end loop;
+
+  if (v_out ->> 'wait_type') = '직접입력' and (v_out ->> 'wait_rank') = '' then
+    raise exception '후보순위를 직접 입력하세요';
+  end if;
+  if (v_out ->> 'wait_type') <> '직접입력' and (v_out ->> 'wait_rank') <> '' then
+    v_out := jsonb_set(v_out, '{wait_rank}', '""');
+  end if;
+  if not exists (select 1 from jsonb_each_text(v_out) e where e.value <> '') then
+    raise exception '입력할 내용이 없습니다';
+  end if;
+  return v_out;
+end;
+$$;
+revoke execute on function kcue_private.validate_result(jsonb)                       from public, anon, authenticated;
+
 -- 교사·관리자: 합불 결과 지우기 (대입 통계(학급별) 표의 [삭제])
 --   현재 값은 항목별 '가장 나중 입력'이므로, 6개 항목을 모두 빈 값으로 한 번 기록하면 '발표 전'이 됨 (기록은 남음)
 create or replace function public.kcue_staff_clear_result(p_app_key text)

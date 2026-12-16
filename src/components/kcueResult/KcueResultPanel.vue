@@ -138,9 +138,8 @@
           v-if="initial === 'wait'"
           v-model="form.wait_rank"
           type="text"
-          inputmode="numeric"
-          maxlength="5"
-          placeholder="예비 번호 (숫자)"
+          maxlength="20"
+          placeholder="예비 번호 (예: 12, A-12)"
           class="mt-2 w-full px-3 py-3 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
         />
       </div>
@@ -521,7 +520,7 @@ function setFinalUi(v) {
 /** 화면 선택 → 원본 시트와 같은 값으로 변환 */
 function cleanedValues() {
   const v = { ...form.value }
-  const rank = String(v.wait_rank || '').replace(/\D/g, '')
+  const rank = String(v.wait_rank || '').replace(/[\r\n\t]/g, '').trim().slice(0, 20)   // 글자·기호도 그대로
   v.wait_type = ''
   v.wait_rank = ''
 
@@ -559,8 +558,8 @@ async function submit() {
   const a = current.value
   if (!a) return
   formError.value = ''
-  if (initial.value === 'wait' && form.value.stage1 !== '불합격' && !String(form.value.wait_rank || '').replace(/\D/g, '')) {
-    formError.value = '예비 합격을 골랐다면 예비 번호를 숫자로 입력하세요.'
+  if (initial.value === 'wait' && form.value.stage1 !== '불합격' && !String(form.value.wait_rank || '').trim()) {
+    formError.value = '예비 합격을 골랐다면 예비 번호를 입력하세요.'
     return
   }
   const vals = cleanedValues()
@@ -569,7 +568,7 @@ async function submit() {
     return
   }
   if (vals.wait_type === '직접입력' && !vals.wait_rank) {
-    formError.value = '예비 번호를 숫자로 입력하세요.'
+    formError.value = '예비 번호를 입력하세요.'
     return
   }
   if (passAgainstMin.value) {

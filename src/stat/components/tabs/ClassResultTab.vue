@@ -82,12 +82,12 @@
                   <p v-if="PASS.has(draftOf(row.app).status) && minWarnOnPass(minOf(row.st, row.app))" class="m-0 mt-0.5 text-[10px] font-black text-rose-600" title="시스템 판단으로는 수능최저 미충족입니다. 실제 결과를 확인하세요.">⚠ 최저 미충족인데 합격</p>
                 </td>
                 <td class="px-1 py-1 border border-slate-200">
-                  <input v-if="['wait', 'chuga', 'fail'].includes(draftOf(row.app).status)" :value="draftOf(row.app).rank" :data-r="ri" data-c="1"
-                    @input="setDraft(row.app, { rank: $event.target.value.replace(/\D/g, '').slice(0, 5) })"
+                  <input v-if="showRank(row.app)" :value="draftOf(row.app).rank" :data-r="ri" data-c="1"
+                    @input="setDraft(row.app, { rank: cleanRank($event.target.value) })"
                     @keydown="onGridKey($event, row, ri, 1)" @blur="saveRow(row)"
-                    type="text" inputmode="numeric" placeholder="번호"
+                    type="text" maxlength="20" placeholder="번호"
                     class="w-full px-1.5 py-1 rounded-lg border text-xs text-center focus:outline-none focus:ring-2 focus:ring-indigo-400"
-                    :class="draftOf(row.app).status === 'wait' && !draftOf(row.app).rank ? 'border-rose-400 bg-rose-50' : 'border-slate-300'" />
+                    :class="draftOf(row.app).status === 'wait' && !String(draftOf(row.app).rank || '').trim() ? 'border-rose-400 bg-rose-50' : 'border-slate-300'" />
                 </td>
                 <td class="px-1 py-1 border border-slate-200 text-center">
                   <input v-if="PASS.has(draftOf(row.app).status)" type="checkbox" :checked="draftOf(row.app).register" :data-r="ri" data-c="2"
@@ -200,11 +200,20 @@ const STATUS = {
 }
 const PASS = new Set(['first', 'chuga'])
 
+// 예비번호: 숫자뿐 아니라 글자·기호도 그대로 (예: A-12)
+const NOT_RANK = new Set(['', '직접입력', '후보순위없음', '-'])
 const rankOf = (a) => {
-  const r = String(a.rawRow?.col_25 ?? '').replace(/\D/g, '')
+  const r = String(a.rawRow?.col_25 ?? '').trim()
   if (r) return r
-  const c = String(a.candidateRank || '').replace(/\D/g, '')
-  return c
+  const c = String(a.candidateRank || '').trim()
+  return NOT_RANK.has(c) ? '' : c
+}
+const cleanRank = (v) => String(v ?? '').replace(/[\r\n\t]/g, '').slice(0, 20)
+// 예비번호 칸: 예비·충원은 항상, 불합격은 이미 예비번호가 있을 때만
+const showRank = (app) => {
+  const d = draftOf(app)
+  if (d.status === 'wait' || d.status === 'chuga') return true
+  return d.status === 'fail' && !!(String(d.rank || '').trim() || rankOf(app))
 }
 
 // 저장된 값 → 화면 상태 (시트 표기 차이도 흡수)
@@ -416,7 +425,7 @@ const busyKey = ref('')
 
 // 화면 선택 → 학생 입력 화면(KcueResultPanel.cleanedValues)과 같은 규칙의 저장 값
 function toValues(status, rankRaw, register, prevStage1) {
-  const rank = String(rankRaw || '').replace(/\D/g, '')
+  const rank = cleanRank(rankRaw).trim()   // 예비번호는 글자·기호도 그대로
   const v = { stage1: prevStage1 === '합격' ? '합격' : '', final: '', fail_reason: '', wait_type: '', wait_rank: '', register: '' }
   if (status === 'stage1Pass') v.stage1 = '합격'
   else if (status === 'wait') { v.wait_type = '직접입력'; v.wait_rank = rank }
@@ -456,7 +465,7 @@ async function saveRow(row) {
   const app = row.app
   const d = draftOf(app)
   if (!isDirty(app) || busyKey.value === row.id) return
-  if (d.status === 'wait' && !d.rank) return
+  if (d.status === 'wait' && !String(d.rank || '').trim()) return
   if (PASS.has(d.status) && minWarnOnPass(minOf(row.st, app))) {
     const m = minOf(row.st, app)
     if (!window.confirm(`시스템 판단(참고용)으로는 수능최저 미충족입니다.\n${m.detail || ''}\n\n그래도 합격으로 저장할까요?`)) {
@@ -494,7 +503,8 @@ function onStatusChange(row, ri, status) {
   setDraft(row.app, { status })
   if (status === 'wait') { nextTick(() => focusCell(ri, 1)); return }
   saveRow(row)
-  if (status === 'chuga' || status === 'fail') nextTick(() => focusCell(ri, 1))
+  // 충원은 예비번호 칸으로, 불합격은 예비번호가 이미 있을 때만 (없으면 칸 자체가 없음)
+  if (status === 'chuga' || (status === 'fail' && showRank(row.app))) nextTick(() => focusCell(ri, 1))
 }
 
 // 표 안 칸 이동: 방향키 ↑↓←→, Enter(아래 칸). 칸을 떠나면 그 줄은 바로 저장
