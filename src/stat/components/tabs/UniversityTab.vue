@@ -1,7 +1,7 @@
 <template>
   <div class="space-y-6 print:space-y-3">
     <!-- 🖨️ 인쇄 전용 제목 -->
-    <h1 class="hidden print:block text-center text-[20pt] font-black text-black tracking-tight m-0 mb-2">{{ selectedAcademicYear }}학년도 대입 주요대학 합격 현황표</h1>
+    <h1 class="hidden print:block text-center text-[20pt] font-black text-black tracking-tight m-0 print:mb-[10mm]!">{{ selectedAcademicYear }}학년도 대입 주요대학 합격 현황표</h1>
     <!-- 📊 상단 7대 대입 지원 핵심 KPI 카드 (3학년 총원, 지원자, 접수건수, 수도권, 학추, 농어촌, 주요대) -->
     <StatOverviewKpiGrid />
 
