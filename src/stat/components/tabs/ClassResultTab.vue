@@ -20,7 +20,7 @@
       <!-- 관리자 입력 안내 -->
       <div v-if="isStaffUser" class="text-xs rounded-xl px-3 py-2 border"
         :class="canEdit ? 'bg-indigo-50 border-indigo-200 text-indigo-800' : 'bg-amber-50 border-amber-200 text-amber-800'">
-        <template v-if="canEdit">✏️ 표의 '결과'에서 바로 고르고 [저장]을 누르면 됩니다. 예비·충원·불합격은 예비번호를, 합격은 등록 여부를 같은 줄에서 입력합니다. [삭제]는 입력된 결과를 지웁니다. 학생 입력 화면과 같은 값으로 저장되며, 다른 통계에는 1분 안에 반영됩니다.</template>
+        <template v-if="canEdit">✏️ 표의 '결과'에서 고르면 바로 저장됩니다. 예비·충원·불합격은 옆 칸에 예비번호를 넣고(예비는 번호까지 넣어야 저장), 합격은 등록을 체크하면 저장됩니다. 방향키(↑↓←→)나 Enter로 칸을 옮기면 그 줄이 저장되고, '발표 전'을 고르거나 [삭제]를 누르면 입력된 결과가 지워집니다. 학생 입력 화면과 같은 값으로 저장되며, 다른 통계에는 1분 안에 반영됩니다.</template>
         <template v-else-if="staffChecked && !staffOk">이 계정은 합불 입력 허용 목록에 없어 보기만 가능합니다.</template>
         <template v-else-if="!hasLinkedRows">지금 데이터 출처가 구글 시트라 여기서 입력할 수 없습니다. (환경 설정 → 꼼스탯 데이터 출처를 Supabase로)</template>
         <template v-else>합불 입력 권한을 확인하는 중...</template>
@@ -51,7 +51,7 @@
             </tr>
           </thead>
           <tbody>
-            <tr v-for="row in tableRows" :key="row.id" :class="row.first ? 'border-t-2 border-slate-300' : ''">
+            <tr v-for="(row, ri) in tableRows" :key="row.id" :class="row.first ? 'border-t-2 border-slate-300' : ''">
               <template v-if="row.first">
                 <td :rowspan="row.span" class="px-2 py-1.5 border border-slate-200 text-center font-bold text-slate-700 align-top bg-slate-50/60">{{ showClass(row.st) }}</td>
                 <td :rowspan="row.span" class="px-2 py-1.5 border border-slate-200 text-center text-slate-600 align-top bg-slate-50/60">{{ isFullMaskActive() ? '*' : row.st.studentNum }}</td>
@@ -72,32 +72,36 @@
 
               <!-- 결과: 편집 가능하면 표 안에서 바로 고름 -->
               <template v-if="editableApp(row.app)">
+                <!-- 결과: 고르면 바로 저장 (예비는 번호까지 넣어야 저장). 방향키·Enter로 칸 이동 -->
                 <td class="px-1 py-1 border border-slate-200" :class="STATUS[draftOf(row.app).status].cell">
-                  <select :value="draftOf(row.app).status" @change="setDraft(row.app, { status: $event.target.value })"
+                  <select :value="draftOf(row.app).status" :data-r="ri" data-c="0"
+                    @change="onStatusChange(row, ri, $event.target.value)" @keydown="onGridKey($event, row, ri, 0)"
                     class="w-full px-1.5 py-1 rounded-lg border border-slate-300 bg-white text-xs font-bold focus:outline-none focus:ring-2 focus:ring-indigo-400">
                     <option v-for="(s, k) in STATUS" :key="k" :value="k">{{ s.label }}</option>
                   </select>
                   <p v-if="PASS.has(draftOf(row.app).status) && minWarnOnPass(minOf(row.st, row.app))" class="m-0 mt-0.5 text-[10px] font-black text-rose-600" title="시스템 판단으로는 수능최저 미충족입니다. 실제 결과를 확인하세요.">⚠ 최저 미충족인데 합격</p>
                 </td>
                 <td class="px-1 py-1 border border-slate-200">
-                  <input v-if="['wait', 'chuga', 'fail'].includes(draftOf(row.app).status)" :value="draftOf(row.app).rank"
-                    @input="setDraft(row.app, { rank: $event.target.value.replace(/\D/g, '').slice(0, 5) })" @keydown.enter="saveRow(row)"
+                  <input v-if="['wait', 'chuga', 'fail'].includes(draftOf(row.app).status)" :value="draftOf(row.app).rank" :data-r="ri" data-c="1"
+                    @input="setDraft(row.app, { rank: $event.target.value.replace(/\D/g, '').slice(0, 5) })"
+                    @keydown="onGridKey($event, row, ri, 1)" @blur="saveRow(row)"
                     type="text" inputmode="numeric" placeholder="번호"
                     class="w-full px-1.5 py-1 rounded-lg border text-xs text-center focus:outline-none focus:ring-2 focus:ring-indigo-400"
                     :class="draftOf(row.app).status === 'wait' && !draftOf(row.app).rank ? 'border-rose-400 bg-rose-50' : 'border-slate-300'" />
                 </td>
                 <td class="px-1 py-1 border border-slate-200 text-center">
-                  <input v-if="PASS.has(draftOf(row.app).status)" type="checkbox" :checked="draftOf(row.app).register"
-                    @change="setDraft(row.app, { register: $event.target.checked })" class="w-4 h-4" />
+                  <input v-if="PASS.has(draftOf(row.app).status)" type="checkbox" :checked="draftOf(row.app).register" :data-r="ri" data-c="2"
+                    @change="setDraft(row.app, { register: $event.target.checked }); saveRow(row)" @keydown="onGridKey($event, row, ri, 2)" class="w-4 h-4" />
                 </td>
                 <td class="px-1 py-1 border border-slate-200 text-center whitespace-nowrap">
-                  <template v-if="isDirty(row.app)">
-                    <button type="button" @click="saveRow(row)" :disabled="busyKey === row.id"
-                      class="px-2 py-1 rounded-lg bg-indigo-600 text-white text-[11px] font-bold disabled:bg-slate-300">{{ busyKey === row.id ? '저장 중' : '저장' }}</button>
-                    <button type="button" @click="cancelDraft(row.app)" class="ml-1 px-2 py-1 rounded-lg border border-slate-300 text-[11px] font-bold text-slate-600">취소</button>
+                  <span v-if="busyKey === row.id" class="text-[10px] font-bold text-indigo-600">저장 중…</span>
+                  <span v-else-if="rowError[row.id]" class="text-[10px] font-bold text-rose-600" :title="rowError[row.id]">⚠ 저장 안 됨</span>
+                  <span v-else-if="isDirty(row.app)" class="text-[10px] font-bold text-amber-600" title="예비는 번호를 넣어야 저장됩니다">입력 중</span>
+                  <template v-else>
+                    <span v-if="savedKey === row.id" class="text-[10px] font-bold text-emerald-600 mr-1">✓ 저장됨</span>
+                    <button v-if="statusOf(row.app) !== 'pending' || row.app.hasResult" type="button" @click="clearRow(row)"
+                      class="px-2 py-1 rounded-lg border border-rose-200 text-[11px] font-bold text-rose-600 hover:bg-rose-50">삭제</button>
                   </template>
-                  <button v-else-if="statusOf(row.app) !== 'pending' || row.app.hasResult" type="button" @click="clearRow(row)" :disabled="busyKey === row.id"
-                    class="px-2 py-1 rounded-lg border border-rose-200 text-[11px] font-bold text-rose-600 hover:bg-rose-50">삭제</button>
                 </td>
               </template>
               <template v-else>
@@ -146,7 +150,7 @@
 //  · 관리자(합불 입력 허용 계정)는 칸을 눌러 합불 입력·수정
 //    → 학생 입력 화면(KcueResultPanel)과 같은 규칙의 값으로 kcue_staff_submit_result 에 저장
 // ────────────────────────────────────────────────────────────────
-import { ref, computed, onMounted, watch } from 'vue'
+import { ref, computed, onMounted, watch, nextTick } from 'vue'
 import { Doughnut, Bar } from 'vue-chartjs'
 import { Chart as ChartJS, BarController, LineController } from 'chart.js'
 import { useData } from '../../composables/useStatData'
@@ -374,6 +378,8 @@ const isStaffUser = computed(() => auth.isAdmin || auth.isTeacher)
 const hasLinkedRows = computed(() => rows.value.some((a) => appKeyOf(a)))
 const canEdit = computed(() => isStaffUser.value && staffOk.value && hasLinkedRows.value)
 onMounted(async () => {
+  // 이 화면의 기본 보기는 '재학생 전체' (위쪽 학급 칸이 기본값 '재학생+졸업생'일 때만 바꿈)
+  if (String(selectedClass.value ?? 'ALL') === 'ALL') selectedClass.value = 'ENROLLED'
   if (!isStaffUser.value) return
   staffOk.value = await staffIsAllowed().catch(() => false)
   staffChecked.value = true
@@ -440,30 +446,87 @@ function applyLocally(app, v) {
   app.rawRow = { ...(app.rawRow || {}), col_25: v.wait_rank }
 }
 
+// 행별 저장 상태 (저장 버튼 없이 바로 저장)
+const rowError = ref({})
+const savedKey = ref('')
+let savedTimer = null
+
+// 바뀐 행을 바로 저장. 예비인데 번호가 없으면 저장하지 않고 기다림('입력 중')
 async function saveRow(row) {
   const app = row.app
   const d = draftOf(app)
-  if (!isDirty(app)) return
-  if (d.status === 'wait' && !d.rank) {
-    window.alert('예비는 예비 번호를 숫자로 입력하세요.')
-    return
-  }
+  if (!isDirty(app) || busyKey.value === row.id) return
+  if (d.status === 'wait' && !d.rank) return
   if (PASS.has(d.status) && minWarnOnPass(minOf(row.st, app))) {
     const m = minOf(row.st, app)
-    if (!window.confirm(`시스템 판단(참고용)으로는 수능최저 미충족입니다.\n${m.detail || ''}\n\n그래도 합격으로 저장할까요?`)) return
+    if (!window.confirm(`시스템 판단(참고용)으로는 수능최저 미충족입니다.\n${m.detail || ''}\n\n그래도 합격으로 저장할까요?`)) {
+      cancelDraft(app)
+      return
+    }
   }
   const vals = toValues(d.status, d.rank, d.register, String(app.stage1 || '').trim())
-  if (!Object.values(vals).some((x) => x !== '')) return clearRow(row)
+  if (!Object.values(vals).some((x) => x !== '')) {
+    // '발표 전'으로 바꿈 = 입력된 결과 지우기
+    if (!(statusOf(app) !== 'pending' || app.hasResult)) { cancelDraft(app); return }
+    await clearRow(row)
+    if (drafts.value.has(app)) cancelDraft(app)
+    return
+  }
   busyKey.value = row.id
+  delete rowError.value[row.id]
   try {
     const res = await staffSubmitResult(appKeyOf(app), vals, true)
     if (res?.status !== 'saved') throw new Error('저장하지 못했습니다. 잠시 후 다시 시도하세요.')
     applyLocally(app, vals)
     drafts.value.delete(app)
+    savedKey.value = row.id
+    clearTimeout(savedTimer)
+    savedTimer = setTimeout(() => { savedKey.value = '' }, 2000)
   } catch (e) {
-    window.alert(e.message || '저장 중 오류가 발생했습니다.')
+    rowError.value = { ...rowError.value, [row.id]: e.message || '저장 중 오류가 발생했습니다.' }
   } finally {
     busyKey.value = ''
+  }
+}
+
+// 결과를 고르면 바로 저장. 예비·충원·불합격은 예비번호 칸으로 이동 (예비는 번호까지 넣어야 저장)
+function onStatusChange(row, ri, status) {
+  setDraft(row.app, { status })
+  if (status === 'wait') { nextTick(() => focusCell(ri, 1)); return }
+  saveRow(row)
+  if (status === 'chuga' || status === 'fail') nextTick(() => focusCell(ri, 1))
+}
+
+// 표 안 칸 이동: 방향키 ↑↓←→, Enter(아래 칸). 칸을 떠나면 그 줄은 바로 저장
+function focusCell(r, c) {
+  const el = document.querySelector(`[data-r="${r}"][data-c="${c}"]`)
+  if (el) { el.focus(); if (el.select) el.select(); return true }
+  return false
+}
+function onGridKey(e, row, ri, c) {
+  const k = e.key
+  let dr = 0
+  let dc = 0
+  if (k === 'ArrowUp') dr = -1
+  else if (k === 'ArrowDown' || k === 'Enter') dr = 1
+  else if (k === 'ArrowLeft') dc = -1
+  else if (k === 'ArrowRight') dc = 1
+  else return
+  // 글자 칸에서 ←→ 는 커서가 끝에 있을 때만 칸 이동
+  if (dc && e.target.tagName === 'INPUT' && e.target.type === 'text') {
+    const { selectionStart: s, selectionEnd: en, value } = e.target
+    if (s !== en || (dc < 0 && s > 0) || (dc > 0 && s < value.length)) return
+  }
+  e.preventDefault()
+  saveRow(row)
+  const total = tableRows.value.length
+  if (dc) {
+    for (let cc = c + dc; cc >= 0 && cc <= 2; cc += dc) if (focusCell(ri, cc)) return
+    return
+  }
+  // 위·아래: 같은 칸이 있는 가장 가까운 줄로, 없으면 그 줄의 '결과' 칸으로
+  for (let r = ri + dr; r >= 0 && r < total; r += dr) {
+    if (focusCell(r, c) || focusCell(r, 0)) return
   }
 }
 
