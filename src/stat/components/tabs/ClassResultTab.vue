@@ -4,18 +4,9 @@
     <div class="bg-white rounded-3xl border border-slate-200 p-5 shadow-sm space-y-4">
       <div class="flex flex-wrap items-center gap-3">
         <div>
-          <h2 class="text-lg font-black text-slate-900 m-0">{{ selectedAcademicYear }}학년도 학급별 지원·합불 현황</h2>
-          <p class="text-xs text-slate-500 m-0 mt-0.5">학생 한 줄에 지원한 대학과 합불 결과를 모두 보여 줍니다.</p>
+          <h2 class="text-lg font-black text-slate-900 m-0">{{ selectedAcademicYear }}학년도 학급별 지원·합불 현황 <span class="text-sm font-bold text-indigo-600">· {{ viewLabel }}</span></h2>
+          <p class="text-xs text-slate-500 m-0 mt-0.5">지원 한 건을 한 줄로 보여 줍니다. 학급·계열·전형 등은 위쪽 필터에서 고릅니다.</p>
         </div>
-        <select
-          v-model="view"
-          class="ml-auto px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm font-bold focus:outline-none focus:ring-2 focus:ring-indigo-500"
-        >
-          <option value="ENROLLED">재학생 전체</option>
-          <option v-for="c in classList" :key="c" :value="c">{{ classLabel(c) }}</option>
-          <option value="졸업생">졸업생</option>
-          <option value="ALL">재학생 + 졸업생</option>
-        </select>
       </div>
 
       <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
@@ -241,7 +232,7 @@ const subLine = (a) => [a.admissionDetailType || a.admissionType, a.dept].filter
 const appKeyOf = (a) => String(a.rawRow?._app_key || '').trim()
 
 // ── 보기 범위 ──
-//  이 탭의 드롭다운 = 위쪽 공통 필터의 '학급'(selectedClass)과 같은 값 (이 탭에서는 위쪽 학급 칸을 숨김)
+//  학급은 위쪽 공통 필터의 '학급'(selectedClass)을 그대로 씀
 //  표·그래프는 공통 필터(학급·계열·전형·세부전형·지역·검색)를 모두 거친 filteredApplications 로 그림
 const view = computed({
   get: () => String(selectedClass.value ?? 'ALL'),
@@ -252,6 +243,8 @@ const rows = computed(() => (applications.value || []).filter((a) => a && a.name
 const classList = computed(() => [...new Set(rows.value.filter((a) => !isGrad(a)).map((a) => String(a.classNum)))]
   .filter(Boolean).sort((x, y) => (Number(x) || 99) - (Number(y) || 99)))
 const classLabel = (c) => (/^\d+$/.test(c) ? `${c}반` : c)
+// 제목 옆에 지금 보는 범위 표시
+const viewLabel = computed(() => ({ ALL: '재학생 + 졸업생', ENROLLED: '재학생 전체', 졸업생: '졸업생', GRADUATE: '졸업생' }[view.value] || classLabel(view.value)))
 const inView = computed(() => (filteredApplications.value || []).filter((a) => a && a.name && a.univName))
 
 const students = computed(() => {

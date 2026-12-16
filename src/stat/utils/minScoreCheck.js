@@ -15,11 +15,12 @@ const monthOf = (r) => {
   return Number(r?.monthOrder) || 0
 }
 
-/** 판정에 쓸 성적 한 회차: 수능 > 가장 늦은 달 */
+/** 판정에 쓸 성적 한 회차: 수능 실채점 > 수능 가채점 > 가장 늦은 달 모의고사 */
 export function pickExamForMinCheck(records) {
   const list = (records || []).filter(Boolean)
   if (!list.length) return null
-  return [...list].sort((a, b) => monthOf(b) - monthOf(a))[0]
+  const tentative = (r) => (r.isFallbackFromTentative || String(r.sourceTab || '').includes('가채점') ? 1 : 0)
+  return [...list].sort((a, b) => monthOf(b) - monthOf(a) || tentative(a) - tentative(b))[0]
 }
 
 /**
@@ -33,7 +34,8 @@ export function judgeMinScore(minScoreReq, field, records) {
   const exam = pickExamForMinCheck(records)
   if (!exam) return { state: 'unknown', label: '최저 판정 불가', detail: '판정에 쓸 수능·모의고사 성적이 없습니다.', exam: '', req }
   const r = evaluateCsatRequirement(rule, exam)
-  const examName = examText(exam) || (isCsat(exam) ? '수능' : '모의고사')
+  const examName = (examText(exam) || (isCsat(exam) ? '수능' : '모의고사'))
+    + (isCsat(exam) && (exam.isFallbackFromTentative || String(exam.sourceTab || '').includes('가채점')) ? ' (가채점)' : '')
   if (!r?.evaluated || r.status === 'NO_SCORE') {
     return { state: 'unknown', label: '최저 판정 불가', detail: r?.detailText || '성적 일부가 없습니다.', exam: examName, req }
   }

@@ -1429,16 +1429,6 @@ export function smartMergeMockExamRecords(resultRecords = [], tentativeRecords =
   if (!validResultRecords || validResultRecords.length === 0) return validTentativeRecords || []
   if (!validTentativeRecords || validTentativeRecords.length === 0) return validResultRecords || []
 
-  // 결과 시트에 수능(11월) 실제 확정 표준점수 데이터가 존재하는지 확인
-  const hasRealCsatStandardScoreInResult = validResultRecords.some(r => {
-    const is11OrCsat = (r.examName && (r.examName.includes('수능') || r.examName.includes('11'))) ||
-                       (r.rawMonth && (r.rawMonth.includes('수능') || r.rawMonth.includes('11'))) ||
-                       Number(r.monthOrder) === 11
-    const hasStd = (r.korStandardScore && String(r.korStandardScore).trim() !== '') ||
-                   (r.mathStandardScore && String(r.mathStandardScore).trim() !== '')
-    return is11OrCsat && hasStd
-  })
-
   // 1. 결과 시트에 존재하는 월(회차) 집합 (예: '6월', '10월' 등)
   const resultExamMonths = new Set()
   validResultRecords.forEach(r => {
@@ -1461,17 +1451,25 @@ export function smartMergeMockExamRecords(resultRecords = [], tentativeRecords =
     }
   })
 
+  // 2-1. 11월 수능 실채점(결과 시트의 수능 기록)이 있는 학생 — 이 학생의 가채점 수능 기록은 무시
+  //  (회차 이름 표기가 탭마다 달라도 같은 학생이면 버림: 학생키 / 옛 학생키 / 이름+반 으로 대조)
+  const isCsatLike = (r) => (r.examName && (r.examName.includes('수능') || r.examName.includes('대학수학능력') || r.examName.includes('11'))) ||
+                            (r.rawMonth && (r.rawMonth.includes('수능') || r.rawMonth.includes('11'))) ||
+                            Number(r.monthOrder) === 11
+  const personKeys = (r) => [r.studentKey, r.legacyStudentKey, `${String(r.name || '').trim()}|${String(r.classNum || '').trim()}`].filter(Boolean)
+  const realCsatPeople = new Set()
+  validResultRecords.filter(isCsatLike).forEach(r => personKeys(r).forEach(k => realCsatPeople.add(k)))
+
   // 3. 가채점 데이터에서 보완할 레코드 추출 (실응시자만)
   const fallbackRecords = []
   validTentativeRecords.forEach(tr => {
-    const isCsat = (tr.examName && (tr.examName.includes('수능') || tr.examName.includes('11'))) ||
-                   (tr.rawMonth && (tr.rawMonth.includes('수능') || tr.rawMonth.includes('11'))) ||
-                   Number(tr.monthOrder) === 11 ||
-                   String(tr.sourceTab || '').includes('가채점')
+    const isCsat = isCsatLike(tr) || String(tr.sourceTab || '').includes('가채점')
 
-    // 수능 가채점 데이터이고, 결과 시트에 아직 확정 표준점수가 없다면 무조건 가채점 수능 레코드 유지!
-    if (isCsat && !hasRealCsatStandardScoreInResult) {
-      fallbackRecords.push({ ...tr, isFallbackFromTentative: true })
+    if (isCsat) {
+      // 실채점이 입력된 학생: 가채점은 무시
+      if (personKeys(tr).some(k => realCsatPeople.has(k))) return
+      // 실채점이 아직 없는 학생만 가채점 수능 기록 사용 (가채점 표시)
+      fallbackRecords.push({ ...tr, isFallbackFromTentative: true, isTentativeCsat: true })
       return
     }
 

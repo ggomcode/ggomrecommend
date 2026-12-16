@@ -473,7 +473,7 @@
       <!-- ============================================================== -->
       <div v-else class="space-y-6">
         <!-- 1. 핵심 성과 통계 4대 카드 -->
-        <div class="grid grid-cols-1 sm:grid-cols-4 gap-3">
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div class="bg-indigo-50/70 p-4 rounded-2xl border border-indigo-100 text-center">
             <span class="text-xs font-bold text-indigo-700 block mb-1">수능 실응시 인원</span>
             <span class="text-2xl font-black text-indigo-950 font-mono">{{ csatStudents.length }}명</span>
@@ -483,18 +483,13 @@
           </div>
 
           <div class="bg-emerald-50/70 p-4 rounded-2xl border border-emerald-100 text-center">
-            <span class="text-xs font-bold text-emerald-700 block mb-1">수시 최저 통과율</span>
+            <span class="text-xs font-bold text-emerald-700 block mb-1"
+              title="수능 성적이 있는 학생들의 수시 지원 중, 수능최저가 있는 전형을 1건씩 세어 그중 최저를 충족한 비율 (지원 건수 기준, 학생 수 기준 아님)">수시 최저 충족률 (지원 건수)</span>
             <span class="text-2xl font-black text-emerald-800 font-mono">{{ overallStats.passRate }}{{ overallStats.passRate === '-' ? '' : '%' }}</span>
-            <span class="text-[10.5px] text-emerald-600 block mt-1">{{ overallStats.passCards }}건 충족 / 판정 {{ overallStats.totalMinCards }}건</span>
-            <span v-if="overallStats.unknownCards" class="text-[10.5px] text-slate-500 block" title="학과·선택과목별로 기준이 갈리거나 문장을 자동 해석하지 못한 카드 (충족률 계산에서 제외)">
-              + 확인 필요 {{ overallStats.unknownCards }}건 (제외)
+            <span class="text-[10.5px] text-emerald-600 block mt-1">최저 있는 수시 지원 {{ overallStats.totalMinCards }}건 중 {{ overallStats.passCards }}건 충족</span>
+            <span v-if="overallStats.unknownCards" class="text-[10.5px] text-slate-500 block" title="학과·선택과목별로 기준이 갈리거나 문장을 자동 해석하지 못한 지원 (충족률 계산에서 제외)">
+              자동 판정이 안 된 {{ overallStats.unknownCards }}건은 계산에서 뺌
             </span>
-          </div>
-
-          <div class="bg-blue-50/70 p-4 rounded-2xl border border-blue-100 text-center">
-            <span class="text-xs font-bold text-blue-700 block mb-1">최저 100% 충족 학생</span>
-            <span class="text-2xl font-black text-blue-900 font-mono">{{ overallStats.perfectPassCount }}명</span>
-            <span class="text-[10.5px] text-blue-600 block mt-1">지원한 모든 최저 카드 통과</span>
           </div>
 
           <div class="bg-amber-50/70 p-4 rounded-2xl border border-amber-100 text-center">
@@ -831,6 +826,7 @@
                   </td>
                   <td class="p-2.5 text-center whitespace-nowrap">
                     <span
+                      v-if="st.overallDecisionText"
                       class="px-2 py-0.5 rounded text-[10.5px] font-bold"
                       :class="st.overallDecisionClass"
                     >
@@ -861,29 +857,12 @@ const {
   selectedAcademicYear,
   maskName,
   maskClassBadge,
-  formatGrade,
-  selectedClass
+  formatGrade
 } = useData()
 
 const activeViewTab = ref('summary')
 const selectedStudentKey = ref('')
-const classFilter = ref('ALL')
-// '반 선택'은 위쪽 공통 필터의 '학급'과 같은 값으로 맞춤 (둘 중 어디서 바꿔도 같이 바뀜)
-//  · 위쪽이 특정 반이면 그 반, 재학생 전체·전체·졸업생이면 '전체 반'
-//  · 여기서 '전체 반'을 고르면 위쪽이 특정 반이었을 때만 '재학생 전체'로 돌림
-const syncFromGlobal = () => {
-  const v = String(selectedClass.value ?? 'ALL')
-  classFilter.value = /^\d+$/.test(v) ? v : 'ALL'
-}
-syncFromGlobal()
-watch(selectedClass, syncFromGlobal)
-watch(classFilter, (v) => {
-  if (/^\d+$/.test(String(v))) {
-    if (String(selectedClass.value) !== String(v)) selectedClass.value = Number(v)
-  } else if (/^\d+$/.test(String(selectedClass.value ?? ''))) {
-    selectedClass.value = 'ENROLLED'
-  }
-})
+const classFilter = ref('ALL')   // 이 탭은 위쪽 공통 필터를 숨기므로 '반 선택'은 이 위젯 안에서만 씀
 const statusFilter = ref('ALL')
 const isReloading = ref(false)
 const reloadStatusMessage = ref('')
@@ -953,7 +932,7 @@ const isTentativeMode = computed(() => {
 // 순수 11월 수능 레코드 목록 (고3 3학년 + 헤더성 행 방어 필터링)
 const rawCsatRecords = computed(() => {
   const all = mockExamRecords.value || []
-  return all.filter(r => {
+  const list = all.filter(r => {
     if (Number(r.grade) !== 3 && r.grade) return false
     if (!isCsatRecord(r)) return false
     const cleanName = String(r.name || '').trim()
@@ -966,6 +945,14 @@ const rawCsatRecords = computed(() => {
     ].some(v => v !== null && v !== undefined && String(v).trim() !== '' && !isNaN(Number(v)) && Number(v) > 0)
     return hasNumScore
   })
+  // 학생 한 명당 수능 기록 1개: 실채점이 있으면 실채점, 없을 때만 가채점
+  const byPerson = new Map()
+  for (const r of list) {
+    const key = `${String(r.name || '').trim()}|${String(r.classNum || '').trim()}`
+    const prev = byPerson.get(key)
+    if (!prev || (prev.isFallbackFromTentative && !r.isFallbackFromTentative)) byPerson.set(key, r)
+  }
+  return [...byPerson.values()]
 })
 
 // 정시 예상 지원선 산출 (원점수 300점 만점 또는 등급 평균 기준)
@@ -1106,7 +1093,7 @@ const csatStudents = computed(() => {
     const unknownMinCards = evaluatedApps.filter(a => a.minEval.hasMinScore && a.minEval.isUnknown).length
 
     // 학생 종합 처방 판정
-    let overallDecisionText = '정상 응시'
+    let overallDecisionText = ''   // 특별히 알릴 것이 없으면 비워 둠 (예전 '정상 응시' 표시 없앰)
     let overallDecisionClass = 'bg-emerald-100 text-emerald-800'
     const hasCompareRecommend = evaluatedApps.some(a => a.actionText.includes('정시비교'))
     const allFail = totalMinCards > 0 && passCount === 0
@@ -1115,7 +1102,7 @@ const csatStudents = computed(() => {
       overallDecisionText = '💡 정시비교 권고'
       overallDecisionClass = 'bg-amber-100 text-amber-800 border border-amber-300 font-bold'
     } else if (allFail) {
-      overallDecisionText = '⚠️ 최저 미충족 (정시집중)'
+      overallDecisionText = '⚠️ 최저 미충족'
       overallDecisionClass = 'bg-slate-200 text-slate-700'
     } else if (passCount === totalMinCards && totalMinCards > 0 && unknownMinCards === 0) {
       overallDecisionText = '✨ 최저 100% 달성'
