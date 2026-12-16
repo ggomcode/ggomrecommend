@@ -209,6 +209,11 @@ export async function staffFetchApps(student) {
   })
 }
 
+/** 합불 결과 지우기 (교사·관리자, 서버 phase8 필요) */
+export async function staffClearResult(appKey) {
+  return rpc('kcue_staff_clear_result', { p_app_key: appKey })
+}
+
 /** 수능최저 참고 자료 (교사용) — 서버 phase8 이 없으면 null */
 export async function staffMinCheck(student) {
   try {

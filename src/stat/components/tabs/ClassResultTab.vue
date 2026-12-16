@@ -27,74 +27,105 @@
       </div>
 
       <!-- 관리자 입력 안내 -->
-      <div v-if="auth.isAdmin" class="text-xs rounded-xl px-3 py-2 border"
+      <div v-if="isStaffUser" class="text-xs rounded-xl px-3 py-2 border"
         :class="canEdit ? 'bg-indigo-50 border-indigo-200 text-indigo-800' : 'bg-amber-50 border-amber-200 text-amber-800'">
-        <template v-if="canEdit">✏️ 지원 칸을 누르면 합불을 바로 입력·수정할 수 있습니다. 학생이 입력 화면에서 고르는 값과 같은 값으로 저장되며, 다른 통계에는 1분 안에 반영됩니다.</template>
+        <template v-if="canEdit">✏️ 표의 '결과'에서 바로 고르고 [저장]을 누르면 됩니다. 예비·충원·불합격은 예비번호를, 합격은 등록 여부를 같은 줄에서 입력합니다. [삭제]는 입력된 결과를 지웁니다. 학생 입력 화면과 같은 값으로 저장되며, 다른 통계에는 1분 안에 반영됩니다.</template>
         <template v-else-if="staffChecked && !staffOk">이 계정은 합불 입력 허용 목록에 없어 보기만 가능합니다.</template>
         <template v-else-if="!hasLinkedRows">지금 데이터 출처가 구글 시트라 여기서 입력할 수 없습니다. (환경 설정 → 꼼스탯 데이터 출처를 Supabase로)</template>
         <template v-else>합불 입력 권한을 확인하는 중...</template>
       </div>
     </div>
 
-    <!-- 표 -->
+    <!-- 표: 지원 한 건 = 한 행, 반·번호·이름은 학생 단위로 합쳐 보여 줌 -->
     <div class="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden">
       <div v-if="students.length === 0" class="p-10 text-center text-sm text-slate-500">
         {{ isLoadingYearData ? '자료를 불러오는 중...' : '이 범위에 지원 기록이 없습니다.' }}
       </div>
       <div v-else class="overflow-x-auto">
         <table class="w-full text-xs border-collapse">
-          <thead class="bg-slate-50 text-slate-600">
+          <thead class="bg-slate-100 text-slate-700">
             <tr>
-              <th class="sticky left-0 bg-slate-50 z-10 px-2 py-2 text-center font-black border-b border-slate-200 w-12">반</th>
-              <th class="px-2 py-2 text-center font-black border-b border-slate-200 w-10">번호</th>
-              <th class="px-2 py-2 text-left font-black border-b border-slate-200 w-20">이름</th>
-              <th v-for="n in maxApps" :key="n" class="px-2 py-2 text-center font-black border-b border-slate-200 min-w-36">지원 {{ n }}</th>
-              <th class="px-2 py-2 text-center font-black border-b border-slate-200 w-20">합격</th>
+              <th class="px-2 py-2 border border-slate-200 font-black w-12">반</th>
+              <th class="px-2 py-2 border border-slate-200 font-black w-10">번호</th>
+              <th class="px-2 py-2 border border-slate-200 font-black w-16">이름</th>
+              <th class="px-2 py-2 border border-slate-200 font-black w-8">#</th>
+              <th class="px-2 py-2 border border-slate-200 font-black text-left">대학</th>
+              <th class="px-2 py-2 border border-slate-200 font-black text-left">전형</th>
+              <th class="px-2 py-2 border border-slate-200 font-black text-left">모집단위</th>
+              <th class="px-2 py-2 border border-slate-200 font-black w-24">수능최저(참고)</th>
+              <th class="px-2 py-2 border border-slate-200 font-black w-32">결과</th>
+              <th class="px-2 py-2 border border-slate-200 font-black w-20">예비번호</th>
+              <th class="px-2 py-2 border border-slate-200 font-black w-12">등록</th>
+              <th v-if="canEdit" class="px-2 py-2 border border-slate-200 font-black w-28">입력</th>
             </tr>
           </thead>
           <tbody>
-            <tr v-for="st in students" :key="st.key" class="border-b border-slate-100 align-top">
-              <td class="sticky left-0 bg-white z-10 px-2 py-2 text-center font-bold text-slate-700">{{ showClass(st) }}</td>
-              <td class="px-2 py-2 text-center text-slate-600">{{ isFullMaskActive() ? '*' : st.studentNum }}</td>
-              <td class="px-2 py-2 font-black text-slate-900 whitespace-nowrap">{{ maskName(st.name) }}</td>
-              <td v-for="n in maxApps" :key="n" class="px-1 py-1">
-                <button
-                  v-if="st.apps[n - 1]"
-                  type="button"
-                  :disabled="!editableApp(st.apps[n - 1])"
-                  @click="openEditor(st, st.apps[n - 1])"
-                  :title="cellTitle(st.apps[n - 1])"
-                  class="w-full text-left rounded-xl border px-2 py-1.5 transition-all"
-                  :class="[STATUS[statusOf(st.apps[n - 1])].cell, editableApp(st.apps[n - 1]) ? 'cursor-pointer hover:ring-2 hover:ring-indigo-300' : 'cursor-default']"
-                >
-                  <p class="font-black text-slate-900 m-0 truncate">{{ st.apps[n - 1].univName }}</p>
-                  <p class="text-[10px] text-slate-500 m-0 truncate">{{ subLine(st.apps[n - 1]) }}</p>
-                  <span class="inline-block mt-1 px-1.5 py-0.5 rounded-md text-[10px] font-black" :class="STATUS[statusOf(st.apps[n - 1])].badge">
-                    {{ statusText(st.apps[n - 1]) }}
-                  </span>
-                  <span v-if="isRegistered(st.apps[n - 1])" class="inline-block mt-1 ml-1 px-1.5 py-0.5 rounded-md text-[10px] font-black bg-slate-800 text-white">등록</span>
-                  <!-- 수능최저 (참고) -->
-                  <span v-if="minOf(st, st.apps[n - 1]).state !== 'none'"
-                    class="inline-block mt-1 ml-1 px-1 py-0.5 rounded-md text-[9px] font-bold border"
-                    :class="MIN_CHECK_STYLE[minOf(st, st.apps[n - 1]).state]"
-                    :title="minTitle(minOf(st, st.apps[n - 1]))">{{ minOf(st, st.apps[n - 1]).label }}</span>
-                  <span v-if="PASS.has(statusOf(st.apps[n - 1])) && minWarnOnPass(minOf(st, st.apps[n - 1]))"
-                    class="block mt-1 px-1 py-0.5 rounded-md text-[9px] font-black bg-rose-600 text-white"
-                    title="시스템 판단으로는 최저 미충족인데 합격으로 입력되어 있습니다. 확인해 주세요.">⚠ 최저 미충족인데 합격</span>
-                </button>
+            <tr v-for="row in tableRows" :key="row.id" :class="row.first ? 'border-t-2 border-slate-300' : ''">
+              <template v-if="row.first">
+                <td :rowspan="row.span" class="px-2 py-1.5 border border-slate-200 text-center font-bold text-slate-700 align-top bg-slate-50/60">{{ showClass(row.st) }}</td>
+                <td :rowspan="row.span" class="px-2 py-1.5 border border-slate-200 text-center text-slate-600 align-top bg-slate-50/60">{{ isFullMaskActive() ? '*' : row.st.studentNum }}</td>
+                <td :rowspan="row.span" class="px-2 py-1.5 border border-slate-200 font-black text-slate-900 align-top whitespace-nowrap bg-slate-50/60">
+                  {{ maskName(row.st.name) }}
+                  <div class="text-[10px] font-bold mt-0.5" :class="row.st.passCount ? 'text-emerald-700' : 'text-slate-400'">합격 {{ row.st.passCount }}/{{ row.span }}</div>
+                </td>
+              </template>
+              <td class="px-2 py-1.5 border border-slate-200 text-center text-slate-400">{{ row.idx + 1 }}</td>
+              <td class="px-2 py-1.5 border border-slate-200 font-bold text-slate-900 whitespace-nowrap">{{ row.app.univName }}</td>
+              <td class="px-2 py-1.5 border border-slate-200 text-slate-600">{{ row.app.admissionDetailType || row.app.admissionType }}</td>
+              <td class="px-2 py-1.5 border border-slate-200 text-slate-600">{{ row.app.dept }}</td>
+              <td class="px-2 py-1.5 border border-slate-200 text-center">
+                <span v-if="minOf(row.st, row.app).state !== 'none'" class="px-1.5 py-0.5 rounded-md text-[10px] font-bold border whitespace-nowrap"
+                  :class="MIN_CHECK_STYLE[minOf(row.st, row.app).state]" :title="minTitle(minOf(row.st, row.app))">{{ minOf(row.st, row.app).label.replace('최저 ', '') }}</span>
+                <span v-else class="text-slate-300">-</span>
               </td>
-              <td class="px-2 py-2 text-center">
-                <span class="font-black" :class="st.passCount > 0 ? 'text-emerald-700' : 'text-slate-400'">{{ st.passCount }}</span>
-                <span class="text-slate-400"> / {{ st.apps.length }}</span>
-              </td>
+
+              <!-- 결과: 편집 가능하면 표 안에서 바로 고름 -->
+              <template v-if="editableApp(row.app)">
+                <td class="px-1 py-1 border border-slate-200" :class="STATUS[draftOf(row.app).status].cell">
+                  <select :value="draftOf(row.app).status" @change="setDraft(row.app, { status: $event.target.value })"
+                    class="w-full px-1.5 py-1 rounded-lg border border-slate-300 bg-white text-xs font-bold focus:outline-none focus:ring-2 focus:ring-indigo-400">
+                    <option v-for="(s, k) in STATUS" :key="k" :value="k">{{ s.label }}</option>
+                  </select>
+                  <p v-if="PASS.has(draftOf(row.app).status) && minWarnOnPass(minOf(row.st, row.app))" class="m-0 mt-0.5 text-[10px] font-black text-rose-600" title="시스템 판단으로는 수능최저 미충족입니다. 실제 결과를 확인하세요.">⚠ 최저 미충족인데 합격</p>
+                </td>
+                <td class="px-1 py-1 border border-slate-200">
+                  <input v-if="['wait', 'chuga', 'fail'].includes(draftOf(row.app).status)" :value="draftOf(row.app).rank"
+                    @input="setDraft(row.app, { rank: $event.target.value.replace(/\D/g, '').slice(0, 5) })" @keydown.enter="saveRow(row)"
+                    type="text" inputmode="numeric" placeholder="번호"
+                    class="w-full px-1.5 py-1 rounded-lg border text-xs text-center focus:outline-none focus:ring-2 focus:ring-indigo-400"
+                    :class="draftOf(row.app).status === 'wait' && !draftOf(row.app).rank ? 'border-rose-400 bg-rose-50' : 'border-slate-300'" />
+                </td>
+                <td class="px-1 py-1 border border-slate-200 text-center">
+                  <input v-if="PASS.has(draftOf(row.app).status)" type="checkbox" :checked="draftOf(row.app).register"
+                    @change="setDraft(row.app, { register: $event.target.checked })" class="w-4 h-4" />
+                </td>
+                <td class="px-1 py-1 border border-slate-200 text-center whitespace-nowrap">
+                  <template v-if="isDirty(row.app)">
+                    <button type="button" @click="saveRow(row)" :disabled="busyKey === row.id"
+                      class="px-2 py-1 rounded-lg bg-indigo-600 text-white text-[11px] font-bold disabled:bg-slate-300">{{ busyKey === row.id ? '저장 중' : '저장' }}</button>
+                    <button type="button" @click="cancelDraft(row.app)" class="ml-1 px-2 py-1 rounded-lg border border-slate-300 text-[11px] font-bold text-slate-600">취소</button>
+                  </template>
+                  <button v-else-if="statusOf(row.app) !== 'pending' || row.app.hasResult" type="button" @click="clearRow(row)" :disabled="busyKey === row.id"
+                    class="px-2 py-1 rounded-lg border border-rose-200 text-[11px] font-bold text-rose-600 hover:bg-rose-50">삭제</button>
+                </td>
+              </template>
+              <template v-else>
+                <td class="px-2 py-1.5 border border-slate-200 text-center" :class="STATUS[statusOf(row.app)].cell" :title="cellTitle(row.app)">
+                  <span class="px-1.5 py-0.5 rounded-md text-[10px] font-black whitespace-nowrap" :class="STATUS[statusOf(row.app)].badge">{{ STATUS[statusOf(row.app)].label }}</span>
+                  <p v-if="PASS.has(statusOf(row.app)) && minWarnOnPass(minOf(row.st, row.app))" class="m-0 mt-0.5 text-[10px] font-black text-rose-600">⚠ 최저 미충족인데 합격</p>
+                </td>
+                <td class="px-2 py-1.5 border border-slate-200 text-center text-slate-700">{{ ['wait', 'chuga', 'fail'].includes(statusOf(row.app)) ? rankOf(row.app) : '' }}</td>
+                <td class="px-2 py-1.5 border border-slate-200 text-center font-bold text-slate-700">{{ isRegistered(row.app) ? '등록' : '' }}</td>
+                <td v-if="canEdit" class="px-2 py-1.5 border border-slate-200 text-center text-[10px] text-slate-400">연결 안 됨</td>
+              </template>
             </tr>
+            <!-- 행별 알림 (경고·오류) -->
           </tbody>
         </table>
       </div>
-      <div class="flex flex-wrap gap-2 px-4 py-3 border-t border-slate-100 text-[11px] text-slate-500">
-        <span v-for="(s, k) in STATUS" :key="k" class="inline-flex items-center gap-1">
-          <span class="px-1.5 py-0.5 rounded-md font-black" :class="s.badge">{{ s.label }}</span>
-        </span>
+      <div class="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3 border-t border-slate-100 text-[11px] text-slate-500">
+        <span v-for="(s, k) in STATUS" :key="k"><span class="px-1.5 py-0.5 rounded-md font-black" :class="s.badge">{{ s.label }}</span></span>
+        <span class="ml-auto">수능최저는 6장 카드와 같은 시스템 판단(참고용)입니다.</span>
       </div>
     </div>
 
@@ -114,55 +145,6 @@
       </div>
     </div>
 
-    <!-- 관리자 합불 입력 -->
-    <div v-if="editing" class="fixed inset-0 z-90 bg-black/40 flex items-center justify-center p-4" @click.self="closeEditor">
-      <div class="bg-white rounded-3xl shadow-2xl w-full max-w-md p-5 space-y-4">
-        <div>
-          <p class="text-xs font-bold text-slate-500 m-0">{{ showClass(editing.st) }} {{ editing.st.studentNum }}번 {{ maskName(editing.st.name) }}</p>
-          <p class="text-base font-black text-slate-900 m-0 mt-1">{{ editing.app.univName }}</p>
-          <p class="text-sm text-slate-600 m-0">{{ subLine(editing.app) }}</p>
-        </div>
-
-        <!-- 수능최저 (참고) -->
-        <div v-if="editingMin.state !== 'none'" class="rounded-xl border px-3 py-2 text-xs" :class="MIN_CHECK_STYLE[editingMin.state]">
-          <p class="font-black m-0">수능최저 (참고): {{ editingMin.label }}<span v-if="editingMin.exam" class="font-bold"> · {{ editingMin.exam }} 기준</span></p>
-          <p v-if="editingMin.detail" class="m-0 mt-0.5 leading-relaxed">{{ editingMin.detail }}</p>
-          <p class="m-0 mt-0.5 text-[10px] opacity-80">기준: {{ editingMin.req }} · 시스템 판단이라 틀릴 수 있습니다.</p>
-        </div>
-
-        <div>
-          <label class="block text-xs font-bold text-slate-700 mb-1.5">합불 결과</label>
-          <select v-model="form.status" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-sm font-bold focus:outline-none focus:ring-2 focus:ring-indigo-500">
-            <option v-for="(s, k) in STATUS" :key="k" :value="k">{{ s.label }}</option>
-          </select>
-        </div>
-
-        <div v-if="rankField">
-          <label class="block text-xs font-bold text-slate-700 mb-1.5">
-            예비 번호 <span class="font-normal text-slate-400">{{ form.status === 'wait' ? '(필수)' : '(예비를 받았던 경우만)' }}</span>
-          </label>
-          <input v-model="form.rank" type="text" inputmode="numeric" maxlength="5" placeholder="숫자만"
-            class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
-        </div>
-
-        <label v-if="form.status === 'first' || form.status === 'chuga'" class="flex items-center gap-2 text-sm font-bold text-slate-700">
-          <input type="checkbox" v-model="form.register" class="w-4 h-4" /> 등록함
-        </label>
-
-        <p v-if="PASS.has(form.status) && minWarnOnPass(editingMin)" class="text-xs font-black text-white m-0 p-2.5 rounded-xl bg-rose-600">
-          ⚠ 시스템 판단으로는 수능최저 미충족입니다. 합격으로 저장하기 전에 실제 결과를 한 번 더 확인하세요.
-        </p>
-
-        <p v-if="formError" class="text-xs font-bold text-rose-600 m-0 p-2.5 rounded-xl bg-rose-50 border border-rose-200">{{ formError }}</p>
-
-        <div class="flex gap-2">
-          <button type="button" @click="closeEditor" class="flex-1 py-2.5 rounded-xl border border-slate-300 bg-white text-sm font-bold text-slate-600">취소</button>
-          <button type="button" :disabled="saving" @click="save" class="flex-2 py-2.5 rounded-xl bg-indigo-600 text-white text-sm font-bold disabled:bg-slate-300">
-            {{ saving ? '저장 중...' : '저장' }}
-          </button>
-        </div>
-      </div>
-    </div>
   </div>
 </template>
 
@@ -177,7 +159,7 @@ import { ref, computed, onMounted, watch } from 'vue'
 import { Doughnut, Bar } from 'vue-chartjs'
 import { Chart as ChartJS, BarController, LineController } from 'chart.js'
 import { useData } from '../../composables/useStatData'
-import { staffIsAllowed, staffSubmitResult } from '../../../api/kcueResultApi'
+import { staffIsAllowed, staffSubmitResult, staffClearResult } from '../../../api/kcueResultApi'
 import { judgeMinScore, minWarnOnPass, MIN_CHECK_STYLE } from '../../utils/minScoreCheck'
 
 ChartJS.register(BarController, LineController)   // 막대 그래프 안에 합격률 선을 함께 그림
@@ -395,37 +377,46 @@ const typeOptions = {
   },
 }
 
-// ── 관리자 합불 입력 ──
+// ── 교사·관리자 합불 입력 (표 안에서 바로) ──
 const staffOk = ref(false)
 const staffChecked = ref(false)
+const isStaffUser = computed(() => auth.isAdmin || auth.isTeacher)
 const hasLinkedRows = computed(() => rows.value.some((a) => appKeyOf(a)))
-const canEdit = computed(() => auth.isAdmin && staffOk.value && hasLinkedRows.value)
+const canEdit = computed(() => isStaffUser.value && staffOk.value && hasLinkedRows.value)
 onMounted(async () => {
-  if (!auth.isAdmin) return
+  if (!isStaffUser.value) return
   staffOk.value = await staffIsAllowed().catch(() => false)
   staffChecked.value = true
 })
 const editableApp = (a) => canEdit.value && !!appKeyOf(a)
 function cellTitle(a) {
-  if (!auth.isAdmin) return ''
-  if (!appKeyOf(a)) return '합불 입력 시스템과 연결되지 않은 지원이라 여기서 수정할 수 없습니다.'
-  return canEdit.value ? '눌러서 합불 입력·수정' : ''
+  if (!isStaffUser.value || appKeyOf(a)) return ''
+  return '합불 입력 시스템과 연결되지 않은 지원이라 여기서 수정할 수 없습니다.'
 }
 
-const editing = ref(null)
-const form = ref({ status: 'pending', rank: '', register: false })
-const formError = ref('')
-const saving = ref(false)
-const rankField = computed(() => ['wait', 'chuga', 'fail'].includes(form.value.status))
-const editingMin = computed(() => (editing.value ? minOf(editing.value.st, editing.value.app) : { state: 'none' }))
+// 표에 그릴 행: 지원 한 건 = 한 행 (반·번호·이름은 학생의 첫 행에서 합침)
+const tableRows = computed(() => students.value.flatMap((st) => st.apps.map((app, idx) => ({
+  id: `${st.key}#${idx}`, st, app, idx, first: idx === 0, span: st.apps.length,
+}))))
 
-function openEditor(st, app) {
-  if (!editableApp(app)) return
-  editing.value = { st, app }
-  form.value = { status: statusOf(app), rank: rankOf(app), register: isRegistered(app) }
-  formError.value = ''
+// 행마다 고치는 중인 값 (저장 전)
+const drafts = ref(new Map())
+const currentOf = (app) => ({ status: statusOf(app), rank: rankOf(app), register: isRegistered(app) })
+const draftOf = (app) => drafts.value.get(app) || currentOf(app)
+function setDraft(app, patch) {
+  const next = { ...draftOf(app), ...patch }
+  if (!PASS.has(next.status)) next.register = false
+  if (!['wait', 'chuga', 'fail'].includes(next.status)) next.rank = ''
+  drafts.value.set(app, next)
 }
-const closeEditor = () => { editing.value = null }
+const isDirty = (app) => {
+  const d = drafts.value.get(app)
+  if (!d) return false
+  const c = currentOf(app)
+  return d.status !== c.status || String(d.rank || '') !== String(c.rank || '') || !!d.register !== !!c.register
+}
+const cancelDraft = (app) => drafts.value.delete(app)
+const busyKey = ref('')
 
 // 화면 선택 → 학생 입력 화면(KcueResultPanel.cleanedValues)과 같은 규칙의 저장 값
 function toValues(status, rankRaw, register, prevStage1) {
@@ -459,26 +450,50 @@ function applyLocally(app, v) {
   app.rawRow = { ...(app.rawRow || {}), col_25: v.wait_rank }
 }
 
-async function save() {
-  const { app } = editing.value || {}
-  if (!app) return
-  formError.value = ''
-  const rank = String(form.value.rank || '').replace(/\D/g, '')
-  if (form.value.status === 'wait' && !rank) {
-    formError.value = '예비는 예비 번호를 숫자로 입력하세요.'
+async function saveRow(row) {
+  const app = row.app
+  const d = draftOf(app)
+  if (!isDirty(app)) return
+  if (d.status === 'wait' && !d.rank) {
+    window.alert('예비는 예비 번호를 숫자로 입력하세요.')
     return
   }
-  const vals = toValues(form.value.status, rank, form.value.register, String(app.stage1 || '').trim())
-  saving.value = true
+  if (PASS.has(d.status) && minWarnOnPass(minOf(row.st, app))) {
+    const m = minOf(row.st, app)
+    if (!window.confirm(`시스템 판단(참고용)으로는 수능최저 미충족입니다.\n${m.detail || ''}\n\n그래도 합격으로 저장할까요?`)) return
+  }
+  const vals = toValues(d.status, d.rank, d.register, String(app.stage1 || '').trim())
+  if (!Object.values(vals).some((x) => x !== '')) return clearRow(row)
+  busyKey.value = row.id
   try {
     const res = await staffSubmitResult(appKeyOf(app), vals, true)
     if (res?.status !== 'saved') throw new Error('저장하지 못했습니다. 잠시 후 다시 시도하세요.')
     applyLocally(app, vals)
-    editing.value = null
+    drafts.value.delete(app)
   } catch (e) {
-    formError.value = e.message || '저장 중 오류가 발생했습니다.'
+    window.alert(e.message || '저장 중 오류가 발생했습니다.')
   } finally {
-    saving.value = false
+    busyKey.value = ''
+  }
+}
+
+// [삭제]: 입력된 합불 결과를 지워 '발표 전'으로
+async function clearRow(row) {
+  const app = row.app
+  if (!window.confirm(`${maskName(row.st.name)} · ${app.univName}\n입력된 합불 결과를 지울까요? ('발표 전'으로 돌아갑니다)`)) return
+  busyKey.value = row.id
+  try {
+    const res = await staffClearResult(appKeyOf(app))
+    if (res?.status !== 'saved') throw new Error('지우지 못했습니다.')
+    applyLocally(app, { stage1: '', final: '', fail_reason: '', wait_type: '', wait_rank: '', register: '' })
+    drafts.value.delete(app)
+  } catch (e) {
+    const msg = String(e.message || '')
+    window.alert(/kcue_staff_clear_result|function|Could not find/.test(msg)
+      ? '서버에 지우기 기능이 아직 없습니다. 관리자에게 8단계 SQL 실행을 요청하세요.'
+      : (msg || '지우는 중 오류가 발생했습니다.'))
+  } finally {
+    busyKey.value = ''
   }
 }
 </script>

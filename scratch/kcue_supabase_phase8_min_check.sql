@@ -91,6 +91,26 @@ begin
 end;
 $$;
 
+-- 교사·관리자: 합불 결과 지우기 (대입 통계(학급별) 표의 [삭제])
+--   현재 값은 항목별 '가장 나중 입력'이므로, 6개 항목을 모두 빈 값으로 한 번 기록하면 '발표 전'이 됨 (기록은 남음)
+create or replace function public.kcue_staff_clear_result(p_app_key text)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare v_uid uuid;
+begin
+  v_uid := kcue_private.require_staff();
+  if not exists (select 1 from kcue_private.applications where app_key = p_app_key) then
+    raise exception 'application not found';
+  end if;
+  insert into kcue_private.result_entries (app_key, source, actor_label, actor_id, vals)
+  values (p_app_key, 'staff',
+          coalesce((select st.label from kcue_private.staff st where st.user_id = v_uid), '교사'), v_uid::text,
+          jsonb_build_object('stage1', '', 'final', '', 'fail_reason', '', 'wait_type', '', 'wait_rank', '', 'register', ''));
+  return jsonb_build_object('status', 'saved', 'effective', kcue_private.effective_values(p_app_key));
+end;
+$$;
+revoke execute on function public.kcue_staff_clear_result(text)                      from public, anon, authenticated;
+grant  execute on function public.kcue_staff_clear_result(text)                      to authenticated;
+
 revoke execute on function kcue_private.min_check_payload(text, text, text)          from public, anon, authenticated;
 revoke execute on function public.kcue_student_min_check(text)                       from public, anon, authenticated;
 revoke execute on function public.kcue_staff_min_check(text, text, text)             from public, anon, authenticated;
