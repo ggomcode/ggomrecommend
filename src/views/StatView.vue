@@ -200,7 +200,7 @@
       <StatHeader :currentTabItem="currentTabItem" class="no-print" />
 
       <!-- 필터 바 (상단 고정, 고입 설명회, 학생별 6장 카드 및 수능최저 시뮬레이터 탭은 자체 컨트롤 사용으로 제외) -->
-      <StatFilterBar v-if="currentTab !== 'admission' && currentTab !== 'student' && currentTab !== 'csatTarget' && currentTab !== 'grade2Analysis' && currentTab !== 'grade1Analysis' && currentTab !== 'preExamineeStrategy'" class="no-print" />
+      <StatFilterBar v-if="currentTab !== 'admission' && currentTab !== 'student' && currentTab !== 'csatTarget' && currentTab !== 'grade2Analysis' && currentTab !== 'grade1Analysis' && currentTab !== 'preExamineeStrategy'" :hide="filterBarHide" class="no-print" />
 
       <!-- 스크롤 가능한 본문 영역 -->
       <div class="flex-1 min-h-0 flex flex-col overflow-y-auto" style="scrollbar-gutter: stable;">
@@ -423,6 +423,13 @@ const menuGroups = computed(() => [
 ])
 
 const tabs = computed(() => menuGroups.value.flatMap(g => g.items))
+
+// 탭 안에 같은 드롭다운이 있으면 위쪽 공통 필터에서는 숨김 (탭 안 드롭다운이 같은 공통 값을 바꿈)
+const FILTER_BAR_HIDE = {
+  classResult: ['class'],   // 대입 통계(학급별): 학급
+  scatter: ['type'],        // 대입 합불 산점도: 전형
+}
+const filterBarHide = computed(() => FILTER_BAR_HIDE[currentTab.value] || [])
 
 const currentTabItem = computed(() => {
   return tabs.value.find(t => t.id === currentTab.value) || tabs.value[0]

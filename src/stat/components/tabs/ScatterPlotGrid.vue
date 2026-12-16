@@ -104,7 +104,12 @@
                   :class="pt.markerType === 'pass_stage1' ? 'pass-stage1-dot' : 'pass-dot'"
                   :style="pt.customColor ? { color: pt.customColor } : undefined"
                 >●</span>
-                <!-- Stage 1 Pass (when enabled): Emerald Green Filled Triangle ▲ -->
+                <!-- 1차 합격 후 최종 불합격: 초록 ✕ / 1차 합격 후 최종 결과 미기재: 초록 ▲ -->
+                <span
+                  v-else-if="pt.markerType === 'stage1' && pt.stage1FinalFail"
+                  class="cross-symbol stage1-cross"
+                  :style="pt.customColor ? { color: pt.customColor } : undefined"
+                >✕</span>
                 <span
                   v-else-if="pt.markerType === 'stage1'"
                   class="triangle-symbol stage1-triangle"
@@ -306,7 +311,7 @@ const scatterLayoutData = computed(() => {
       isStage1Pass = true
       markerType = props.showStage1Pass ? 'stage1' : 'fail'
       resultText = finalRes ? `1차합격 후 ${finalRes}` : '1차합격 (최종결과 미기재)'
-      resultBadge = '1차합격'
+      resultBadge = finalRes.includes('불합') ? '1차합격 후 불합격' : '1차합격'
     } else {
       markerType = 'fail'
       resultText = finalRes || s1 || '불합격'
@@ -334,6 +339,7 @@ const scatterLayoutData = computed(() => {
       percentile: pos.percentile,
       leftPct: scaledLeftPct,
       customColor,
+      stage1FinalFail: isStage1Pass && finalRes.includes('불합'),   // 1차 합격 후 최종 불합격 → 초록 ✕
       zIndex,
       isPass,
       isStage1Pass,
@@ -652,6 +658,11 @@ function handleUnivMouseLeave() {
 }
 
 .stage1-triangle {
+  color: #059669;
+}
+
+/* 1차 합격 후 최종 불합격: 초록 ✕ */
+.cross-symbol.stage1-cross {
   color: #059669;
 }
 

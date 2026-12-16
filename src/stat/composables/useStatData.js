@@ -1304,6 +1304,17 @@ const searchKeyword = ref('')
 
 // 상단 드롭다운 필터(학급·계열·전형·세부전형·지역) 판정 — 범위(수시/정시)·검색어는 제외
 //  현재 학년도 화면(filteredApplications)과 5개년 추이 재집계가 같은 규칙을 쓰도록 한 곳에 둔다.
+// 위쪽 공통 필터 전체(학급·계열·전형·세부전형·지역 + 검색어). 지난 학년도 자료를 쓰는 탭(산점도 등)도 같은 규칙으로 거름
+function matchesTopFilters(app) {
+  if (!matchesDropdownFilters(app)) return false
+  const kw = searchKeyword.value.trim().toLowerCase()
+  if (kw) {
+    const text = `${app.name} ${app.univName} ${app.dept} ${app.admissionMajorType} ${app.admissionDetailType} ${app.classNum}반`.toLowerCase()
+    if (!text.includes(kw)) return false
+  }
+  return true
+}
+
 function matchesDropdownFilters(app) {
   // Class filter
   if (selectedClass.value === 'ENROLLED') {
@@ -1534,15 +1545,7 @@ export function useStatData() {
   const filteredApplications = computed(() => {
     return applications.value.filter(app => {
       if (!isInSelectedScope(app)) return false
-
-      if (!matchesDropdownFilters(app)) return false
-      // Search keyword
-      if (searchKeyword.value.trim()) {
-        const kw = searchKeyword.value.trim().toLowerCase()
-        const text = `${app.name} ${app.univName} ${app.dept} ${app.admissionMajorType} ${app.admissionDetailType} ${app.classNum}반`.toLowerCase()
-        if (!text.includes(kw)) return false
-      }
-      return true
+      return matchesTopFilters(app)
     })
   })
 
@@ -1982,6 +1985,7 @@ export function useStatData() {
     selectedMajorType,
     selectedRegion,
     searchKeyword,
+    matchesTopFilters,
     adminMaskMode,
     adminMaskToggle,
     cycleAdminMaskMode,

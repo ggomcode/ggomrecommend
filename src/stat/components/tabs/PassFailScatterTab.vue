@@ -120,11 +120,11 @@
           >
             <option value="ALL">합불 전체</option>
             <option value="PASS">최종 합격만 (●)</option>
-            <option value="STAGE1">1차합격(최종불)만 (▲)</option>
+            <option value="STAGE1">1차합격 후 불합격만 (초록 ✕)</option>
             <option value="FAIL">불합격만 (✕)</option>
           </select>
 
-          <!-- Option Checkbox: 1차합격 표시 (에메랄드 녹색 세모 ▲) -->
+          <!-- Option Checkbox: 1차합격 표시 (불합격은 초록 ✕, 최종 결과 미기재는 초록 ▲) -->
           <label class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer transition-colors shadow-2xs select-none">
             <input
               type="checkbox"
@@ -133,7 +133,7 @@
             />
             <span>1차합격 표시 (</span>
             <span class="inline-flex items-center gap-1 font-bold text-emerald-600">
-              <span class="text-xs">▲</span> 녹색 세모
+              <span class="text-xs">✕</span> 초록 표시
             </span>
             <span>)</span>
           </label>
@@ -162,9 +162,9 @@
             <span 
               class="inline-flex items-center gap-1 font-bold transition-opacity"
               :class="showStage1Pass ? 'text-emerald-700' : 'text-slate-500'"
-              title="1차 합격 후 최종 불합격 또는 최종결과 미기재 (체크 시 표시)"
+              title="1차 합격 후 최종 불합격(초록 ✕) 또는 최종 결과 미기재(초록 ▲). 체크를 풀면 빨간 ✕로 표시"
             >
-              <span class="text-emerald-600 text-xs">▲</span> 1차합격 {{ totalStage1PassCount }}건
+              <span class="text-emerald-600 text-xs font-black">✕</span> 1차합격 후 불합격·미기재 {{ totalStage1PassCount }}건
             </span>
             <span class="text-slate-300">|</span>
             <span class="inline-flex items-center gap-1 font-bold text-rose-600" title="최종 불합격">
@@ -580,7 +580,14 @@ const {
   selectedAcademicYear,
   selectedScope,
   loadPeriodData,
-  isPrivacyMasked 
+  isPrivacyMasked,
+  selectedType,
+  matchesTopFilters,
+  selectedClass,
+  selectedField,
+  selectedMajorType,
+  selectedRegion,
+  searchKeyword
 } = useData()
 
 const displaySchoolName = computed(() => {
@@ -594,9 +601,10 @@ const itemsPerPage = 20
 
 // Search and Filters
 const univSearchQuery = ref('')
-const filterAdmissionType = ref('ALL') // ALL, 교과, 종합, 실기, 논술
+// 전형 필터 = 위쪽 공통 필터의 '전형'(selectedType)과 같은 값 (이 탭에서는 위쪽 전형 칸을 숨김)
+const filterAdmissionType = selectedType // ALL, 교과, 종합, 실기, 논술
 const filterResult = ref('ALL') // ALL, PASS, STAGE1, FAIL
-const showStage1Pass = ref(false) // 1차합격 후 불합격 사례를 녹색 세모로 표시하는 옵션
+const showStage1Pass = ref(true) // 1차합격 후 불합격을 초록 ✕(최종 결과 미기재는 초록 ▲)로 구분 표시 (기본 켬)
 
 // 내신 등급제 변환 (2027 이하: 디폴트 9등급 + '내신 5등급제 변환' / 2028 이상: 디폴트 5등급 + '내신 9등급제 변환')
 const isGradeSystemConverted = ref(false)
@@ -783,18 +791,19 @@ const currentMultiYearEntry = computed(() => {
   return multiYearCache.value[key] || null
 })
 
+// 위쪽 공통 필터(학급·계열·전형·세부전형·지역·검색)를 지난 학년도 자료에도 같은 규칙으로 적용
 const scatterSourceApplications = computed(() => {
   const baseYear = String(selectedAcademicYear.value || '2027')
   const activeSet = selectedYearSet.value
   const needsPastYears = Array.from(activeSet).some(y => y !== baseYear)
 
   if (needsPastYears && currentMultiYearEntry.value?.apps?.length) {
-    return currentMultiYearEntry.value.apps.filter(app => activeSet.has(String(app.academicYear || baseYear)))
+    return currentMultiYearEntry.value.apps.filter(app => activeSet.has(String(app.academicYear || baseYear)) && matchesTopFilters(app))
   }
   if (!activeSet.has(baseYear)) {
     return []
   }
-  return (applications.value || []).map(app => ({ ...app, academicYear: baseYear }))
+  return (applications.value || []).filter(matchesTopFilters).map(app => ({ ...app, academicYear: baseYear }))
 })
 
 const multiYearLegendItems = computed(() => {
@@ -848,17 +857,20 @@ const hasActiveFilters = computed(() => {
   return univSearchQuery.value.trim() !== '' ||
     filterAdmissionType.value !== 'ALL' ||
     filterResult.value !== 'ALL' ||
-    showStage1Pass.value
+    !showStage1Pass.value
 })
 
 function resetScatterFilters() {
   univSearchQuery.value = ''
   filterAdmissionType.value = 'ALL'
   filterResult.value = 'ALL'
-  showStage1Pass.value = false
+  showStage1Pass.value = true
   pageZoomMap.value = {}
   currentPage.value = 1
 }
+
+// 위쪽 공통 필터가 바뀌면 첫 쪽부터
+watch([selectedClass, selectedField, selectedType, selectedMajorType, selectedRegion, searchKeyword], () => { currentPage.value = 1 })
 
 // 1. Gather all unique university names from current source applications
 const allUniversityNames = computed(() => {

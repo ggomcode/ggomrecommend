@@ -11,10 +11,10 @@
           v-model="view"
           class="ml-auto px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm font-bold focus:outline-none focus:ring-2 focus:ring-indigo-500"
         >
-          <option value="enrolled">재학생 전체</option>
-          <option v-for="c in classList" :key="c" :value="`class:${c}`">{{ classLabel(c) }}</option>
-          <option value="graduate">졸업생</option>
-          <option value="all">재학생 + 졸업생</option>
+          <option value="ENROLLED">재학생 전체</option>
+          <option v-for="c in classList" :key="c" :value="c">{{ classLabel(c) }}</option>
+          <option value="졸업생">졸업생</option>
+          <option value="ALL">재학생 + 졸업생</option>
         </select>
       </div>
 
@@ -164,7 +164,7 @@ import { judgeMinScore, minWarnOnPass, MIN_CHECK_STYLE } from '../../utils/minSc
 
 ChartJS.register(BarController, LineController)   // 막대 그래프 안에 합격률 선을 함께 그림
 
-const { auth, applications, selectedAcademicYear, isLoadingYearData, maskName, isFullMaskActive, studentMockExamsMap } = useData()
+const { auth, applications, filteredApplications, selectedClass, selectedAcademicYear, isLoadingYearData, maskName, isFullMaskActive, studentMockExamsMap } = useData()
 
 // ── 수능최저 (참고): 6장 카드와 같은 성적 찾기·판정 ──
 function examsFor(st) {
@@ -241,21 +241,18 @@ const subLine = (a) => [a.admissionDetailType || a.admissionType, a.dept].filter
 const appKeyOf = (a) => String(a.rawRow?._app_key || '').trim()
 
 // ── 보기 범위 ──
-const view = ref('enrolled')
+//  이 탭의 드롭다운 = 위쪽 공통 필터의 '학급'(selectedClass)과 같은 값 (이 탭에서는 위쪽 학급 칸을 숨김)
+//  표·그래프는 공통 필터(학급·계열·전형·세부전형·지역·검색)를 모두 거친 filteredApplications 로 그림
+const view = computed({
+  get: () => String(selectedClass.value ?? 'ALL'),
+  set: (v) => { selectedClass.value = /^\d+$/.test(v) ? Number(v) : v },   // 위쪽 학급 칸과 같은 형식(반은 숫자)
+})
 const isGrad = (a) => a.isGraduate || a.studentType === '졸업생' || String(a.classNum).includes('졸업')
 const rows = computed(() => (applications.value || []).filter((a) => a && a.name && a.univName))
 const classList = computed(() => [...new Set(rows.value.filter((a) => !isGrad(a)).map((a) => String(a.classNum)))]
   .filter(Boolean).sort((x, y) => (Number(x) || 99) - (Number(y) || 99)))
 const classLabel = (c) => (/^\d+$/.test(c) ? `${c}반` : c)
-const inView = computed(() => rows.value.filter((a) => {
-  if (view.value === 'enrolled') return !isGrad(a)
-  if (view.value === 'graduate') return isGrad(a)
-  if (view.value === 'all') return true
-  return !isGrad(a) && String(a.classNum) === view.value.slice(6)
-}))
-watch(classList, (list) => {
-  if (view.value.startsWith('class:') && !list.includes(view.value.slice(6))) view.value = 'enrolled'
-})
+const inView = computed(() => (filteredApplications.value || []).filter((a) => a && a.name && a.univName))
 
 const students = computed(() => {
   const m = new Map()
@@ -309,7 +306,7 @@ const GROUPS = [
   { label: '불합격', keys: ['fail', 'stage1Fail', 'absent'], color: '#FB7185' },
   { label: '발표 전', keys: ['pending', 'stage1Pass'], color: '#CBD5E1' },
 ]
-const byStudent = computed(() => view.value.startsWith('class:') || view.value === 'graduate')
+const byStudent = computed(() => !['ALL', 'ENROLLED'].includes(view.value))   // 한 반·졸업생은 학생별 그래프
 const groupChartTitle = computed(() => (byStudent.value ? '학생별 합불 (지원 건수)' : '학급별 합불 (지원 건수)'))
 const groupBarData = computed(() => {
   let labels = []

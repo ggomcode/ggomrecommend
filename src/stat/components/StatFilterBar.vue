@@ -4,7 +4,7 @@
       <!-- Filter Selectors: 한 줄에 깔끔하게 배치되는 5대 컴팩트 드롭다운 -->
       <div class="flex flex-wrap lg:flex-nowrap items-center gap-1.5 sm:gap-2 min-w-0">
         <!-- 1. Class Selector -->
-        <div class="relative">
+        <div v-if="!hide.includes('class')" class="relative">
           <select 
             v-model="selectedClass" 
             class="stat-filter-select w-28 sm:w-32 appearance-none bg-slate-50 border border-slate-200 rounded-lg text-xs font-semibold text-slate-700 pl-2.5 pr-6 py-1.5 hover:bg-slate-100 hover:border-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-colors cursor-pointer truncate shadow-2xs"
@@ -38,7 +38,7 @@
         </div>
 
         <!-- 3. Admission Type Selector -->
-        <div class="relative">
+        <div v-if="!hide.includes('type')" class="relative">
           <select 
             v-model="selectedType" 
             class="stat-filter-select w-24 sm:w-28 appearance-none bg-slate-50 border border-slate-200 rounded-lg text-xs font-semibold text-slate-700 pl-2.5 pr-6 py-1.5 hover:bg-slate-100 hover:border-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-colors cursor-pointer truncate shadow-2xs"
@@ -163,6 +163,10 @@
 <script setup>
 import { computed } from 'vue'
 import { useData } from '../composables/useStatData'
+
+// hide: 이 탭이 같은 드롭다운을 자체로 갖고 있어 위쪽에서 숨길 항목 ('class' 학급, 'type' 전형)
+//  → 탭 안의 드롭다운이 같은 공통 값(selectedClass / selectedType)을 바꾸므로 기능은 그대로
+defineProps({ hide: { type: Array, default: () => [] } })
 
 const { 
   applications,

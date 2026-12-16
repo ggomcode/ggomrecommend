@@ -861,12 +861,29 @@ const {
   selectedAcademicYear,
   maskName,
   maskClassBadge,
-  formatGrade
+  formatGrade,
+  selectedClass
 } = useData()
 
 const activeViewTab = ref('summary')
 const selectedStudentKey = ref('')
 const classFilter = ref('ALL')
+// '반 선택'은 위쪽 공통 필터의 '학급'과 같은 값으로 맞춤 (둘 중 어디서 바꿔도 같이 바뀜)
+//  · 위쪽이 특정 반이면 그 반, 재학생 전체·전체·졸업생이면 '전체 반'
+//  · 여기서 '전체 반'을 고르면 위쪽이 특정 반이었을 때만 '재학생 전체'로 돌림
+const syncFromGlobal = () => {
+  const v = String(selectedClass.value ?? 'ALL')
+  classFilter.value = /^\d+$/.test(v) ? v : 'ALL'
+}
+syncFromGlobal()
+watch(selectedClass, syncFromGlobal)
+watch(classFilter, (v) => {
+  if (/^\d+$/.test(String(v))) {
+    if (String(selectedClass.value) !== String(v)) selectedClass.value = Number(v)
+  } else if (/^\d+$/.test(String(selectedClass.value ?? ''))) {
+    selectedClass.value = 'ENROLLED'
+  }
+})
 const statusFilter = ref('ALL')
 const isReloading = ref(false)
 const reloadStatusMessage = ref('')
