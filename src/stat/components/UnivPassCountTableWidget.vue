@@ -46,7 +46,7 @@
     </div>
 
     <!-- 🖨️ 인쇄 전용 공식 헤더 (화면에서는 숨김, 인쇄 시에만 제목 + 기본 정보 깔끔하게 출력) -->
-    <div class="hidden print:block print:mt-[10mm] mb-3 border-b-2 border-black pb-2">
+    <div class="hidden print:block print:mt-[25mm] mb-3 border-b-2 border-black pb-2">
       <div class="flex items-center justify-between text-[11px] font-mono text-slate-700 mb-1">
         <span class="font-bold text-black">{{ displaySchoolName }} 대입 진학 지도 시스템</span>
         <span>기준: {{ selectedAcademicYear }}학년도 대입 최종 합격 실적</span>
