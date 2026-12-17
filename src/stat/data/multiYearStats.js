@@ -217,6 +217,12 @@ export const MULTI_YEAR_STATS = {
   // 주요 대학군별 5개년 지원 건수 비교 데이터 (데이터 없는 연도는 null)
   targetUnivComparison: [
     {
+      groupName: '의·치·한·약·수',
+      note: '의학·치의학·한의학·약학·수의학',
+      data: { '2023': null, '2024': null, '2025': null, '2026': 19, '2027': 1 },
+      avgGrade: { '2023': null, '2024': null, '2025': null, '2026': 1.59, '2027': 1.52 }
+    },
+    {
       groupName: '설·카·포·연·고',
       note: '서울대, KAIST, 포항공대, 연세대, 고려대',
       data: { '2023': null, '2024': null, '2025': null, '2026': 14, '2027': 33 },
@@ -233,12 +239,6 @@ export const MULTI_YEAR_STATS = {
       note: 'GIST, UNIST, DGIST, 한국에너지공대 (KAIST제외)',
       data: { '2023': null, '2024': null, '2025': null, '2026': 6, '2027': 24 },
       avgGrade: { '2023': null, '2024': null, '2025': null, '2026': 1.68, '2027': 1.60 }
-    },
-    {
-      groupName: '의·치·한·약·수',
-      note: '의학·치의학·한의학·약학·수의학',
-      data: { '2023': null, '2024': null, '2025': null, '2026': 19, '2027': 1 },
-      avgGrade: { '2023': null, '2024': null, '2025': null, '2026': 1.59, '2027': 1.52 }
     },
     {
       groupName: '수도권 주요 15개대',

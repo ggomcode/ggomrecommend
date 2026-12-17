@@ -14,18 +14,15 @@
           <option value="졸업생">🎓 졸업생</option>
         </select>
 
-        <!-- Search Input -->
-        <div class="relative w-56 sm:w-64">
-          <input 
-            v-model="searchQuery" 
-            type="text" 
-            placeholder="학생 이름 또는 번호 검색..." 
-            class="w-full bg-slate-50 border border-slate-200 rounded-lg text-xs pl-8 pr-3 py-2 text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
-          />
-          <div class="absolute inset-y-0 left-0 pl-2.5 flex items-center pointer-events-none text-slate-400">
-            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" /></svg>
-          </div>
-        </div>
+        <!-- Student Selector (학급 + 학번·이름) -->
+        <select
+          v-model="selectedStudentKey"
+          :disabled="studentList.length === 0"
+          class="min-w-56 bg-slate-50 border border-slate-200 rounded-lg text-xs font-semibold text-slate-700 pl-3.5 pr-8 py-2 cursor-pointer focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+        >
+          <option v-if="studentList.length === 0" value="">학생 없음</option>
+          <option v-for="st in studentList" :key="st.key" :value="st.key">{{ studentOptionLabel(st) }}</option>
+        </select>
       </div>
 
       <div class="flex items-center space-x-3">
@@ -59,63 +56,9 @@
 
     <!-- Main Content: Student Master-Detail Layout -->
     <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-      <!-- Left: Student List Sidebar -->
-      <div class="lg:col-span-4 bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden flex flex-col max-h-182">
-        <div class="p-3 bg-slate-50/80 border-b border-slate-200/80 flex items-center justify-between text-xs text-slate-500">
-          <span>학생 명단</span>
-          <span>반-번호 순 정렬</span>
-        </div>
-
-        <div class="overflow-y-auto divide-y divide-slate-100 flex-1">
-          <button 
-            v-for="st in studentList" 
-            :key="st.key"
-            @click="activeStudentKey = st.key"
-            :class="[
-              'w-full text-left p-3.5 transition-all flex items-center justify-between cursor-pointer border-none',
-              activeStudentKey === st.key 
-                ? 'bg-indigo-50/80 border-l-4 border-indigo-600' 
-                : 'bg-white hover:bg-slate-50'
-            ]"
-          >
-            <div class="flex items-center space-x-3">
-              <div :class="[
-                'w-10 h-10 rounded-xl flex items-center justify-center font-bold text-[10px] font-mono tracking-tighter shrink-0 px-0.5',
-                st.isGraduate 
-                  ? 'bg-amber-100 text-amber-900 border border-amber-300' 
-                  : (activeStudentKey === st.key ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-700')
-              ]">
-                {{ formatStudentCode(st) }}
-              </div>
-              <div class="truncate">
-                <div class="text-xs font-bold text-slate-900 flex items-center space-x-1.5">
-                  <span>{{ maskName(st.name) }}</span>
-                  <span v-if="st.isGraduate" class="px-1.5 py-0.2 rounded text-[10px] bg-amber-50 text-amber-800 border border-amber-200 font-semibold">졸업생</span>
-                  <span v-if="st.hasRec" class="px-1 py-0.2 rounded text-[10px] bg-purple-50 text-purple-700 border border-purple-200">추천</span>
-                  <span v-if="st.hasRural" class="px-1 py-0.2 rounded text-[10px] bg-amber-50 text-amber-700 border border-amber-200">농어촌</span>
-                </div>
-                <div class="text-[11px] text-slate-400 mt-0.5 truncate">
-                  <span v-if="st.isGraduate" class="text-slate-600 font-medium mr-1.5">학번 {{ st.studentNum }}</span>
-                  전교과 <strong class="text-slate-600">{{ formatGrade(st.allSubjectGrade) }}</strong> | 국영수사과 <strong class="text-slate-600">{{ formatGrade(st.mainSubjectGrade) }}</strong>
-                </div>
-              </div>
-            </div>
-
-            <div class="text-right shrink-0">
-              <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold bg-indigo-50 text-indigo-700">
-                {{ st.apps.length }}건
-              </span>
-            </div>
-          </button>
-
-          <div v-if="studentList.length === 0" class="p-8 text-center text-xs text-slate-400">
-            검색 조건에 맞는 학생이 없습니다.
-          </div>
-        </div>
-      </div>
-
       <!-- Right: Detailed Portfolio & 1:1 Counsel Panel for Selected Student -->
-      <div v-if="currentStudent" class="lg:col-span-8 space-y-5">
+      <div v-if="!currentStudent" class="lg:col-span-12 bg-white rounded-2xl border border-slate-200/80 p-10 text-center text-xs text-slate-400">조회할 학생이 없습니다. 위에서 학급을 바꿔 보세요.</div>
+      <div v-if="currentStudent" class="lg:col-span-12 space-y-5">
         
         <!-- 1. Student Overview Profile Card -->
         <div class="bg-white rounded-2xl p-6 border border-slate-200/80 shadow-xs">
@@ -614,7 +557,7 @@
           </transition>
 
           <!-- 6 Application Cards Grid -->
-          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
             <div 
               v-for="(card, index) in portfolioAnalysis.cards" 
               :key="card.id"
@@ -1057,7 +1000,6 @@ const handleManualMockLoad = () => {
 }
 
 const studentClassFilter = ref('ALL')
-const searchQuery = ref('')
 const activeStudentKey = ref('')
 
 // 신규 상태: 서브 탭, 수능 예측 시뮬레이터 옵셋, 인쇄 모달, 합의 주체, 카드 스왑, 상담 메모
@@ -1343,17 +1285,6 @@ const studentList = computed(() => {
     list = list.filter(s => String(s.classNum) === String(studentClassFilter.value))
   }
 
-  // Search query
-  if (searchQuery.value.trim()) {
-    const kw = searchQuery.value.trim().toLowerCase()
-    list = list.filter(s => {
-      const matchName = s.name.toLowerCase().includes(kw)
-      const matchNum = String(s.studentNum).includes(kw)
-      const matchTag = s.isGraduate ? '졸업생'.includes(kw) : `${s.classNum}-${s.studentNum}`.includes(kw)
-      return matchName || matchNum || matchTag
-    })
-  }
-
   // Sort by Class then Student Number
   list.sort((a, b) => {
     if (a.isGraduate && !b.isGraduate) return 1
@@ -1368,10 +1299,19 @@ const studentList = computed(() => {
   return list
 })
 
+// 위쪽 드롭다운용: 현재 보고 있는 학생 key (명단에 없으면 첫 학생)
+const selectedStudentKey = computed({
+  get: () => currentStudent.value?.key || '',
+  set: (k) => { activeStudentKey.value = k }
+})
+const studentOptionLabel = (st) => st.isGraduate
+  ? `졸업생 ${st.studentNum} ${maskName(st.name)}`
+  : `${st.classNum}반 ${st.studentNum}번 ${maskName(st.name)}`
+
 // Current selected student
 const currentStudent = computed(() => {
   let st = null
-  if (activeStudentKey.value && studentsMap.value.has(activeStudentKey.value)) {
+  if (activeStudentKey.value && studentList.value.some(x => x.key === activeStudentKey.value)) {
     st = studentsMap.value.get(activeStudentKey.value)
   } else if (studentList.value.length > 0) {
     st = studentList.value[0]
