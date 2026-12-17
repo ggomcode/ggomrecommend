@@ -1303,6 +1303,13 @@
             </thead>
             <tbody class="divide-y divide-slate-200/80 font-medium">
               <tr class="hover:bg-slate-50/70">
+                <td class="py-2 px-3 font-bold text-rose-700">의·치·한·약·수</td>
+                <td class="py-2 px-3 text-slate-600">의예, 치의예, 한의예, 약학, 수의예</td>
+                <td class="py-2 px-3 text-center font-black text-slate-900">1건</td>
+                <td class="py-2 px-3 text-center font-bold text-rose-600 font-mono">1.52등급</td>
+                <td class="py-2 px-3 text-slate-500 text-[11px]">상지대 한의예과 수시 지원</td>
+              </tr>
+              <tr class="hover:bg-slate-50/70">
                 <td class="py-2 px-3 font-bold text-indigo-700">설·카·포·연·고</td>
                 <td class="py-2 px-3 text-slate-600">서울대, KAIST, 포항공대, 연세대, 고려대</td>
                 <td class="py-2 px-3 text-center font-black text-slate-900">33건</td>
@@ -1322,13 +1329,6 @@
                 <td class="py-2 px-3 text-center font-black text-slate-900">24건</td>
                 <td class="py-2 px-3 text-center font-bold text-sky-600 font-mono">1.60등급</td>
                 <td class="py-2 px-3 text-slate-500 text-[11px]">과학중점 실험 및 과제연구 세특 최적화</td>
-              </tr>
-              <tr class="hover:bg-slate-50/70">
-                <td class="py-2 px-3 font-bold text-rose-700">의·치·한·약·수</td>
-                <td class="py-2 px-3 text-slate-600">의예, 치의예, 한의예, 약학, 수의예</td>
-                <td class="py-2 px-3 text-center font-black text-slate-900">1건</td>
-                <td class="py-2 px-3 text-center font-bold text-rose-600 font-mono">1.52등급</td>
-                <td class="py-2 px-3 text-slate-500 text-[11px]">상지대 한의예과 수시 지원</td>
               </tr>
               <tr class="hover:bg-slate-50/70">
                 <td class="py-2 px-3 font-bold text-slate-800">수도권 주요 15개대</td>

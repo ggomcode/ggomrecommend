@@ -85,11 +85,11 @@
           :key="target.id"
           @click="openCategoryDetail(target)"
           :class="[
-            'group rounded-xl border transition-all duration-150 flex flex-col justify-between overflow-hidden select-none',
+            'group rounded-xl transition-all duration-150 flex flex-col justify-between overflow-hidden select-none',
             'print:rounded-none print:bg-white pc-cell',
             statsMap[target.id]?.studentCount > 0
-              ? 'bg-white border-indigo-200 hover:border-indigo-400 hover:shadow-xs cursor-pointer'
-              : 'bg-slate-50/70 border-slate-200/70 cursor-default opacity-85'
+              ? 'bg-white border-2 border-indigo-300 hover:border-indigo-500 hover:shadow-xs cursor-pointer'
+              : 'bg-slate-50/70 border border-slate-200/70 cursor-default opacity-85'
           ]"
         >
           <!-- Cell Top: University Name -->
@@ -168,11 +168,11 @@
           :key="target.id"
           @click="openCategoryDetail(target)"
           :class="[
-            'group rounded-xl border transition-all duration-150 flex flex-col justify-between overflow-hidden select-none',
+            'group rounded-xl transition-all duration-150 flex flex-col justify-between overflow-hidden select-none',
             'print:rounded-none print:bg-white pc-cell',
             statsMap[target.id]?.studentCount > 0
-              ? 'bg-white border-emerald-200 hover:border-emerald-400 hover:shadow-xs cursor-pointer'
-              : 'bg-slate-50/70 border-slate-200/70 cursor-default opacity-85'
+              ? 'bg-white border-2 border-emerald-300 hover:border-emerald-500 hover:shadow-xs cursor-pointer'
+              : 'bg-slate-50/70 border border-slate-200/70 cursor-default opacity-85'
           ]"
         >
           <!-- Regional Cell Top -->

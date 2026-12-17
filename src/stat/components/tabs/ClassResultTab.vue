@@ -36,6 +36,23 @@
       </div>
     </div>
 
+    <!-- 그래프 -->
+    <div v-if="students.length > 0" class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+      <div class="bg-white rounded-3xl border border-slate-200 p-4 shadow-sm">
+        <p class="text-sm font-black text-slate-800 m-0 mb-2">합불 결과 분포 (지원 건수)</p>
+        <div class="h-64"><Doughnut :data="doughnutData" :options="doughnutOptions" /></div>
+      </div>
+      <div class="bg-white rounded-3xl border border-slate-200 p-4 shadow-sm lg:col-span-2">
+        <p class="text-sm font-black text-slate-800 m-0 mb-2">{{ groupChartTitle }}</p>
+        <div class="h-64"><Bar :data="groupBarData" :options="stackedOptions" /></div>
+      </div>
+      <div class="bg-white rounded-3xl border border-slate-200 p-4 shadow-sm lg:col-span-3">
+        <p class="text-sm font-black text-slate-800 m-0 mb-2">전형 유형별 지원과 합격 (발표 난 건 기준 합격률)</p>
+        <div class="h-64"><Bar :data="typeBarData" :options="typeOptions" /></div>
+      </div>
+    </div>
+
+
     <!-- 표: 지원 한 건 = 한 행, 반·번호·이름은 학생 단위로 합쳐 보여 줌 -->
     <div class="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden">
       <div v-if="students.length === 0" class="p-10 text-center text-sm text-slate-500">
@@ -137,23 +154,6 @@
         <span class="ml-auto">수능최저는 6장 카드와 같은 시스템 판단(참고용)입니다.</span>
       </div>
     </div>
-
-    <!-- 그래프 -->
-    <div v-if="students.length > 0" class="grid grid-cols-1 lg:grid-cols-3 gap-4">
-      <div class="bg-white rounded-3xl border border-slate-200 p-4 shadow-sm">
-        <p class="text-sm font-black text-slate-800 m-0 mb-2">합불 결과 분포 (지원 건수)</p>
-        <div class="h-64"><Doughnut :data="doughnutData" :options="doughnutOptions" /></div>
-      </div>
-      <div class="bg-white rounded-3xl border border-slate-200 p-4 shadow-sm lg:col-span-2">
-        <p class="text-sm font-black text-slate-800 m-0 mb-2">{{ groupChartTitle }}</p>
-        <div class="h-64"><Bar :data="groupBarData" :options="stackedOptions" /></div>
-      </div>
-      <div class="bg-white rounded-3xl border border-slate-200 p-4 shadow-sm lg:col-span-3">
-        <p class="text-sm font-black text-slate-800 m-0 mb-2">전형 유형별 지원과 합격 (발표 난 건 기준 합격률)</p>
-        <div class="h-64"><Bar :data="typeBarData" :options="typeOptions" /></div>
-      </div>
-    </div>
-
 
     <!-- 추가입력 창 -->
     <div v-if="manual.open" class="fixed inset-0 z-90 bg-black/40 flex items-center justify-center p-4" @click.self="manual.open = false">
