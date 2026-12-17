@@ -46,13 +46,19 @@
         (시트에서 빈칸인 값도 기존 입력을 지우지 않습니다)
       </p>
 
-      <div class="p-2 rounded-lg bg-slate-50 dark:bg-slate-800 space-y-0.5">
-        <p class="m-0">시트 <b>{{ parsed.sheetName }}</b> · 열 {{ parsed.header.length }}개 · 지원 {{ parsed.dataRows }}건 (전체 {{ parsed.rows.length }}행)</p>
-        <p v-if="parsed.missing.length" class="m-0 text-rose-600 font-bold">필수 열 없음: {{ parsed.missing.join(', ') }}</p>
-        <p v-else class="m-0 text-emerald-700 font-bold">필수 열 확인됨</p>
+      <div class="p-2 rounded-lg bg-slate-50 dark:bg-slate-800 space-y-1">
+        <p class="m-0">시트 <b>{{ parsed.sheetName }}</b> · 열 {{ parsed.header.length }}개 · 지원 {{ parsed.dataRows }}건 (머리글 {{ parsed.report.headerRow }}행{{ parsed.report.twoRowHeader ? ' · 2줄 머리글을 1줄로 합침' : '' }})</p>
+        <p v-for="(e, i) in parsed.errors" :key="'e' + i" class="m-0 text-rose-600 font-bold">⛔ {{ e }}</p>
+        <p v-for="(w, i) in parsed.warnings" :key="'w' + i" class="m-0 text-amber-700">⚠ {{ w }}</p>
+        <p v-if="!parsed.errors.length" class="m-0 text-emerald-700 font-bold">필수 열과 값 점검 통과</p>
+        <details v-if="notableRenames.length || parsed.report.unknown.length" class="text-[11px]">
+          <summary class="cursor-pointer font-bold text-slate-600">열 이름 자동 대응 결과 보기</summary>
+          <p v-for="(r, i) in notableRenames" :key="'r' + i" class="m-0">· '{{ r.from }}' → <b>{{ r.to }}</b> ({{ r.how }})</p>
+          <p v-if="parsed.report.unknown.length" class="m-0">· 표준 목록에 없는 새 열 {{ parsed.report.unknown.length }}개(그대로 보관): {{ parsed.report.unknown.slice(0, 10).join(', ') }}</p>
+        </details>
       </div>
 
-      <button type="button" @click="upload" :disabled="busy || parsed.missing.length || !yearOk || !asOf"
+      <button type="button" @click="upload" :disabled="busy || parsed.errors.length || !yearOk || !asOf"
         class="px-3 py-2 rounded-lg bg-indigo-600 text-white text-xs font-bold disabled:opacity-40">
         {{ busy ? progressText || '처리 중…' : '서버로 올려 미리보기' }}
       </button>
@@ -151,6 +157,8 @@ const msg = ref('')
 const msgErr = ref(false)
 
 const yearOk = computed(() => /^\d{4}$/.test(year.value))
+// 열 이름이 바뀌어 자동으로 짝지은 것 (단순히 2줄 머리글을 합친 것은 제외)
+const notableRenames = computed(() => (parsed.value?.report.renamed || []).filter(r => r.how !== '두 줄 합침'))
 
 function say(t, err = false) { msg.value = t; msgErr.value = err }
 function fmt(at) {

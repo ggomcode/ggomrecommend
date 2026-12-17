@@ -5,6 +5,32 @@
 
 import { isMedicalDept } from '../utils/medicalDept.js'
 import { isResultEntered } from '../utils/passRate.js'
+import { parseCsatRequirement, evaluateCsatRequirement } from '../utils/csatMinScoreEvaluator.js'
+
+// 수능 최저 충족 판정 (합불 입력과 무관 — 지원 행의 수능 성적 vs 최저학력기준)
+//  → 'met' 충족 / 'notMet' 미충족 / 'unknown' 판정 불가(성적 없음·기준 해석 불가)
+const _ruleCache = new Map()
+function judgeCsatMinRow(r, minText) {
+  const field = r.field || '공통'
+  const ck = minText + '|' + field
+  if (!_ruleCache.has(ck)) {
+    let rule = null
+    try { rule = parseCsatRequirement(minText, field) } catch (e) { rule = null }
+    _ruleCache.set(ck, rule)
+  }
+  const rule = _ruleCache.get(ck)
+  if (!rule || !rule.isValid) return 'unknown'
+  const rec = {
+    examName: '수능',
+    korGrade: r.csatKorGrade, mathGrade: r.csatMathGrade, mathSubject: r.csatMathSubject,
+    engGrade: r.csatEngGrade, inq1Grade: r.csatInq1Grade, inq2Grade: r.csatInq2Grade, histGrade: r.csatHistGrade
+  }
+  if (![rec.korGrade, rec.mathGrade, rec.engGrade, rec.inq1Grade, rec.inq2Grade].some(v => v != null && v !== '')) return 'unknown'
+  let ev = null
+  try { ev = evaluateCsatRequirement(rule, rec) } catch (e) { return 'unknown' }
+  if (!ev || !ev.evaluated || ev.status === 'NO_SCORE') return 'unknown'
+  return ev.isSatisfied ? 'met' : 'notMet'
+}
 
 export const MULTI_YEAR_STATS = {
   // 연도 목록 (오름차순)
@@ -246,7 +272,9 @@ export function computeYearMultiYearStats(year, rows, totalStudents = null) {
   let essayCount = 0
   let essayPassCount = 0
   let csatMinCount = 0
-  let csatMinPassCount = 0
+  let csatMinPassCount = 0          // (이전 방식) 최저 있는 지원 중 합격·등록한 건
+  let csatMinMet = 0, csatMinNotMet = 0, csatMinUnknown = 0
+  let csatMetPassed = 0, csatMetFailed = 0, csatMetPending = 0
   let finalPassCount = 0
   let registerCount = 0
   let enteredCount = 0
@@ -317,6 +345,20 @@ export function computeYearMultiYearStats(year, rows, totalStudents = null) {
       const reg = String(r.registerStatus || '')
       if (r.isCsatMinMet === true || ((final.includes('합격') || final.includes('충원') || final.includes('최초') || reg === 'Y') && !final.includes('불합'))) {
         csatMinPassCount++
+      }
+
+      // 수능 성적 기준 충족 판정 + 충족한 건의 합불 결과
+      const verdict = judgeCsatMinRow(r, minText)
+      if (verdict === 'met') {
+        csatMinMet++
+        const passed = (final.includes('합격') || final.includes('충원') || final.includes('최초') || reg === 'Y') && !final.includes('불합')
+        if (passed) csatMetPassed++
+        else if (final.includes('불합')) csatMetFailed++
+        else csatMetPending++
+      } else if (verdict === 'notMet') {
+        csatMinNotMet++
+      } else {
+        csatMinUnknown++
       }
     }
 
@@ -432,6 +474,17 @@ export function computeYearMultiYearStats(year, rows, totalStudents = null) {
     essayPassRate: essayEnteredCount > 0 ? Number(((essayPassCount / essayEnteredCount) * 100).toFixed(1)) : null,
     csatMinApps: csatMinCount,
     csatMinPassApps: csatMinPassCount,
+    // 수능 성적으로 판정한 충족 (합불 입력과 무관). 충족률 = 충족 ÷ (충족+미충족), 판정 불가는 분모에서 제외
+    csatMinMetApps: csatMinMet,
+    csatMinNotMetApps: csatMinNotMet,
+    csatMinUnknownApps: csatMinUnknown,
+    csatMinJudgedApps: csatMinMet + csatMinNotMet,
+    csatMinMetRate: (csatMinMet + csatMinNotMet) > 0 ? Number(((csatMinMet / (csatMinMet + csatMinNotMet)) * 100).toFixed(1)) : null,
+    csatMetPassedApps: csatMetPassed,
+    csatMetFailedApps: csatMetFailed,
+    csatMetPendingApps: csatMetPending,
+    // 충족 후 불합격률 = 충족·불합격 ÷ (충족·합격 + 충족·불합격). 발표 전·미입력은 분모에서 제외
+    csatMetFailRate: (csatMetPassed + csatMetFailed) > 0 ? Number(((csatMetFailed / (csatMetPassed + csatMetFailed)) * 100).toFixed(1)) : null,
     csatMinPassRate: csatMinCount > 0 ? Number(((csatMinPassCount / csatMinCount) * 100).toFixed(1)) : null,
     // 최종 합격률·등록률: 합불이 입력된 지원 대비 (미입력 제외), 입력률 함께 제공
     finalPassRate: enteredCount > 0 ? Number(((finalPassCount / enteredCount) * 100).toFixed(1)) : null,

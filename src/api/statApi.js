@@ -986,6 +986,7 @@ export function parseKcueRows(csvText, customPassword = null, preparsedObjects =
         const m = sh.match(/^([1-9])([1-9])([1-9])(?:\(([1-9])([1-9])?\))?/)
         return (m && m[5]) ? parseInt(m[5], 10) : null
       })(),
+      csatHistGrade: getNum('한국사(등급)', '한국사', 'csatHistGrade'),
       // 재학생/졸업생 구분 (Supabase 행은 서버 값, 시트 행은 반 표기로 판단)
       studentType: String(getVal('_student_type')).trim() || (isGraduate ? '졸업생' : '재학생'),
       // 합불 입력 여부 (Supabase 행은 서버 값, 시트 행은 합불 칸 중 하나라도 있으면 입력)

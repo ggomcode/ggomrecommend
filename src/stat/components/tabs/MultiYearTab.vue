@@ -281,7 +281,7 @@
               <span>수능 최저 반영 지원 건수 vs 실질 충족 건수</span>
             </h3>
             <p class="text-xs text-slate-400 mt-0.5 m-0">
-              연도별 수능 최저학력기준 적용 전형 지원 건수 중 실제 기준을 충족한 건수 비교
+              연도별 수능 최저학력기준 적용 전형 지원 중 수능 성적으로 판정한 충족 건수 (합불 입력과 무관)
             </p>
           </div>
           <span class="text-xs font-bold text-blue-700 bg-blue-50 px-2 py-0.5 rounded-md">
@@ -302,7 +302,7 @@
               <span>수능 최저학력기준 실질 충족률(%) 추이</span>
             </h3>
             <p class="text-xs text-slate-400 mt-0.5 m-0">
-              최저 적용 전형 지원자 중 수능 최저 통과율 추이 (최저 통과 시 실질 경쟁률 급감 효과)
+              최저 적용 전형 지원 중 수능 최저 충족 비율 추이 (판정 불가 제외, 최저 충족 시 실질 경쟁률 급감 효과)
             </p>
           </div>
           <span class="text-xs font-bold text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded-md">
@@ -313,6 +313,38 @@
           <Line :data="csatMinRatioChartData" :options="csatMinRatioChartOptions" />
         </div>
       </div>
+    </div>
+
+    <!-- 4-3. 최저를 충족한 지원의 결과: 합격 vs 불합격 -->
+    <div class="bg-white rounded-2xl p-5 sm:p-6 border border-slate-200 shadow-xs">
+      <div class="flex items-center justify-between mb-4">
+        <div>
+          <h3 class="text-sm sm:text-base font-bold text-slate-900 m-0 flex items-center gap-2">
+            <span>🎯✅</span>
+            <span>수능 최저를 충족한 지원의 결과 (합격 vs 불합격)</span>
+          </h3>
+          <p class="text-xs text-slate-400 mt-0.5 m-0">
+            최저는 충족했지만 불합격한 건이 많을수록 최저 외 전형 요소(내신·면접·경쟁)에서 갈렸다는 뜻입니다. 선은 충족 후 불합격률(결과가 입력된 충족 건 중 불합격 비율, 오른쪽 축)이며 발표 전·미입력은 분모에서 제외합니다.
+          </p>
+        </div>
+        <span class="text-xs font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md">단위: 건</span>
+      </div>
+      <div class="h-64 sm:h-72">
+        <Bar :data="csatMetOutcomeChartData" :options="csatMetOutcomeChartOptions" />
+      </div>
+      <p class="text-[11px] text-slate-400 mt-2 m-0 leading-relaxed">
+        <template v-for="y in years" :key="'mo' + y">
+          <span v-if="byYear[y]?.csatMinJudgedApps != null" class="mr-3">
+            {{ y }}: 최저 반영 {{ byYear[y].csatMinApps }}건 중 판정 {{ byYear[y].csatMinJudgedApps }}건
+            (충족 {{ byYear[y].csatMinMetApps }} · 미충족 {{ byYear[y].csatMinNotMetApps }} · <b>판정 불가 {{ byYear[y].csatMinUnknownApps }}</b>)
+            <template v-if="byYear[y].csatMetFailRate != null">
+              · 충족 후 불합격률 <b class="text-rose-600">{{ byYear[y].csatMetFailRate }}%</b>
+              ({{ byYear[y].csatMetFailedApps }}/{{ byYear[y].csatMetPassedApps + byYear[y].csatMetFailedApps }}건)
+            </template>
+            <template v-else> · 충족 후 불합격률 집계 전(발표 전)</template>
+          </span>
+        </template>
+      </p>
     </div>
 
     <!-- 5. Table 1: 주요 목표 대학군별 5개년 지원 현황 및 전년 대비 증감표 -->
@@ -499,9 +531,12 @@
                 <template v-else class="text-slate-300 font-bold">-</template>
               </td>
               <td class="py-2.5 px-2 text-center whitespace-nowrap font-bold text-blue-700 leading-tight">
-                <template v-if="byYear[y]?.csatMinPassRate != null">
-                  <div>{{ byYear[y].csatMinPassRate }}%</div>
-                  <div v-if="byYear[y]?.csatMinPassApps != null" class="text-[10.5px] text-blue-500 font-normal">
+                <template v-if="(byYear[y]?.csatMinMetRate ?? byYear[y]?.csatMinPassRate) != null">
+                  <div>{{ byYear[y].csatMinMetRate ?? byYear[y].csatMinPassRate }}%</div>
+                  <div v-if="byYear[y]?.csatMinJudgedApps != null" class="text-[10.5px] text-blue-500 font-normal">
+                    ({{ byYear[y].csatMinMetApps }}/{{ byYear[y].csatMinJudgedApps }}건)
+                  </div>
+                  <div v-else-if="byYear[y]?.csatMinPassApps != null" class="text-[10.5px] text-blue-500 font-normal">
                     ({{ byYear[y].csatMinPassApps }}/{{ byYear[y].csatMinApps }}건)
                   </div>
                 </template>
@@ -928,7 +963,7 @@ const csatMinVolumeChartData = computed(() => ({
     },
     {
       label: '최저 충족 건수 (건)',
-      data: years.map(y => byYear.value[y]?.csatMinPassApps ?? null),
+      data: years.map(y => byYear.value[y]?.csatMinMetApps ?? byYear.value[y]?.csatMinPassApps ?? null),
       backgroundColor: 'rgba(37, 99, 235, 0.9)', // solid blue
       borderRadius: 6
     }
@@ -955,13 +990,54 @@ const csatMinVolumeChartOptions = {
   }
 }
 
+// Chart 9: 최저 충족 지원의 결과 (합격 / 불합격 / 발표 전) 누적 막대
+const csatMetOutcomeChartData = computed(() => ({
+  labels: years.map(y => `${y}학년도`),
+  datasets: [
+    { label: '충족·합격 (건)', data: years.map(y => byYear.value[y]?.csatMetPassedApps ?? null), backgroundColor: 'rgba(16, 185, 129, 0.85)', stack: 'o', borderRadius: 4 },
+    { label: '충족·불합격 (건)', data: years.map(y => byYear.value[y]?.csatMetFailedApps ?? null), backgroundColor: 'rgba(244, 63, 94, 0.85)', stack: 'o', borderRadius: 4 },
+    { label: '충족·발표 전/미입력 (건)', data: years.map(y => byYear.value[y]?.csatMetPendingApps ?? null), backgroundColor: 'rgba(148, 163, 184, 0.55)', stack: 'o', borderRadius: 4 },
+    // 충족 후 불합격률(%) — 결과가 입력된 충족 건 중 불합격 비율 (오른쪽 축)
+    {
+      type: 'line',
+      label: '충족 후 불합격률 (%)',
+      data: years.map(y => byYear.value[y]?.csatMetFailRate ?? null),
+      yAxisID: 'y1',
+      borderColor: '#be123c',
+      backgroundColor: '#be123c',
+      borderWidth: 3,
+      pointRadius: 6,
+      pointHoverRadius: 8,
+      tension: 0.25,
+      spanGaps: false
+    }
+  ]
+}))
+
+const csatMetOutcomeChartOptions = {
+  responsive: true,
+  maintainAspectRatio: false,
+  interaction: { mode: 'index', intersect: false },
+  plugins: {
+    legend: { position: 'top', labels: { boxWidth: 12, font: { size: 11, weight: 'bold' } } }
+  },
+  scales: {
+    y: { stacked: true, beginAtZero: true, grid: { color: 'rgba(226, 232, 240, 0.6)' }, ticks: { font: { size: 10 } } },
+    y1: {
+      position: 'right', beginAtZero: true, max: 100, grid: { drawOnChartArea: false },
+      ticks: { callback: (val) => `${val}%`, font: { size: 10 } }
+    },
+    x: { stacked: true, grid: { display: false }, ticks: { font: { size: 11, weight: 'bold' } } }
+  }
+}
+
 // Chart 8: 수능 최저학력기준 연도별 충족률(%) 추이 Line
 const csatMinRatioChartData = computed(() => ({
   labels: years.map(y => `${y}학년도`),
   datasets: [
     {
       label: '수능 최저 충족률 (%)',
-      data: years.map(y => byYear.value[y]?.csatMinPassRate ?? null),
+      data: years.map(y => byYear.value[y]?.csatMinMetRate ?? byYear.value[y]?.csatMinPassRate ?? null),
       borderColor: '#2563eb', // blue-600
       backgroundColor: 'rgba(37, 99, 235, 0.1)',
       borderWidth: 3,
@@ -1023,8 +1099,11 @@ function exportMultiYearExcel() {
       '농어촌전형 지원 건수(건)': rural != null ? rural : '-',
       '농어촌전형 비중(%)': (rural != null && tot) ? Number(((rural / tot) * 100).toFixed(1)) : '-',
       '수능최저 반영 건수(건)': byYear.value[y]?.csatMinApps != null ? byYear.value[y].csatMinApps : '-',
-      '수능최저 충족 건수(건)': byYear.value[y]?.csatMinPassApps != null ? byYear.value[y].csatMinPassApps : '-',
-      '수능최저 충족률(%)': byYear.value[y]?.csatMinPassRate != null ? byYear.value[y].csatMinPassRate : '-',
+      '수능최저 충족 건수(건)': (byYear.value[y]?.csatMinMetApps ?? byYear.value[y]?.csatMinPassApps) ?? '-',
+      '수능최저 충족률(%)': (byYear.value[y]?.csatMinMetRate ?? byYear.value[y]?.csatMinPassRate) ?? '-',
+      '최저 충족·합격(건)': byYear.value[y]?.csatMetPassedApps ?? '-',
+      '최저 충족·불합격(건)': byYear.value[y]?.csatMetFailedApps ?? '-',
+      '최저 충족 후 불합격률(%)': byYear.value[y]?.csatMetFailRate ?? '-',
       '논술전형 지원 건수(건)': essay != null ? essay : '-',
       '논술전형 비중(%)': (essay != null && tot) ? Number(((essay / tot) * 100).toFixed(1)) : '-',
       '논술전형 합격 건수(건)': byYear.value[y]?.essayPassApps != null ? byYear.value[y].essayPassApps : '-',

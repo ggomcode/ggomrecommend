@@ -327,12 +327,14 @@ begin
   select coalesce(array_agg(h), '{}') into v_missing_hard from unnest(v_hard) h where not (h = any (v_new_hdr));
 
   create temp table _pv_n on commit drop as
-  select r.o, concat_ws('|', r.o ->> '반', r.o ->> '번호', r.o ->> '이름', r.o ->> '대학명', r.o ->> '모집단위', r.o ->> '세부유형') as k,
+  select r.o, concat_ws('|', coalesce(btrim(r.o ->> '반'), ''), coalesce(btrim(r.o ->> '번호'), ''), coalesce(btrim(r.o ->> '이름'), ''),
+                coalesce(btrim(r.o ->> '대학명'), ''), coalesce(btrim(r.o ->> '모집단위'), ''), coalesce(btrim(r.o ->> '세부유형'), '')) as k,
          r.row_no
   from kcue_private.sync_rows r
   where r.batch_id = b.id and r.o is not null and btrim(coalesce(r.o ->> '이름', '')) <> '';
   create temp table _pv_c on commit drop as
-  select r.o, concat_ws('|', r.o ->> '반', r.o ->> '번호', r.o ->> '이름', r.o ->> '대학명', r.o ->> '모집단위', r.o ->> '세부유형') as k,
+  select r.o, concat_ws('|', coalesce(btrim(r.o ->> '반'), ''), coalesce(btrim(r.o ->> '번호'), ''), coalesce(btrim(r.o ->> '이름'), ''),
+                coalesce(btrim(r.o ->> '대학명'), ''), coalesce(btrim(r.o ->> '모집단위'), ''), coalesce(btrim(r.o ->> '세부유형'), '')) as k,
          r.row_no
   from kcue_private.sync_rows r
   where cb.id is not null and r.batch_id = cb.id and r.o is not null and btrim(coalesce(r.o ->> '이름', '')) <> '';
