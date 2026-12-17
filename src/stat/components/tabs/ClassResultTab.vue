@@ -27,7 +27,7 @@
       </div>
 
       <!-- 관리자 입력 안내 -->
-      <div v-if="isStaffUser" class="text-xs rounded-xl px-3 py-2 border"
+      <div v-if="isStaffUser && ready" class="text-xs rounded-xl px-3 py-2 border"
         :class="canEdit ? 'bg-indigo-50 border-indigo-200 text-indigo-800' : 'bg-amber-50 border-amber-200 text-amber-800'">
         <template v-if="canEdit">✏️ 표의 '결과'에서 고르면 바로 저장됩니다. 예비·충원·불합격은 옆 칸에 예비번호를 넣고(예비는 번호까지 넣어야 저장), 합격은 등록을 체크하면 저장됩니다. 방향키(↑↓←→)나 Enter로 칸을 옮기면 그 줄이 저장되고, '발표 전'을 고르거나 [삭제]를 누르면 입력된 결과가 지워집니다. 학생 입력 화면과 같은 값으로 저장되며, 다른 통계에는 1분 안에 반영됩니다.</template>
         <template v-else-if="staffChecked && !staffOk">이 계정은 합불 입력 허용 목록에 없어 보기만 가능합니다.</template>
@@ -41,6 +41,7 @@
       <div v-if="students.length === 0" class="p-10 text-center text-sm text-slate-500">
         {{ isLoadingYearData ? '자료를 불러오는 중...' : '이 범위에 지원 기록이 없습니다.' }}
       </div>
+      <div v-else-if="!ready" class="p-10 text-center text-sm text-slate-400">불러오는 중...</div>
       <div v-else class="overflow-x-auto">
         <table class="w-full text-xs border-collapse">
           <thead class="bg-slate-100 text-slate-700">
@@ -478,14 +479,26 @@ const staffOk = ref(false)
 const staffChecked = ref(false)
 const isStaffUser = computed(() => auth.isAdmin || auth.isTeacher)
 const hasLinkedRows = computed(() => rows.value.some((a) => appKeyOf(a)))
+// 교사·관리자는 입력 권한 확인이 끝난 뒤에 표를 그림 (확인 전 '보기 전용' 모양이 잠깐 보였다가 바뀌는 것 방지)
+const ready = computed(() => !isStaffUser.value || staffChecked.value)
 const canEdit = computed(() => isStaffUser.value && staffOk.value && hasLinkedRows.value)
 onMounted(async () => {
   // 이 화면의 기본 보기는 '재학생 전체' (위쪽 학급 칸이 기본값 '재학생+졸업생'일 때만 바꿈)
   if (String(selectedClass.value ?? 'ALL') === 'ALL') selectedClass.value = 'ENROLLED'
-  if (!isStaffUser.value) return
-  staffOk.value = await staffIsAllowed().catch(() => false)
-  staffChecked.value = true
 })
+// 로그인 정보가 늦게 들어와도 교사·관리자로 확인되는 순간 한 번만 권한 확인
+let staffCheckStarted = false
+watch(isStaffUser, async (v) => {
+  if (!v || staffCheckStarted) return
+  staffCheckStarted = true
+  try {
+    staffOk.value = await staffIsAllowed()
+  } catch {
+    staffOk.value = false
+  } finally {
+    staffChecked.value = true
+  }
+}, { immediate: true })
 const editableApp = (a) => canEdit.value && !!appKeyOf(a)
 function cellTitle(a) {
   if (!isStaffUser.value || appKeyOf(a)) return ''

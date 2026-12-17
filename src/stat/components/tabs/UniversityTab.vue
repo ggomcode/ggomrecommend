@@ -388,7 +388,7 @@ const top1 = computed(() => {
 const topUnivChartData = computed(() => {
   const top15 = [...aggregatedUnivs.value].sort((a, b) => b.count - a.count).slice(0, 15)
   return {
-    labels: top15.map(u => u.name.replace(/대학교|\(.*\)/g, '')),
+    labels: top15.map(u => u.name.replace(/\(.*\)/g, '').replace(/대학교/g, '대').trim()),
     datasets: [
       {
         label: '지원 건수',

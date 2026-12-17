@@ -1010,6 +1010,27 @@ export function parseKcueRows(csvText, customPassword = null, preparsedObjects =
     throw decryptErr
   }
 
+  // 같은 학생의 다른 지원 행에 있는 교과 내신으로 빈 칸 채우기
+  //  전송 기록에만 있는 지원(주로 전문대)은 내신 칸이 비어 있어, 그대로 두면 대학별 내신 평균·범위가 몇 건만으로 계산됨
+  //  (전교과(100) 등은 학생 단위 값이라 같은 학생이면 지원마다 같음)
+  const GRADE_KEYS = ['korGrade', 'engGrade', 'mathGrade', 'socGrade', 'sciGrade', 'allSubjectGrade', 'mainSubjectGrade', 'koreanMathEnglish']
+  const gradeByStudent = new Map()
+  for (const a of result) {
+    if (!a.studentKey || a.isGraduate) continue
+    if (!(a.allSubjectGrade > 0)) continue
+    if (!gradeByStudent.has(a.studentKey)) {
+      const g = {}
+      GRADE_KEYS.forEach(k => { g[k] = a[k] })
+      gradeByStudent.set(a.studentKey, g)
+    }
+  }
+  for (const a of result) {
+    if (a.isGraduate || a.allSubjectGrade > 0) continue
+    const g = gradeByStudent.get(a.studentKey)
+    if (!g) continue
+    GRADE_KEYS.forEach(k => { if (a[k] === null || a[k] === undefined) a[k] = g[k] })
+  }
+
   return result
 }
 
