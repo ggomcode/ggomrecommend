@@ -10,7 +10,7 @@
  *      1) 수학 선택이 미적분 또는 기하이거나 (과탐 선택 포함 여부와 관계없이 자연계열 분류)
  *      2) 탐구 선택 중 과학탐구(8개 과목)가 1개라도 포함되어 있는 학생
  *    - 시험이 2회 이상 있는 학생은 과학탐구 응시 이력이 한 번이라도 있어야 모수 (처음부터 사탐만이면 미적분이어도 제외)
- *    - 시험 기록이 1회뿐인 학생(이력 불명)은 종전 기준(미적분/기하 또는 과탐)으로 추정하고 '이력 없음(추정)'으로 표시
+ *    - 시험 기록이 1회뿐인 학생(이력 불명)은 판정 불가로 분리하고 모수에서 제외 (모든 학년도 공통)
  *    - 수시 지원이 있으면 자연계열 지원 비율 33% 초과도 함께 만족해야 함
  * 2. 사탐런 판별:
  *    - 위 자연계열 모수 학생 중 가장 최근의 모의고사 결과(수능 > 10월 등 최신순, 동일 회차 시 실채점 우선, 없으면 가채점)를 기준으로 판정
@@ -356,6 +356,7 @@ export function calculateSatamRunStats(rawStudentExams = [], studentApplications
   const allStudents = Array.from(studentMap.values())
   const naturalCohort = []
   const nonNaturalCohort = []
+  const historyUnknown = []   // 시험 기록 1회뿐이라 전향 여부를 알 수 없는 학생
 
   allStudents.forEach(stu => {
     // 1. 전체 시험 회차 시간순(3월 -> 10월/수능) 정렬 및 응시 타임라인 구성
@@ -399,11 +400,15 @@ export function calculateSatamRunStats(rawStudentExams = [], studentApplications
     // 2-0. 과학탐구 응시 이력이 한 번도 없으면 모수에서 제외 (사탐런 = 과탐 → 사탐 전향)
     //   3월~수능 중 과탐을 한 번도 응시하지 않은 학생(처음부터 사탐만, 미적분+사탐·확률과 통계+사탐 포함)은
     //   수시 지원 계열이 자연이어도 사탐런이 아니다.
-    //   단, 시험 기록이 1회뿐이라 이력을 알 수 없는 학생(예: 모의고사 자료가 없는 지난 학년도의 수능 단일 기록)은
-    //   전향 여부를 판단할 수 없으므로 종전 기준(미적분/기하 또는 과탐)으로 추정하고 그 사실을 표시한다.
+    //   시험 기록이 1회뿐이라 이력을 알 수 없는 학생(예: 모의고사 자료가 없는 지난 학년도의 수능 단일 기록)은
+    //   전향 여부를 판단할 수 없으므로 모든 학년도 공통 기준에 따라 '판정 불가'로 분리하고 모수에서 뺀다.
     const examCount = new Set(stu.exams.map(ex => ex.examName || ex.monthOrder)).size
     const historyKnown = examCount >= 2
-    if (historyKnown ? sciExams.length === 0 : (sciExams.length === 0 && mathNatExams.length === 0)) {
+    if (!historyKnown) {
+      historyUnknown.push(stu)
+      return
+    }
+    if (sciExams.length === 0) {
       nonNaturalCohort.push(stu)
       return
     }
@@ -525,7 +530,7 @@ export function calculateSatamRunStats(rawStudentExams = [], studentApplications
       cohortSource,
       cohortBadgeText,
       cohortBadgeClass,
-      cohortDetail: historyKnown ? cohortDetail : `[시험 기록 1회뿐이라 전향 여부 추정] ${cohortDetail}`,
+      cohortDetail,
       stemApplications,
       examTimeline,
       timelineText
@@ -567,6 +572,7 @@ export function calculateSatamRunStats(rawStudentExams = [], studentApplications
     totalStudents: allStudents.length,
     naturalCohortCount: totalNatural,
     nonNaturalCount: nonNaturalCohort.length,
+    historyUnknownCount: historyUnknown.length,
 
     appsBasedCohortCount,
     mockBasedCohortCount,
@@ -594,6 +600,7 @@ function getEmptyStats() {
     totalStudents: 0,
     naturalCohortCount: 0,
     nonNaturalCount: 0,
+    historyUnknownCount: 0,
     appsBasedCohortCount: 0,
     mockBasedCohortCount: 0,
     totalRunCount: 0,

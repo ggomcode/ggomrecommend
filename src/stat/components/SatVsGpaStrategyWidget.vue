@@ -801,9 +801,12 @@
             <div class="flex flex-wrap items-center gap-2">
               <span
                 class="text-xs font-bold bg-white/30 px-2.5 py-0.5 rounded-full backdrop-blur-xs flex items-center gap-1.5 cursor-help"
-                :title="`자연계열 모수 판정 원칙:\n1. 수시 6장 카드 중 실제 작성 카드에서 자연계열 학과가 33% 초과인 학생\n2. 수시 데이터가 없는 경우 3~10월 모의고사 중 미적/기하 또는 과탐 응시 이력 학생`"
+                :title="`자연계열 모수 판정 원칙:\n1. 과학탐구를 한 번이라도 응시한 이력이 있을 것 (처음부터 사탐만이면 사탐런 아님)\n2. 수시 6장 카드 중 실제 작성 카드에서 자연계열 학과가 33% 초과인 학생\n3. 시험 기록이 1회뿐이라 이력을 알 수 없는 학생은 판정 불가로 제외`"
               >
                 <span>자연계열 모수: {{ effectiveSatamStats.naturalCohortCount }}명</span>
+                <span v-if="effectiveSatamStats.historyUnknownCount > 0" class="text-[11px] opacity-90 font-normal">
+                  (판정 불가 {{ effectiveSatamStats.historyUnknownCount }}명: 시험 기록 1회뿐)
+                </span>
                 <span v-if="effectiveSatamStats.appsBasedCohortCount > 0" class="text-[11px] opacity-90 font-normal">
                   (수시 기반 {{ effectiveSatamStats.appsBasedCohortCount }}명 / 모의 기반 {{ effectiveSatamStats.mockBasedCohortCount }}명)
                 </span>
