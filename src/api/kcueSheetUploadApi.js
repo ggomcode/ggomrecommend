@@ -33,7 +33,8 @@ function normCell(v, header) {
   if (v instanceof Date) return isNaN(v.getTime()) ? '' : `${v.getFullYear()}-${p2(v.getMonth() + 1)}-${p2(v.getDate())}`
   if (typeof v === 'number') return isFinite(v) ? v : ''
   if (typeof v === 'string') {
-    const s = v.replace(/^'/, '')             // 텍스트 접두 따옴표 ("'-") 제거
+    // 텍스트 접두 따옴표 ("'-") 제거 + 앞뒤 공백 제거 ('경영학부 ' 같은 대교협 원본의 끝 공백 → 기존 시트 값과 같게)
+    const s = v.replace(/^'/, '').trim()
     // 숫자로 보이는 글자는 숫자로 (구글시트가 숫자로 읽던 값과 같게: '917.60' → 917.6). '(56)' 같은 묶음 표기는 그대로 둠
     if (/^-?(0|[1-9]\d*)(\.\d+)?$/.test(s.trim())) return Number(s.trim())
     return s
