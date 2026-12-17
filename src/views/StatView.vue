@@ -217,7 +217,7 @@
               {{ selectedAcademicYear }}학년도 대교협 수시 원자료를 불러오는 중입니다
             </h3>
             <p class="text-xs text-slate-500 mt-1.5 m-0">
-              구글 스프레드시트의 <code class="px-1.5 py-0.5 bg-slate-200 rounded text-indigo-700 font-bold font-mono">{{ selectedAcademicYear }}수시</code> 탭에서 데이터를 실시간으로 동기화하고 있습니다.
+              지원 현황과 학생·교사가 입력한 합불 결과를 가져오고 있습니다. 잠시만 기다려 주세요.
             </p>
           </div>
 
@@ -230,7 +230,7 @@
               {{ selectedAcademicYear }}학년도 수시 지원 데이터가 등록되지 않았습니다
             </h3>
             <p class="text-xs text-slate-500 mt-2 max-w-md m-0 leading-relaxed">
-              {{ yearDataError || `구글 스프레드시트에 '${selectedAcademicYear}수시' 탭이 없거나 데이터가 비어 있습니다.` }}
+              {{ yearDataError || `${selectedAcademicYear}학년도 수시 지원 자료가 아직 올라와 있지 않거나 비어 있습니다.` }}
             </p>
             <div class="mt-4 flex items-center gap-2">
               <button
@@ -246,9 +246,9 @@
                 <span>{{ selectedAcademicYear }}학년도 데이터 연동 방법</span>
               </div>
               <p class="text-[11px] text-slate-500 m-0 leading-normal">
-                1. 상단 우측 [구글 시트] 메뉴에서 대교협 스프레드시트를 엽니다.<br />
-                2. 하단에 <code class="bg-indigo-50 text-indigo-700 px-1 py-0.2 rounded font-mono font-bold">{{ selectedAcademicYear }}수시</code> 이름으로 새 시트 탭을 생성합니다.<br />
-                3. 대교협 수시 지원 원자료 엑셀의 내용을 A1 셀부터 그대로 붙여넣은 뒤 위의 <strong>[다시 불러오기]</strong> 버튼을 누르면 즉시 통계가 생성됩니다.
+                1. [관리자 설정]의 '수시진학관리 엑셀 업로드'를 엽니다.<br />
+                2. 대교협 수시 지원 원자료 엑셀(<code class="bg-indigo-50 text-indigo-700 px-1 py-0.2 rounded font-mono font-bold">{{ selectedAcademicYear }}수시</code>)을 올리고 미리보기를 확인한 뒤 반영합니다.<br />
+                3. 반영 후 위의 <strong>[다시 불러오기]</strong> 버튼을 누르면 통계가 생성됩니다.
               </p>
             </div>
           </div>
