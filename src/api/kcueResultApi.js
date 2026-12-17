@@ -33,11 +33,40 @@ export function emptyResult() {
 export function effectiveToValues(eff) {
   const out = emptyResult()
   if (!eff) return out
+  // 묶음별 최신 입력 선택(빈칸으로 덮어쓰지 않기 등)은 서버 effective_values 가 이미 처리함
   for (const f of RESULT_FIELDS) {
     const v = eff[f.key]?.v
     if (v != null) out[f.key] = String(v)
   }
   return out
+}
+
+const tms = e => (e?.at ? new Date(e.at).getTime() : 0)
+
+/**
+ * 최신 입력 기준 결과 판정 → { label, tone }  (tone: pass | wait | fail | none | pending)
+ *  합격 / 충원합격 / 불합격(1단계 불합격·미응시 포함) / 발표 전
+ */
+export function resultStatus(eff) {
+  const v = effectiveToValues(eff)
+  // 1단계 불합격은 '최종' 입력이 그보다 나중일 때(정정)는 무시
+  const finalNewer = v.final !== '' && tms(eff?.final) > tms(eff?.stage1)
+  if (!finalNewer && (v.stage1 === '불합격' || v.fail_reason === '1단계 불합격')) return { label: '1단계 불합격', tone: 'fail' }
+  if (v.final === '불합격') return { label: v.fail_reason === '미응시' ? '불합격 (미응시)' : '불합격', tone: 'fail' }
+  if (v.final === '충원합격') return { label: '충원합격', tone: 'pass' }
+  if (v.final === '합격') return { label: '합격', tone: 'pass' }
+  if (v.stage1 === '합격') return { label: '1단계 합격 · 최종 발표 전', tone: 'wait' }
+  return { label: '발표 전', tone: 'wait' }
+}
+
+/** 카드용 보조 요약 (판정과 중복되는 항목 제외): "후보 12번 · 등록" */
+export function summarizeExtra(v) {
+  if (!v) return ''
+  const parts = []
+  if (v.wait_type === '직접입력' && v.wait_rank) parts.push(`최초 후보 ${v.wait_rank}번`)
+  else if (v.wait_type === '후보순위없음') parts.push('후보순위 없음')
+  if (v.register === 'Y') parts.push('등록')
+  return parts.join(' · ')
 }
 
 /** 입력된 값이 하나라도 있는지 */

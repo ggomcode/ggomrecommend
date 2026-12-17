@@ -878,7 +878,13 @@ export function parseKcueRows(csvText, customPassword = null, preparsedObjects =
       admissionDetailType,
       field: String(getVal('계열')).trim(),
       dept: String(getVal('모집단위')).trim(),
-      quota: getNum('모집인원'),
+      // 대교협 '(56)' = 여러 모집단위 묶음 모집인원 (과거 시트는 -56 으로 읽힘) → 양수로 표시
+      quota: (() => {
+        const raw = String(getVal('모집인원') ?? '').trim()
+        if (!raw) return null
+        const n = Number(raw.replace(/[()\s,]/g, '').replace(/^-/, ''))
+        return isNaN(n) ? null : n
+      })(),
       selectionMethod: String(getVal('선발유형')).trim(),
       minScoreReq,
       hasMinScore: !!(minScoreReq && 

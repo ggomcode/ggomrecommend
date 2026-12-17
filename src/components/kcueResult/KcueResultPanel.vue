@@ -207,7 +207,7 @@
         :class="[
           'w-full text-left p-3 rounded-xl border transition-all cursor-pointer',
           a.app_key === selectedKey ? 'border-indigo-500 ring-2 ring-indigo-100 bg-indigo-50/40' :
-            (hasEntered(a.effective) ? 'border-emerald-200 bg-emerald-50/50' : 'border-slate-200 bg-white')
+            (hasEntered(a.effective) ? TONE_CARD[resultStatus(a.effective).tone] : 'border-slate-200 bg-white')
         ]"
       >
         <div class="flex items-start justify-between gap-2">
@@ -218,12 +218,12 @@
             <p v-if="a.origin === 'susi_only'" class="text-[11px] text-amber-700 m-0">담임 입력 · 전송기록 없음 (실제 미지원 의심 · 통계 제외)</p>
             <span v-if="minOf(a).state !== 'none'" class="inline-block mt-1 px-1.5 py-0.5 rounded-md text-[10px] font-bold border" :class="MIN_CHECK_STYLE[minOf(a).state]">{{ minOf(a).label }} (참고)</span>
           </div>
-          <span v-if="hasEntered(a.effective)" class="shrink-0 px-2 py-1 rounded-lg text-[11px] font-bold bg-emerald-100 text-emerald-800">✅ 입력됨</span>
+          <span v-if="hasEntered(a.effective)" class="shrink-0 px-2 py-1 rounded-lg text-[12px] font-extrabold" :class="TONE_BADGE[resultStatus(a.effective).tone]">{{ resultStatus(a.effective).label }}</span>
           <span v-else class="shrink-0 px-2 py-1 rounded-lg text-[11px] font-bold bg-slate-100 text-slate-500">미입력</span>
         </div>
-        <p v-if="hasEntered(a.effective)" class="text-xs text-emerald-800 m-0 mt-1.5">
-          {{ summarizeValues(effectiveToValues(a.effective)) }}
-          <span class="text-[11px] text-slate-500"> · {{ entryByText(a.effective) }}</span>
+        <p v-if="hasEntered(a.effective)" class="text-xs text-slate-700 m-0 mt-1.5">
+          <template v-if="summarizeExtra(effectiveToValues(a.effective))">{{ summarizeExtra(effectiveToValues(a.effective)) }} · </template>
+          <span class="text-[11px] text-slate-500">최근 입력 {{ entryByText(a.effective) }}</span>
         </p>
       </button>
     </div>
@@ -241,8 +241,21 @@ import {
   hasEntered,
   latestEntry,
   formatDateTime,
-  summarizeValues
+  summarizeValues,
+  summarizeExtra,
+  resultStatus
 } from '../../api/kcueResultApi'
+
+const TONE_CARD = {
+  pass: 'border-emerald-300 bg-emerald-50',
+  wait: 'border-amber-200 bg-amber-50/60',
+  fail: 'border-rose-200 bg-rose-50/60'
+}
+const TONE_BADGE = {
+  pass: 'bg-emerald-600 text-white',
+  wait: 'bg-amber-100 text-amber-800',
+  fail: 'bg-rose-100 text-rose-700'
+}
 import { minWarnOnPass, MIN_CHECK_STYLE } from '../../stat/utils/minScoreCheck'
 
 const props = defineProps({
@@ -346,7 +359,7 @@ function choiceClass(active) {
 }
 
 function optionText(a) {
-  const mark = hasEntered(a.effective) ? '✅ ' : ''
+  const mark = hasEntered(a.effective) ? `✅[${resultStatus(a.effective).label}] ` : ''
   const segs = [a.univ, a.track, a.dept && a.dept !== a.track ? a.dept : ''].filter(Boolean).join(' · ')
   let s = mark + segs
   if (a.exam_no) s += ` [${a.exam_no}]`

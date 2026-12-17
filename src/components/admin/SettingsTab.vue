@@ -432,6 +432,8 @@
               </p>
             </div>
 
+            <KcueXlsxUploadPanel />
+
             <div class="flex gap-2">
               <input
                 v-model="googleSheetKcueId"
@@ -1676,6 +1678,7 @@ import { getAdmissionSheetId, saveAdmissionSheetId, fetchAdmissionCalendarData }
 import { dialog } from '../common/dialog.js'
 import { archiveBeforeReset, getDefaultArchiveYear } from '../../api/yearArchiveApi.js'
 import YearArchivePanel from '../common/YearArchivePanel.vue'
+import KcueXlsxUploadPanel from './KcueXlsxUploadPanel.vue'
 import { useAuthStore } from '../../stores/auth'
 import { clearAllApplicationStorage, clearAllRuralStorage } from '../../utils/storageUtils'
 import {
