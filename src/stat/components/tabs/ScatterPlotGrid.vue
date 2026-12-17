@@ -87,7 +87,7 @@
                 :key="pt.id"
                 class="marker-item"
                 :class="[
-                  (pt.markerType === 'pass' || pt.markerType === 'pass_stage1') ? 'pass-marker' : (pt.markerType === 'stage1' ? 'stage1-marker' : 'fail-marker'),
+                  isPassLikeMarker(pt.markerType) ? 'pass-marker' : (pt.markerType === 'stage1' ? 'stage1-marker' : 'fail-marker'),
                   !isPrintMode ? 'cursor-pointer hover:z-40' : ''
                 ]"
                 :style="{
@@ -97,9 +97,22 @@
                 @mouseenter="handleMouseEnter(pt, $event)"
                 @mouseleave="handleMouseLeave"
               >
+                <!-- 예비 번호를 받은 뒤: 최종합격 ○ / 불합격 ✕ — 보라(바로 지원) · 남색(1차 합격 후) -->
+                <span
+                  v-if="pt.markerType === 'wait_pass' || pt.markerType === 'wait_s1_pass'"
+                  class="wait-ring"
+                  :class="pt.markerType === 'wait_s1_pass' ? 'wait-ring-s1' : 'wait-ring-p'"
+                  :style="pt.customColor ? { color: pt.customColor } : undefined"
+                >○</span>
+                <span
+                  v-else-if="pt.markerType === 'wait_fail' || pt.markerType === 'wait_s1_fail'"
+                  class="cross-symbol"
+                  :class="pt.markerType === 'wait_s1_fail' ? 'wait-cross-s1' : 'wait-cross-p'"
+                  :style="pt.customColor ? { color: pt.customColor } : undefined"
+                >✕</span>
                 <!-- Final Pass: Blue Dot ● (Direct) / Emerald Green Dot ● (After Stage 1 Pass) -->
                 <span
-                  v-if="pt.markerType === 'pass' || pt.markerType === 'pass_stage1'"
+                  v-else-if="pt.markerType === 'pass' || pt.markerType === 'pass_stage1'"
                   class="dot-symbol"
                   :class="pt.markerType === 'pass_stage1' ? 'pass-stage1-dot' : 'pass-dot'"
                   :style="pt.customColor ? { color: pt.customColor } : undefined"
@@ -145,6 +158,9 @@ import {
   resolveScatterPointPosition,
   getMultiYearMarkerColor
 } from '../../utils/gradeSystemConverter'
+
+// 합격 계열 표시(●·○)인지
+const isPassLikeMarker = (t) => t === 'pass' || t === 'pass_stage1' || t === 'wait_pass' || t === 'wait_s1_pass'
 
 const props = defineProps({
   universities: {
@@ -296,13 +312,26 @@ const scatterLayoutData = computed(() => {
     const finalRes = String(app.finalStage || '').trim()
     const isFinalPass = (finalRes.includes('합격') || finalRes.includes('충원') || finalRes.includes('최초') || app.registerStatus === 'Y') && !finalRes.includes('불합')
 
+    // 예비 번호(후보 번호)를 받은 지원: 값이 있고 '후보순위없음'이 아니면 예비 번호가 있는 것
+    const waitRank = String(app.candidateRank || '').trim()
+    const hasWaitNumber = waitRank !== '' && !waitRank.includes('없음')
+    const isFinalFail = finalRes.includes('불합')
+
     let markerType = 'fail'
     let isPass = false
     let isStage1Pass = false
     let resultText = ''
     let resultBadge = ''
 
-    if (isFinalPass) {
+    if (hasWaitNumber && (isFinalPass || isFinalFail)) {
+      markerType = isFinalPass
+        ? (isStage1Passed ? 'wait_s1_pass' : 'wait_pass')
+        : (isStage1Passed ? 'wait_s1_fail' : 'wait_fail')
+      isPass = isFinalPass
+      isStage1Pass = isStage1Passed
+      resultText = finalRes || (isFinalPass ? '최종합격' : '불합격')
+      resultBadge = (isStage1Passed ? '1차합격·' : '') + (isFinalPass ? '예비 후 최종합격' : '예비 후 불합격')
+    } else if (isFinalPass) {
       markerType = isStage1Passed ? 'pass_stage1' : 'pass'
       isPass = true
       resultText = app.registerStatus === 'Y' ? '최종합격(등록)' : (finalRes || '최종합격')
@@ -324,7 +353,7 @@ const scatterLayoutData = computed(() => {
       ? getMultiYearMarkerColor(markerType, props.baseAcademicYear, appYear)
       : null
     const yearDiff = Math.max(0, Math.min(4, Number(props.baseAcademicYear) - Number(appYear)))
-    const basePriority = (markerType === 'pass' || markerType === 'pass_stage1') ? 30 : (markerType === 'stage1' ? 20 : 10)
+    const basePriority = isPassLikeMarker(markerType) ? 30 : ((markerType === 'stage1' || markerType === 'wait_fail' || markerType === 'wait_s1_fail') ? 20 : 10)
     const zIndex = basePriority + (4 - yearDiff)
 
     map[uName].push({
@@ -364,7 +393,7 @@ const scatterLayoutData = computed(() => {
   for (const uName of Object.keys(map)) {
     const list = map[uName]
     // Sort primarily by axis position, secondarily by marker precedence (pass/pass_stage1 -> stage1 -> fail), then newer year first
-    const markerOrder = { pass: 1, pass_stage1: 2, stage1: 3, fail: 4 }
+    const markerOrder = { pass: 1, pass_stage1: 2, wait_pass: 2, wait_s1_pass: 2, stage1: 3, wait_fail: 3, wait_s1_fail: 3, fail: 4 }
     list.sort((a, b) =>
       a.leftPct - b.leftPct ||
       ((markerOrder[a.markerType] || 3) - (markerOrder[b.markerType] || 3)) ||
@@ -646,6 +675,19 @@ function handleUnivMouseLeave() {
   color: #2563eb;
 }
 
+/* 예비 번호 후 최종합격 ○: 보라(바로 지원) / 남색(1차 합격 후) */
+.wait-ring {
+  font-size: 14px;
+  font-weight: 900;
+  line-height: 1;
+  text-shadow: 0 0 1px rgba(255, 255, 255, 0.9);
+}
+.wait-ring-p { color: #7c3aed; }
+.wait-ring-s1 { color: #312e81; }
+/* 예비 번호 후 불합격 ✕ */
+.cross-symbol.wait-cross-p { color: #7c3aed; }
+.cross-symbol.wait-cross-s1 { color: #312e81; }
+
 .pass-stage1-dot {
   color: #059669;
 }
@@ -703,6 +745,16 @@ function handleUnivMouseLeave() {
   }
   .highlighted-univ {
     background-color: #ffe4e6 !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+  .wait-ring-p, .cross-symbol.wait-cross-p {
+    color: #6d28d9;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+  .wait-ring-s1, .cross-symbol.wait-cross-s1 {
+    color: #312e81;
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
   }

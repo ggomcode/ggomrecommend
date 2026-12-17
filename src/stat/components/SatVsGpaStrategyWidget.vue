@@ -977,7 +977,7 @@
                   <th class="p-3 w-24">이름</th>
                   <th class="p-3 w-36">모수 분류 근거</th>
                   <th class="p-3">초기(3월) 응시 과목</th>
-                  <th class="p-3">최종(10월) 응시 과목</th>
+                  <th class="p-3">수능 응시 과목</th>
                   <th class="p-3 w-28 text-center">응시 추이</th>
                   <th class="p-3 w-28 text-center">전향 유형</th>
                   <th class="p-3 w-36">선택한 사탐 과목</th>
@@ -1009,14 +1009,16 @@
                     </span>
                   </td>
                   <td class="p-3 text-slate-600 text-[11px]">
-                    <span class="font-medium text-slate-800">[{{ s.initialExam?.rawMath || '미적분' }}]</span>
+                    <span class="font-medium text-slate-800">[{{ s.initialExam?.rawMath || '-' }}]</span>
                     <span class="text-slate-500 ml-1">{{ s.initialExam?.rawInq1 || '-' }}, {{ s.initialExam?.rawInq2 || '-' }}</span>
                   </td>
                   <td class="p-3 text-slate-800 text-[11px]">
-                    <span class="font-medium text-slate-800">[{{ s.latestExam?.rawMath || '미적분' }}]</span>
+                    <span class="font-medium text-slate-800">[{{ s.latestExam?.rawMath || '-' }}]</span>
                     <span class="ml-1 font-semibold" :class="s.status !== 'KEPT_SCIENCE' ? 'text-orange-700' : 'text-slate-700'">
                       {{ s.latestExam?.rawInq1 || '-' }}, {{ s.latestExam?.rawInq2 || '-' }}
                     </span>
+                    <!-- 수능 성적이 없는 학생은 가장 최근 모의고사를 쓰므로 시험 이름을 함께 표시 -->
+                    <span v-if="!/수능/.test(s.latestExam?.examName || '')" class="ml-1 text-[10px] text-slate-400">({{ s.latestExam?.examName || '모의' }})</span>
                   </td>
                   <!-- 회차별 응시 추이 툴팁 (1번 개선안 적용) -->
                   <td class="p-3 text-center">

@@ -9,6 +9,9 @@
  *    - 3월부터 10월 모의고사 및 수능 기간 중 단 1회라도
  *      1) 수학 선택이 미적분 또는 기하이거나 (과탐 선택 포함 여부와 관계없이 자연계열 분류)
  *      2) 탐구 선택 중 과학탐구(8개 과목)가 1개라도 포함되어 있는 학생
+ *    - 시험이 2회 이상 있는 학생은 과학탐구 응시 이력이 한 번이라도 있어야 모수 (처음부터 사탐만이면 미적분이어도 제외)
+ *    - 시험 기록이 1회뿐인 학생(이력 불명)은 종전 기준(미적분/기하 또는 과탐)으로 추정하고 '이력 없음(추정)'으로 표시
+ *    - 수시 지원이 있으면 자연계열 지원 비율 33% 초과도 함께 만족해야 함
  * 2. 사탐런 판별:
  *    - 위 자연계열 모수 학생 중 가장 최근의 모의고사 결과(수능 > 10월 등 최신순, 동일 회차 시 실채점 우선, 없으면 가채점)를 기준으로 판정
  *    - 가장 최근 시험에서 사회탐구가 1개라도 포함되어 있으면 사탐런으로 분류:
@@ -393,7 +396,19 @@ export function calculateSatamRunStats(rawStudentExams = [], studentApplications
     ))
     const sciExamMonthNames = Array.from(new Set(sciExams.map(ex => ex.examName || `${ex.monthOrder}월`)))
 
-    // 2. 자연계열(이과) 모수 판정 (2단계 우선순위 적용)
+    // 2-0. 과학탐구 응시 이력이 한 번도 없으면 모수에서 제외 (사탐런 = 과탐 → 사탐 전향)
+    //   3월~수능 중 과탐을 한 번도 응시하지 않은 학생(처음부터 사탐만, 미적분+사탐·확률과 통계+사탐 포함)은
+    //   수시 지원 계열이 자연이어도 사탐런이 아니다.
+    //   단, 시험 기록이 1회뿐이라 이력을 알 수 없는 학생(예: 모의고사 자료가 없는 지난 학년도의 수능 단일 기록)은
+    //   전향 여부를 판단할 수 없으므로 종전 기준(미적분/기하 또는 과탐)으로 추정하고 그 사실을 표시한다.
+    const examCount = new Set(stu.exams.map(ex => ex.examName || ex.monthOrder)).size
+    const historyKnown = examCount >= 2
+    if (historyKnown ? sciExams.length === 0 : (sciExams.length === 0 && mathNatExams.length === 0)) {
+      nonNaturalCohort.push(stu)
+      return
+    }
+
+    // 2. 자연계열(이과) 모수 판정 (응시 이력 확인 후 수시 지원 계열 비율 적용)
     const stuApps = getStudentApps(stu)
     const hasAppsData = stuApps.length > 0
 
@@ -499,6 +514,7 @@ export function calculateSatamRunStats(rawStudentExams = [], studentApplications
 
     naturalCohort.push({
       ...stu,
+      historyKnown,
       initialExam,
       latestExam,
       status,
@@ -509,7 +525,7 @@ export function calculateSatamRunStats(rawStudentExams = [], studentApplications
       cohortSource,
       cohortBadgeText,
       cohortBadgeClass,
-      cohortDetail,
+      cohortDetail: historyKnown ? cohortDetail : `[시험 기록 1회뿐이라 전향 여부 추정] ${cohortDetail}`,
       stemApplications,
       examTimeline,
       timelineText

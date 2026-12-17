@@ -122,6 +122,10 @@
             <option value="PASS">최종 합격만 (●)</option>
             <option value="STAGE1">1차합격 후 불합격만 (초록 ✕)</option>
             <option value="FAIL">불합격만 (✕)</option>
+            <option value="WAIT_PASS">예비 후 최종합격 (보라 ○)</option>
+            <option value="WAIT_FAIL">예비 후 불합격 (보라 ✕)</option>
+            <option value="WAIT_S1_PASS">1차합격·예비 후 최종합격 (남색 ○)</option>
+            <option value="WAIT_S1_FAIL">1차합격·예비 후 불합격 (남색 ✕)</option>
           </select>
 
           <!-- Option Checkbox: 1차합격 표시 (불합격은 초록 ✕, 최종 결과 미기재는 초록 ▲) -->
@@ -169,6 +173,19 @@
             <span class="text-slate-300">|</span>
             <span class="inline-flex items-center gap-1 font-bold text-rose-600" title="최종 불합격">
               <span class="text-rose-500 font-black text-sm">✕</span> 불합격 {{ totalFailCount }}건
+            </span>
+            <span class="text-slate-300">|</span>
+            <span class="inline-flex items-center gap-1 font-bold" style="color:#6d28d9" title="예비 번호를 받은 뒤 최종 합격 (충원합격 등)">
+              <span class="font-black text-sm">○</span> 예비후 합격 {{ totalWaitPassCount }}건
+            </span>
+            <span class="inline-flex items-center gap-1 font-bold" style="color:#6d28d9" title="예비 번호를 받은 뒤 최종 불합격">
+              <span class="font-black text-sm">✕</span> 예비후 불합격 {{ totalWaitFailCount }}건
+            </span>
+            <span class="inline-flex items-center gap-1 font-bold" style="color:#312e81" title="1차 합격 후 예비 번호를 받고 최종 합격">
+              <span class="font-black text-sm">○</span> 1차·예비후 합격 {{ totalWaitS1PassCount }}건
+            </span>
+            <span class="inline-flex items-center gap-1 font-bold" style="color:#312e81" title="1차 합격 후 예비 번호를 받고 최종 불합격">
+              <span class="font-black text-sm">✕</span> 1차·예비후 불합격 {{ totalWaitS1FailCount }}건
             </span>
             <span class="text-slate-300">|</span>
             <span class="text-slate-500">총 {{ totalPlotItemsCount }}건 ({{ filteredUnivNames.length }}개교)</span>
@@ -397,7 +414,11 @@
           <span 
             :class="[
               'px-1.5 py-0.5 rounded text-[10px] font-black shrink-0',
-              hoveredPoint.markerType === 'pass_stage1'
+              (hoveredPoint.markerType === 'wait_pass' || hoveredPoint.markerType === 'wait_fail')
+                ? 'bg-violet-600 text-white'
+                : (hoveredPoint.markerType === 'wait_s1_pass' || hoveredPoint.markerType === 'wait_s1_fail')
+                ? 'bg-indigo-900 text-white'
+                : hoveredPoint.markerType === 'pass_stage1'
                 ? 'bg-emerald-600 text-white'
                 : (hoveredPoint.isPass ? 'bg-blue-500 text-white' : (hoveredPoint.isStage1Pass ? 'bg-emerald-600 text-white' : 'bg-rose-500 text-white'))
             ]"
@@ -424,7 +445,7 @@
           </div>
           <div v-if="hoveredPoint.finalStage">
             <strong class="text-white">최종단계:</strong> 
-            <span :class="hoveredPoint.markerType === 'pass_stage1' ? 'text-emerald-300 font-bold' : (hoveredPoint.isPass ? 'text-blue-300 font-bold' : 'text-rose-300')">
+            <span :class="(hoveredPoint.markerType === 'wait_pass' || hoveredPoint.markerType === 'wait_fail') ? 'text-violet-300 font-bold' : ((hoveredPoint.markerType === 'wait_s1_pass' || hoveredPoint.markerType === 'wait_s1_fail') ? 'text-indigo-300 font-bold' : (hoveredPoint.markerType === 'pass_stage1' ? 'text-emerald-300 font-bold' : (hoveredPoint.isPass ? 'text-blue-300 font-bold' : 'text-rose-300')))">
               {{ hoveredPoint.finalStage }}
             </span>
           </div>
@@ -845,7 +866,19 @@ function evaluateResult(app) {
 
   const isStage1PassFinalFail = !isFinalPass && isStage1Passed
 
+  // 예비 번호를 받은 뒤 결과 (후보순위가 있고 '후보순위없음'이 아님 + 최종 합격 또는 불합격이 확정된 경우)
+  const rank = String(app.candidateRank || '').trim()
+  const hasWaitNumber = rank !== '' && !rank.includes('없음')
+  const isFinalFail = finalRes.includes('불합')
+  let waitCategory = null
+  if (hasWaitNumber && (isFinalPass || isFinalFail)) {
+    waitCategory = isFinalPass
+      ? (isStage1Passed ? 'WAIT_S1_PASS' : 'WAIT_PASS')
+      : (isStage1Passed ? 'WAIT_S1_FAIL' : 'WAIT_FAIL')
+  }
+
   return {
+    waitCategory,
     isFinalPass,
     isStage1PassFinalFail,
     isStage1Passed,
@@ -906,6 +939,7 @@ const filteredUnivNames = computed(() => {
         if (filterResult.value === 'PASS' && !res.isFinalPass) continue
         if (filterResult.value === 'STAGE1' && !res.isStage1PassFinalFail) continue
         if (filterResult.value === 'FAIL' && !res.isFail) continue
+        if (filterResult.value.startsWith('WAIT_') && res.waitCategory !== filterResult.value) continue
       }
       univHasMatch.add(uName)
     }
@@ -962,6 +996,7 @@ const currentFilteredApplications = computed(() => {
       if (filterResult.value === 'PASS' && !res.isFinalPass) return false
       if (filterResult.value === 'STAGE1' && !res.isStage1PassFinalFail) return false
       if (filterResult.value === 'FAIL' && !res.isFail) return false
+      if (filterResult.value.startsWith('WAIT_') && res.waitCategory !== filterResult.value) return false
     }
     return true
   })
@@ -972,24 +1007,31 @@ const totalPlotItemsCount = computed(() => currentFilteredApplications.value.len
 const totalDirectPassCount = computed(() => {
   return currentFilteredApplications.value.filter(app => {
     const r = evaluateResult(app)
-    return r.isFinalPass && !r.isStage1Passed
+    return r.isFinalPass && !r.isStage1Passed && !r.waitCategory
   }).length
 })
 
 const totalStage1FinalPassCount = computed(() => {
   return currentFilteredApplications.value.filter(app => {
     const r = evaluateResult(app)
-    return r.isFinalPass && r.isStage1Passed
+    return r.isFinalPass && r.isStage1Passed && !r.waitCategory
   }).length
 })
 
 const totalStage1PassCount = computed(() => {
-  return currentFilteredApplications.value.filter(app => evaluateResult(app).isStage1PassFinalFail).length
+  return currentFilteredApplications.value.filter(app => { const r = evaluateResult(app); return r.isStage1PassFinalFail && !r.waitCategory }).length
 })
 
 const totalFailCount = computed(() => {
-  return currentFilteredApplications.value.filter(app => evaluateResult(app).isFail).length
+  return currentFilteredApplications.value.filter(app => { const r = evaluateResult(app); return r.isFail && !r.waitCategory }).length
 })
+
+// 예비 번호를 받은 뒤 결과 4종 (보라 ○/✕ · 남색 ○/✕)
+const waitCount = (cat) => currentFilteredApplications.value.filter(app => evaluateResult(app).waitCategory === cat).length
+const totalWaitPassCount = computed(() => waitCount('WAIT_PASS'))
+const totalWaitFailCount = computed(() => waitCount('WAIT_FAIL'))
+const totalWaitS1PassCount = computed(() => waitCount('WAIT_S1_PASS'))
+const totalWaitS1FailCount = computed(() => waitCount('WAIT_S1_FAIL'))
 
 // Tooltip Management
 const hoveredPoint = ref(null)
