@@ -283,13 +283,13 @@ const minTitle = (m) => [m.label, m.exam && `${m.exam} 기준`, m.detail, m.req 
 // ── 합불 상태 (학생 입력 화면의 선택지와 같은 의미) ──
 const STATUS = {
   pending:    { label: '발표 전',        badge: 'bg-slate-100 text-slate-500',   cell: 'bg-white border-slate-200',        color: '#CBD5E1' },
-  stage1Pass: { label: '1단계 합격',     badge: 'bg-sky-100 text-sky-800',       cell: 'bg-sky-50/50 border-sky-200',      color: '#38BDF8' },
-  wait:       { label: '예비',           badge: 'bg-amber-100 text-amber-800',   cell: 'bg-amber-50/60 border-amber-200',  color: '#F59E0B' },
-  first:      { label: '최초 합격',      badge: 'bg-emerald-600 text-white',     cell: 'bg-emerald-50 border-emerald-300', color: '#059669' },
-  chuga:      { label: '충원(추가) 합격', badge: 'bg-teal-500 text-white',        cell: 'bg-teal-50 border-teal-300',       color: '#14B8A6' },
-  fail:       { label: '불합격',         badge: 'bg-rose-100 text-rose-700',     cell: 'bg-rose-50/40 border-rose-200',    color: '#FB7185' },
-  stage1Fail: { label: '1단계 불합격',   badge: 'bg-rose-100 text-rose-700',     cell: 'bg-rose-50/40 border-rose-200',    color: '#E11D48' },
-  absent:     { label: '미응시',         badge: 'bg-slate-200 text-slate-600',   cell: 'bg-slate-50 border-slate-200',     color: '#94A3B8' },
+  stage1Pass: { label: '1단계 합격',     badge: 'bg-sky-100 text-sky-800',       cell: 'bg-sky-100 border-sky-300',        color: '#38BDF8' },
+  wait:       { label: '예비',           badge: 'bg-amber-100 text-amber-800',   cell: 'bg-amber-100 border-amber-300',    color: '#F59E0B' },
+  first:      { label: '최초 합격',      badge: 'bg-emerald-600 text-white',     cell: 'bg-emerald-200 border-emerald-400', color: '#059669' },
+  chuga:      { label: '충원(추가) 합격', badge: 'bg-teal-500 text-white',        cell: 'bg-teal-200 border-teal-400',      color: '#14B8A6' },
+  fail:       { label: '불합격',         badge: 'bg-rose-100 text-rose-700',     cell: 'bg-rose-200 border-rose-400',      color: '#FB7185' },
+  stage1Fail: { label: '1단계 불합격',   badge: 'bg-rose-100 text-rose-700',     cell: 'bg-rose-200 border-rose-400',      color: '#E11D48' },
+  absent:     { label: '미응시',         badge: 'bg-slate-200 text-slate-600',   cell: 'bg-slate-200 border-slate-300',    color: '#94A3B8' },
 }
 const PASS = new Set(['first', 'chuga'])
 
