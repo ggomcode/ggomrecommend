@@ -195,7 +195,7 @@
                 </div>
 
                 <!-- Bars Container (여유 있는 높이 480px~520px 적용) -->
-                <div class="relative grid grid-cols-12 gap-2 h-[480px] sm:h-[500px] select-none chart-bars-container">
+                <div class="relative grid grid-cols-12 gap-2 h-120 sm:h-125 select-none chart-bars-container">
                   <!-- Left: 9-Grade Column (1~9 All Displayed) -->
                   <div class="col-span-5 flex flex-col h-full rounded-xl overflow-hidden border border-slate-200/90 bg-slate-100/50 shadow-inner">
                     <div
