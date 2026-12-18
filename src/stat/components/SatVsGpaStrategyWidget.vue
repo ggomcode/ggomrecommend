@@ -1418,10 +1418,10 @@
             </div>
             <div class="flex items-center gap-2 text-xs">
               <span v-if="csatPassRateTable && csatPassRateTable.length > 0" class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/40 font-semibold">
-                <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span> '수능최저충족률' 시트 실데이터 연동됨
+                <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span> '수능최저충족률' Supabase 자료 연동됨
               </span>
               <span v-else class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-blue-500/20 text-blue-300 border border-blue-400/30 font-semibold">
-                <span class="w-2 h-2 rounded-full bg-blue-400"></span> 표준 벤치마크 및 시트 가동
+                <span class="w-2 h-2 rounded-full bg-blue-400"></span> 표준 벤치마크 적용 (Supabase 자료 없음)
               </span>
             </div>
           </div>
@@ -4606,7 +4606,7 @@ function applyPreset(initial, rate, fill = 150) {
   fillRateOfMinScore.value = fill
 }
 
-// 대학별 실질경쟁률 목록 (시트 데이터 + 4~6등급 벤치마크 융합)
+// 대학별 실질경쟁률 목록 (Supabase 자료 + 4~6등급 벤치마크 융합)
 const activePassRateList = computed(() => {
   const source = (csatPassRateTable.value && csatPassRateTable.value.length > 0)
     ? csatPassRateTable.value

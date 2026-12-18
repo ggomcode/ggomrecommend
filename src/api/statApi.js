@@ -2263,6 +2263,9 @@ export async function fetchCsatPassRateTable(sheetId = null, forceRefresh = fals
     if (!rawRows || rawRows.length < 2) return DEFAULT_CSAT_PASS_RATE_BENCHMARK
 
     const headerRow = rawRows[0] || []
+    // 학년도 열: 머리글 '학년도'/'연도', 없으면 A열에 4자리 연도가 있을 때 A열
+    let yearIdx = headerRow.findIndex(h => /학년도|연도/.test(String(h)))
+    if (yearIdx === -1 && rawRows.slice(1, 6).some(r => /^20\d{2}$/.test(String(r?.[0] ?? '').trim()))) yearIdx = 0
     const colIdx = {
       univName: headerRow.findIndex(h => String(h).includes('대학')),
       admissionType: headerRow.findIndex(h => String(h).includes('전형')),
@@ -2306,14 +2309,25 @@ export async function fetchCsatPassRateTable(sheetId = null, forceRefresh = fals
         initialRate,
         passRate,
         fillRate,
-        note: String(row[colIdx.note !== -1 ? colIdx.note : 8] || '시트 실데이터 연동').trim(),
+        note: String(row[colIdx.note !== -1 ? colIdx.note : 8] || 'Supabase 자료').trim(),
+        year: yearIdx !== -1 ? (parseInt(String(row[yearIdx] ?? '').replace(/[^0-9]/g, ''), 10) || null) : null,
         isFromSheet: true
       })
     }
 
+    // 해마다 누적: 같은 대학·전형·모집단위가 여러 학년도에 있으면 가장 최근 학년도 값만 씀
+    const latestByKey = new Map()
+    const norm = (s) => String(s || '').replace(/\s+/g, '')
+    for (const rec of parsedSheetRecords) {
+      const key = `${norm(rec.univName)}|${norm(rec.admissionType)}|${norm(rec.dept)}`
+      const prev = latestByKey.get(key)
+      if (!prev || (rec.year || 0) > (prev.year || 0)) latestByKey.set(key, rec)
+    }
+    const latestRecords = [...latestByKey.values()]
+
     // 시트 데이터가 있으면 시트 데이터를 우선하고 기본 벤치마크와 합침
-    const combined = parsedSheetRecords.length > 0 
-      ? [...parsedSheetRecords, ...DEFAULT_CSAT_PASS_RATE_BENCHMARK.filter(b => !parsedSheetRecords.some(s => s.univName === b.univName))]
+    const combined = latestRecords.length > 0
+      ? [...latestRecords, ...DEFAULT_CSAT_PASS_RATE_BENCHMARK.filter(b => !latestRecords.some(s => s.univName === b.univName))]
       : DEFAULT_CSAT_PASS_RATE_BENCHMARK
 
     csatPassRateCache.set(cacheKey, combined)

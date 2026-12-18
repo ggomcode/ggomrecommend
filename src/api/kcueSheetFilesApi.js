@@ -18,7 +18,7 @@ export const SHEET_KINDS = [
   { key: '모의가채점', label: '모의가채점', yearly: true, desc: '가채점 원점수. 올릴 때 같은 학년도 모의등급컷으로 등급(AS:BB)을 자동 계산' },
   { key: '모의등급컷', label: '모의등급컷', yearly: true, desc: '가채점 등급 계산 기준표 (달마다 한 묶음, 노란 칸에 입력). 2028학년도~ 양식은 국어·수학 선택과목 없음, 탐구 통합사회·통합과학. 영어·한국사는 절대평가 기준 내장' },
   { key: '수능최저', label: '수능최저', yearly: true, desc: '대학·전형별 수능최저학력기준 목록' },
-  { key: '수능최저충족률', label: '수능최저충족률', yearly: false, desc: '대학 발표 수능최저 충족률 (학년도 구분 없는 공용 자료)' },
+  { key: '수능최저충족률', label: '수능최저충족률', yearly: false, desc: '대학 발표 수능최저 충족률. A열 학년도로 해마다 누적 — [지금 내용 받기]에 새 학년도 줄을 더해 통째로 올림. 같은 대학·전형·모집단위는 가장 최근 학년도 값을 씀' },
   { key: '정시', label: '정시', yearly: true, desc: '대교협에서 내려받은 정시진학관리 xlsx 를 그대로 올림 (수시처럼 열 이름을 자동으로 맞춤). 대입 통계의 정시 범위에 쓰임' },
 ]
 export const sheetNameOf = (kind, year) => (SHEET_KINDS.find((k) => k.key === kind)?.yearly ? `${year}${kind}` : kind)
