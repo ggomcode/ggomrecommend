@@ -330,6 +330,16 @@ export async function staffResultMarks(year) {
   return rpc('kcue_staff_result_marks', { p_year: String(year) })
 }
 
+/** 지원 건과 떨어진 학생·교사 입력 목록 + 다시 붙일 후보 (서버 phase20) */
+export async function staffOrphanResults(year) {
+  return rpc('kcue_staff_orphan_results', { p_year: String(year) })
+}
+
+/** 떨어진 입력을 새 지원 건으로 옮기기 (서버 phase20) */
+export async function staffOrphanAttach(oldKey, newKey) {
+  return rpc('kcue_staff_orphan_attach', { p_old_key: oldKey, p_new_key: newKey })
+}
+
 /** 수능최저 참고 자료 (교사용) — 서버 phase8 이 없으면 null */
 export async function staffMinCheck(student) {
   try {

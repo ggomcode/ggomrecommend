@@ -20,7 +20,8 @@ import {
   fetchAndParseKcueMockData,
   groupMockRecordsByStudent,
   DEFAULT_CSAT_PASS_RATE_BENCHMARK,
-  latestSheetSyncedAt
+  latestSheetSyncedAt,
+  getKcueStatSource
 } from '../../api/statApi.js'
 import { supabase } from '../../utils/supabaseClient'
 import { schoolName } from '../../utils/schoolConfig'
@@ -1186,10 +1187,13 @@ async function generateMultiYearStatsForYear(year, forceReload = true) {
   }
 
   // 1. 구글 시트에 실제 탭이 존재하는지 확인
-  const actualTabs = await getActualGoogleSheetTabs(sheetId, forceReload)
+  //    (출처가 Supabase면 xlsx 업로드로 구글 시트 탭이 없어도 되므로 확인하지 않음 — 행이 없으면 아래 3에서 걸러짐)
   const tabName = `${strYear}수시`
-  if (!actualTabs.includes(tabName)) {
-    throw new Error(`구글 스프레드시트에 '${tabName}' 탭이 등록되지 않았습니다. 시트에 탭을 먼저 생성해 주세요.`)
+  if ((await getKcueStatSource()) !== 'supabase') {
+    const actualTabs = await getActualGoogleSheetTabs(sheetId, forceReload)
+    if (!actualTabs.includes(tabName)) {
+      throw new Error(`구글 스프레드시트에 '${tabName}' 탭이 등록되지 않았습니다. 시트에 탭을 먼저 생성해 주세요.`)
+    }
   }
 
   // 2. 기본통계 로드 (3학년 학생 수)
@@ -1256,6 +1260,11 @@ async function syncAllAvailableSheetYears(forceReload = false) {
     if (m && reactiveMultiYearStats.years.includes(m[1])) {
       matchedYears.push(m[1])
     }
+  }
+  // 출처가 Supabase면 구글 시트에 탭이 없는 학년도(xlsx 로 올린 학년도)도 Supabase 에서 읽어 봄
+  if ((await getKcueStatSource()) === 'supabase') {
+    for (const y of reactiveMultiYearStats.years) if (!matchedYears.includes(y)) matchedYears.push(y)
+    matchedYears.sort()
   }
 
   if (matchedYears.length === 0) {
@@ -1367,15 +1376,33 @@ const isDropdownFilterActive = computed(() =>
   selectedMajorType.value !== 'ALL' || selectedRegion.value !== 'ALL'
 )
 
+// 지원 한 건 → 그 학생의 모의결과·가채점 성적 (대입 통계(학급별) examsFor 와 같은 찾기)
+function mockExamsForApp(a) {
+  const map = studentMockExamsMap.value
+  if (!map || !map.size) return []
+  if (a.studentKey && map.has(a.studentKey)) return map.get(a.studentKey)
+  const name = String(a.name || '').trim()
+  if (!name) return []
+  const cn = `${String(a.classNum || '').trim()}-${String(a.studentNum || '').trim()}`
+  const hits = [...map.entries()].filter(([k]) => k.includes(name))
+  const exact = hits.find(([k]) => k.includes(cn))
+  if (exact) return exact[1]
+  return hits.length === 1 ? hits[0][1] : []
+}
+
 // 5개년 추이: 원자료가 있는 연도는 현재 필터로 재집계, 없는 연도는 저장된 요약(필터 미반영) 사용
 const filteredMultiYear = computed(() => {
   const scope = selectedScope.value
   const byYear = {}
   const targetSummary = {}
   const unfilteredYears = []
+  // 지금 보고 있는 학년도는 화면에 불러온 최신 수시 지원 행(다른 탭과 같은 자료)을 우선 사용
+  //  (예전에 저장된 요약·묶음 자료는 수능 성적이 들어오기 전 것일 수 있음)
+  const curYear = String(selectedAcademicYear.value || '')
+  const curSusi = (applications.value || []).filter(a => a && String(a.period || '수시') !== '정시')
   for (const y of reactiveMultiYearStats.years) {
     const stored = reactiveMultiYearStats.byYear[y]
-    const rows = multiYearRawRows[y]
+    const rows = (y === curYear && curSusi.length) ? curSusi : multiYearRawRows[y]
     if (!rows || rows.length === 0) {
       byYear[y] = stored
       if (stored?.hasData) unfilteredYears.push(y)
@@ -1392,8 +1419,10 @@ const filteredMultiYear = computed(() => {
     const cls = selectedClass.value
     const baseTotal = basicSchoolStats.value?.[y]?.totalStudents || stored?.totalStudents || null
     const totalStudents = (cls === 'ALL' || cls === 'ENROLLED') ? baseTotal : null
+    // 수능최저 충족 판정: 지원 행에 수능 성적이 없으면 그 학년도 모의결과·가채점 성적으로 (불러온 학년도만)
+    const lookup = (String(currentMockLoadedYear.value) === String(y) && studentMockExamsMap.value.size) ? mockExamsForApp : null
     const computedStats = picked.length > 0
-      ? computeYearMultiYearStats(y, picked, totalStudents)
+      ? computeYearMultiYearStats(y, picked, totalStudents, lookup)
       : { year: Number(y), academicYear: `${y}학년도`, hasData: true, totalStudents, applicantStudents: 0, applicantRate: totalStudents ? 0 : null, totalApplications: 0 }
     byYear[y] = { ...(stored || {}), ...computedStats, totalStudents }
     if (computedStats.targetUnivSummary) targetSummary[y] = computedStats.targetUnivSummary

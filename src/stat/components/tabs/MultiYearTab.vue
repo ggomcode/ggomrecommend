@@ -531,14 +531,18 @@
                 <template v-else class="text-slate-300 font-bold">-</template>
               </td>
               <td class="py-2.5 px-2 text-center whitespace-nowrap font-bold text-blue-700 leading-tight">
-                <template v-if="(byYear[y]?.csatMinMetRate ?? byYear[y]?.csatMinPassRate) != null">
-                  <div>{{ byYear[y].csatMinMetRate ?? byYear[y].csatMinPassRate }}%</div>
+                <template v-if="minMetRate(byYear[y]) != null">
+                  <div>{{ minMetRate(byYear[y]) }}%</div>
                   <div v-if="byYear[y]?.csatMinJudgedApps != null" class="text-[10.5px] text-blue-500 font-normal">
                     ({{ byYear[y].csatMinMetApps }}/{{ byYear[y].csatMinJudgedApps }}건)
                   </div>
                   <div v-else-if="byYear[y]?.csatMinPassApps != null" class="text-[10.5px] text-blue-500 font-normal">
                     ({{ byYear[y].csatMinPassApps }}/{{ byYear[y].csatMinApps }}건)
                   </div>
+                </template>
+                <template v-else-if="byYear[y]?.csatMinApps">
+                  <div class="text-slate-300">-</div>
+                  <div class="text-[10.5px] text-slate-400 font-normal" title="최저가 있는 지원이지만 판정에 쓸 수능·모의고사 성적을 찾지 못했습니다.">(판정 불가 {{ byYear[y].csatMinUnknownApps ?? byYear[y].csatMinApps }}건)</div>
                 </template>
                 <template v-else class="text-slate-300 font-bold">-</template>
               </td>
@@ -582,7 +586,7 @@ import { Bar, Line } from 'vue-chartjs'
 
 const auth = useAuthStore()
 import * as XLSX from 'xlsx'
-import { useStatData } from '../../composables/useStatData'
+import { useStatData, loadMockExamData } from '../../composables/useStatData'
 
 const {
   multiYearStats,
@@ -601,12 +605,19 @@ const unfilteredYears = computed(() => isDropdownFilterActive.value ? filteredMu
 
 // 탭 진입 시 구글 시트에 존재하는 모든 학년도(2027수시, 2026수시, 2025수시 등)를 실시간 자동 감지하여 5개년 통계 자동 갱신
 onMounted(async () => {
+  // 수능최저 충족률: 지원 행에 수능 성적이 없으면 모의결과·가채점 성적으로 판정하므로 성적을 함께 불러옴
+  loadMockExamData(false).catch(() => {})
   try {
     await syncAllAvailableSheetYears(false)
   } catch (err) {
     console.warn('[MultiYearTab] Real-time sheet sync on mount:', err.message)
   }
 })
+
+// 수능최저 충족 건수·충족률: 성적으로 판정한 값 (합불 입력과 무관). 판정 자료가 있는 해는 합격 기준 옛 값으로 대신하지 않음
+//  (옛 방식 값 csatMinPass* 는 판정 자료가 없는 예전 저장 통계에만 씀)
+const minMetApps = (s) => (s?.csatMinJudgedApps != null ? s.csatMinMetApps : s?.csatMinPassApps) ?? null
+const minMetRate = (s) => (s?.csatMinJudgedApps != null ? s.csatMinMetRate : s?.csatMinPassRate) ?? null
 
 const availableYearsWithData = computed(() => years.filter(y => byYear.value[y]?.hasData))
 const latestYearKey = computed(() => {
@@ -963,7 +974,7 @@ const csatMinVolumeChartData = computed(() => ({
     },
     {
       label: '최저 충족 건수 (건)',
-      data: years.map(y => byYear.value[y]?.csatMinMetApps ?? byYear.value[y]?.csatMinPassApps ?? null),
+      data: years.map(y => minMetApps(byYear.value[y])),
       backgroundColor: 'rgba(37, 99, 235, 0.9)', // solid blue
       borderRadius: 6
     }
@@ -1037,7 +1048,7 @@ const csatMinRatioChartData = computed(() => ({
   datasets: [
     {
       label: '수능 최저 충족률 (%)',
-      data: years.map(y => byYear.value[y]?.csatMinMetRate ?? byYear.value[y]?.csatMinPassRate ?? null),
+      data: years.map(y => minMetRate(byYear.value[y])),
       borderColor: '#2563eb', // blue-600
       backgroundColor: 'rgba(37, 99, 235, 0.1)',
       borderWidth: 3,
@@ -1099,8 +1110,8 @@ function exportMultiYearExcel() {
       '농어촌전형 지원 건수(건)': rural != null ? rural : '-',
       '농어촌전형 비중(%)': (rural != null && tot) ? Number(((rural / tot) * 100).toFixed(1)) : '-',
       '수능최저 반영 건수(건)': byYear.value[y]?.csatMinApps != null ? byYear.value[y].csatMinApps : '-',
-      '수능최저 충족 건수(건)': (byYear.value[y]?.csatMinMetApps ?? byYear.value[y]?.csatMinPassApps) ?? '-',
-      '수능최저 충족률(%)': (byYear.value[y]?.csatMinMetRate ?? byYear.value[y]?.csatMinPassRate) ?? '-',
+      '수능최저 충족 건수(건)': minMetApps(byYear.value[y]) ?? '-',
+      '수능최저 충족률(%)': minMetRate(byYear.value[y]) ?? '-',
       '최저 충족·합격(건)': byYear.value[y]?.csatMetPassedApps ?? '-',
       '최저 충족·불합격(건)': byYear.value[y]?.csatMetFailedApps ?? '-',
       '최저 충족 후 불합격률(%)': byYear.value[y]?.csatMetFailRate ?? '-',

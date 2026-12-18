@@ -21,6 +21,9 @@
       </div>
     </div>
 
+    <!-- 업로드 뒤 지원 건과 떨어진 앱 입력 점검 (가장 최근 학년도) -->
+    <KcueOrphanPanel ref="orphanPanel" :year="orphanYear" />
+
     <!-- 1. 파일 선택 -->
     <div class="flex flex-wrap items-end gap-2">
       <label class="px-3 py-2 rounded-lg bg-slate-900 text-white text-xs font-bold cursor-pointer hover:bg-slate-700">
@@ -38,7 +41,12 @@
         </label>
         <label class="space-y-0.5">
           <span class="text-[11px] font-bold text-slate-500">파일 기준 시각 (다운로드한 때)</span>
-          <input v-model="asOf" type="datetime-local" class="w-full px-2 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 dark:bg-slate-800" />
+          <input v-model="asOf" type="datetime-local" step="1" @input="asOfFromFile = false"
+            class="w-full px-2 py-1.5 rounded-lg border dark:bg-slate-800"
+            :class="asOf ? 'border-slate-300 dark:border-slate-700' : 'border-rose-400 bg-rose-50'" />
+          <span v-if="asOf && asOfFromFile" class="block text-[10px] font-bold text-emerald-700">✓ 파일에 기록된 생성 시각 (대교협에서 내려받은 때)</span>
+          <span v-else-if="asOf" class="block text-[10px] font-bold text-amber-700">직접 입력한 시각 — 실제로 내려받은 시각이 맞는지 확인하세요</span>
+          <span v-else class="block text-[10px] font-bold text-rose-600">파일에 생성 시각이 없습니다. 대교협에서 내려받은 정확한 시각을 입력하세요.</span>
         </label>
       </div>
       <p class="text-[11px] text-slate-500 m-0 leading-relaxed">
@@ -97,7 +105,7 @@
       </div>
       <div v-else-if="conflicts.length" class="p-2 rounded-lg border border-amber-300 bg-amber-50/70 dark:bg-amber-950/20 space-y-1.5">
         <div class="flex flex-wrap items-center gap-2">
-          <p class="m-0 font-bold text-amber-900 dark:text-amber-200">⚠ 앱에서 입력한 값과 다른 건 {{ conflicts.length }}건</p>
+          <p class="m-0 font-bold text-amber-900 dark:text-amber-200">⚠ 확정하면 앱 입력값이 파일 값으로 바뀌는 건 {{ conflicts.length }}건</p>
           <span class="text-[11px] text-amber-800">체크한 건은 파일 값을 반영하지 않고 기존 값을 유지합니다.</span>
           <button type="button" class="ml-auto text-[11px] underline text-amber-800" @click="excluded = conflicts.map(c => c.app_key)">모두 기존 값 유지</button>
           <button type="button" class="text-[11px] underline text-amber-800" @click="excluded = []">모두 파일 값 반영</button>
@@ -111,7 +119,7 @@
               <b>{{ c['반'] }}-{{ c['번호'] }} {{ c['이름'] }}</b> · {{ c['대학'] }} {{ c['모집단위'] }}
               <span v-for="f in c.fields" :key="f.field" class="block">
                 {{ f.label }}:
-                <span class="text-indigo-700">앱 {{ f.mine }}</span>
+                <span class="text-indigo-700">앱 {{ f.mine || '(빈칸)' }}</span>
                 <span class="text-slate-400">({{ f.by || '입력' }} {{ fmt(f.at) }})</span>
                 → <span class="font-bold text-rose-700">파일 {{ f.sheet }}</span>
               </span>
@@ -122,7 +130,23 @@
           기존 값 유지 {{ excluded.length }}건 · 파일 값 반영 {{ conflicts.length - excluded.length }}건
         </p>
       </div>
-      <p v-else-if="conflicts" class="m-0 text-[11px] text-emerald-700">앱에서 입력한 값과 충돌하는 건이 없습니다.</p>
+      <p v-else-if="conflicts" class="m-0 text-[11px] text-emerald-700">파일 값으로 바뀌는 앱 입력이 없습니다.</p>
+
+      <!-- 앱 값이 그대로 남는 건 (파일이 바꾸지 못함 → 대입 통계(학급별) '*' 유지) -->
+      <details v-if="kept && kept.length" class="p-2 rounded-lg border border-indigo-200 bg-indigo-50/50 dark:bg-indigo-950/20 text-[11px]">
+        <summary class="cursor-pointer font-bold text-indigo-900 dark:text-indigo-200">
+          앱 입력값이 그대로 남는 건 {{ kept.length }}건 <span class="font-normal text-indigo-800">(파일과 달라 대입 통계에 * 가 남음)</span>
+        </summary>
+        <p class="m-0 mt-1 text-indigo-800">파일 기준 시각 이후에 입력했거나, 파일에서 그 칸이 바뀌지 않았거나 빈칸이라 파일이 앱 값을 바꾸지 않습니다. 담임이 대교협에 반영하면 다음 업로드에서 * 가 사라집니다.</p>
+        <div class="mt-1 max-h-56 overflow-auto space-y-1">
+          <div v-for="k in kept" :key="k.app_key" class="px-2 py-1 rounded bg-white dark:bg-slate-800 border border-indigo-100">
+            <b>{{ k['반'] }}-{{ k['번호'] }} {{ k['이름'] }}</b> · {{ k['대학'] }} {{ k['모집단위'] }}<br />
+            <span class="text-indigo-700">앱 {{ k.mine || '발표 전' }}</span>
+            <span class="text-slate-400">({{ k.by || '입력' }} {{ fmt(k.at) }})</span>
+            · <span class="text-slate-600">파일 {{ k.sheet || '(빈칸)' }}</span>
+          </div>
+        </div>
+      </details>
 
       <div class="flex gap-2">
         <button type="button" @click="commit" :disabled="busy || preview.missing_required.length"
@@ -138,17 +162,20 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue'
 import {
-  parseSusiXlsx, guessFromFileName, listSheets, uploadAndPreview,
+  parseSusiXlsx, guessFromFileName, toLocalInput, listSheets, uploadAndPreview,
   commitUpload, cancelUpload, rollbackUpload, rebuildNow
 } from '../../api/kcueSheetUploadApi'
+import KcueOrphanPanel from './KcueOrphanPanel.vue'
 
 const sheets = ref([])
 const file = ref(null)
 const parsed = ref(null)
 const year = ref('')
 const asOf = ref('')
+const asOfFromFile = ref(false)   // 파일 안의 생성 시각을 그대로 쓰는 중인지
 const preview = ref(null)
 const conflicts = ref([])   // null = 서버에 12단계 SQL 없음
+const kept = ref([])        // 앱 값이 그대로 남는 건 (null = 서버에 19단계 SQL 없음)
 const excluded = ref([])    // 파일 값을 반영하지 않고 기존 값을 유지할 app_key
 const batchId = ref('')
 const busy = ref(false)
@@ -157,6 +184,10 @@ const msg = ref('')
 const msgErr = ref(false)
 
 const yearOk = computed(() => /^\d{4}$/.test(year.value))
+// 연결 끊긴 앱 입력 점검: xlsx 로 올린 학년도 중 가장 최근
+const orphanPanel = ref(null)
+const orphanYear = computed(() => sheets.value.filter(s => s.source === 'xlsx').map(s => String(s.year)).sort().pop() || '')
+const recheckOrphans = () => orphanPanel.value?.reload?.()
 // 열 이름이 바뀌어 자동으로 짝지은 것 (단순히 2줄 머리글을 합친 것은 제외)
 const notableRenames = computed(() => (parsed.value?.report.renamed || []).filter(r => r.how !== '두 줄 합침'))
 
@@ -189,8 +220,11 @@ async function onFile(ev) {
     parsed.value = await parseSusiXlsx(f)
     const g = guessFromFileName(f.name)
     year.value = g.year
-    asOf.value = g.asOf
-    if (!g.year) say('파일명에서 날짜를 찾지 못했습니다. 학년도와 기준 시각을 직접 입력하세요.', true)
+    // 기준 시각 = 파일 안의 생성 시각. 없으면 비워 두고 직접 입력하게 함 (파일명 날짜로 임의 시각을 채우지 않음)
+    asOf.value = toLocalInput(parsed.value.createdAt)
+    asOfFromFile.value = !!asOf.value
+    const need = [!g.year && '학년도', !asOf.value && '파일 기준 시각(내려받은 시각)'].filter(Boolean)
+    if (need.length) say(`${need.join('와 ')}을(를) 직접 입력하세요.`, true)
   } catch (e) {
     say(e.message, true)
   } finally {
@@ -209,6 +243,7 @@ async function upload() {
     batchId.value = r.batchId
     preview.value = r.preview
     conflicts.value = r.conflicts
+    kept.value = r.kept
     excluded.value = []
   } catch (e) {
     say(e.message, true)
@@ -228,10 +263,12 @@ async function commit() {
     batchId.value = ''
     preview.value = null
     conflicts.value = []
+    kept.value = []
     excluded.value = []
     parsed.value = null
     file.value = null
     await refresh()
+    recheckOrphans()
   } catch (e) {
     say(e.message, true)
   } finally {
@@ -244,6 +281,7 @@ async function discardBatch() {
   batchId.value = ''
   preview.value = null
   conflicts.value = []
+  kept.value = []
   excluded.value = []
 }
 async function cancel() {
@@ -252,11 +290,13 @@ async function cancel() {
 }
 
 async function rollback(y) {
-  if (!window.confirm(`${y}학년도 수시 시트를 직전 업로드 상태로 되돌릴까요?\n(이미 기록된 합불 입력 이력은 유지됩니다)`)) return
+  if (!window.confirm(`${y}학년도 수시 시트를 직전 업로드 상태로 되돌릴까요?\n\n· 마지막 업로드로 바뀐 합불 값도 함께 취소되어, 그 업로드 전 값(학생·교사 입력 포함)으로 돌아갑니다.\n· 학생·교사가 앱에서 입력한 기록은 지워지지 않습니다.`)) return
   try {
-    await rollbackUpload(y)
-    say(`${y}학년도를 직전 업로드로 되돌렸습니다.`)
+    const r = await rollbackUpload(y)
+    try { await rebuildNow() } catch (e) { /* 1분 안에 자동 재계산됨 */ }
+    say(`${y}학년도를 직전 업로드로 되돌렸습니다.${r?.voided_entries != null ? ` 취소한 합불 기록 ${r.voided_entries}건.` : ''} 통계에는 1분 안에 나타납니다.`)
     await refresh()
+    recheckOrphans()
   } catch (e) {
     say(e.message, true)
   }

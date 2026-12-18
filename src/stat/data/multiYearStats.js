@@ -6,6 +6,7 @@
 import { isMedicalDept } from '../utils/medicalDept.js'
 import { isResultEntered } from '../utils/passRate.js'
 import { parseCsatRequirement, evaluateCsatRequirement } from '../utils/csatMinScoreEvaluator.js'
+import { judgeMinScore } from '../utils/minScoreCheck.js'
 
 // 수능 최저 충족 판정 (합불 입력과 무관 — 지원 행의 수능 성적 vs 최저학력기준)
 //  → 'met' 충족 / 'notMet' 미충족 / 'unknown' 판정 불가(성적 없음·기준 해석 불가)
@@ -261,7 +262,7 @@ export const MULTI_YEAR_STATS = {
  * @param {Array} rows 파싱된 applications 행 배열
  * @param {number|null} totalStudents 기본통계 시트 기준 재학생 총원
  */
-export function computeYearMultiYearStats(year, rows, totalStudents = null) {
+export function computeYearMultiYearStats(year, rows, totalStudents = null, examsLookup = null) {
   if (!rows || rows.length === 0) return null
 
   const studentKeys = new Set()
@@ -347,8 +348,17 @@ export function computeYearMultiYearStats(year, rows, totalStudents = null) {
         csatMinPassCount++
       }
 
-      // 수능 성적 기준 충족 판정 + 충족한 건의 합불 결과
-      const verdict = judgeCsatMinRow(r, minText)
+      // 수능 성적 기준 충족 판정 + 충족한 건의 합불 결과 (합불 입력과 무관)
+      //  지원 행에 수능 성적이 없으면 그 학생의 모의결과·가채점 성적으로 판정 (6장 카드·대입 통계(학급별)와 같은 판정)
+      let verdict = judgeCsatMinRow(r, minText)
+      if (verdict === 'unknown' && examsLookup) {
+        const recs = examsLookup(r)
+        if (recs && recs.length) {
+          let j = null
+          try { j = judgeMinScore(minText, r.field, recs) } catch (e) { j = null }
+          if (j?.state === 'met' || j?.state === 'notMet') verdict = j.state
+        }
+      }
       if (verdict === 'met') {
         csatMinMet++
         const passed = (final.includes('합격') || final.includes('충원') || final.includes('최초') || reg === 'Y') && !final.includes('불합')

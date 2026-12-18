@@ -18,15 +18,19 @@ async function rpc(name, params) {
 
 const p2 = n => String(n).padStart(2, '0')
 
-/** 파일명 '(2026년12월16일)' → { asOf: ISO, year: 대입 학년도 } (3월 이후면 다음 해 대입) */
+/** 파일명 '(2026년12월16일)' → { year: 대입 학년도 } (3월 이후면 다음 해 대입)
+ *  ※ 기준 시각은 파일명으로 정하지 않음 (파일 안의 생성 시각을 씀: parseSusiXlsx 의 createdAt) */
 export function guessFromFileName(name) {
   const m = String(name || '').match(/(\d{4})\s*년\s*(\d{1,2})\s*월\s*(\d{1,2})\s*일/)
-  if (!m) return { asOf: '', year: '' }
-  const y = +m[1], mo = +m[2], d = +m[3]
-  return {
-    asOf: `${y}-${p2(mo)}-${p2(d)}T23:59`,
-    year: String(mo >= 3 ? y + 1 : y)
-  }
+  if (!m) return { year: '' }
+  const y = +m[1], mo = +m[2]
+  return { year: String(mo >= 3 ? y + 1 : y) }
+}
+
+/** Date → <input type="datetime-local" step="1"> 값 (내 컴퓨터 시각, 초까지) */
+export function toLocalInput(d) {
+  if (!(d instanceof Date) || isNaN(d.getTime())) return ''
+  return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}T${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}`
 }
 
 function normCell(v, header) {
@@ -217,8 +221,13 @@ export async function parseSusiXlsx(file) {
   const lost = matcher.missing().filter(n => !SUSI_REQUIRED.includes(n.replace(/\s+/g, '')) && !SUSI_REQUIRED.includes(n))
   if (lost.length) warnings.push(`표준 열 ${lost.length}개가 이 파일에 없습니다: ${lost.slice(0, 10).map(n => n.replace(/\s+/g, ' ').trim()).join(', ')}${lost.length > 10 ? ' …' : ''} (해당 통계 항목이 비어 보일 수 있음)`)
 
+  // 파일 안에 기록된 생성 시각 (docProps/core.xml 의 created) = 대교협 서버가 파일을 만든 때 = 내려받은 때
+  //  · '수정 시각'은 엑셀로 열어 저장하면 바뀌므로 쓰지 않음. 윈도우 파일 날짜도 복사하면 바뀌므로 쓰지 않음
+  const cd = wb.Props?.CreatedDate
+  const createdAt = cd instanceof Date && !isNaN(cd.getTime()) ? cd : null
+
   return {
-    sheetName: picked.name, header, rows, missing, errors, warnings,
+    sheetName: picked.name, header, rows, missing, errors, warnings, createdAt,
     dataRows: data.length,
     report: { headerRow: hIdx + 1, twoRowHeader: hasSub, renamed, unknown, absent: lost.map(n => n.replace(/\s+/g, ' ').trim()) }
   }
@@ -243,7 +252,10 @@ export async function uploadAndPreview({ year, header, rows, fileName, asOf }, o
     // 학생·교사 입력과 충돌하는 건 (12단계 SQL 이 없는 서버면 목록 없이 진행)
     let conflicts = []
     try { conflicts = (await rpc('kcue_staff_sheet_upload_conflicts', { p_batch_id: batchId })) || [] } catch (e) { conflicts = null }
-    return { batchId, preview, conflicts }
+    // 앱 값이 그대로 남는 건 (파일이 못 바꿈 → 대입 통계 '*' 유지). 19단계 SQL 이 없으면 목록 없이
+    let kept = []
+    try { kept = (await rpc('kcue_staff_sheet_upload_kept', { p_batch_id: batchId })) || [] } catch (e) { kept = null }
+    return { batchId, preview, conflicts, kept }
   } catch (e) {
     await cancelUpload(batchId).catch(() => {})
     throw e

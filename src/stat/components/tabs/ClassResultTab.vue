@@ -55,6 +55,20 @@
 
     <!-- 표: 지원 한 건 = 한 행, 반·번호·이름은 학생 단위로 합쳐 보여 줌 -->
     <div class="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden">
+      <!-- 대교협 미반영(* · †) 모아 보기 · 내보내기 (교사·관리자) -->
+      <div v-if="resultMarks.size && students.length" class="flex flex-wrap items-center gap-2 px-4 py-2.5 border-b border-slate-100 bg-slate-50/60 text-xs">
+        <label class="flex items-center gap-1.5 font-bold text-slate-700 cursor-pointer">
+          <input v-model="onlyUnsynced" type="checkbox" class="w-4 h-4" />
+          대교협 미반영만 보기 <span class="text-indigo-700">({{ unsyncedApps.length }}건)</span>
+        </label>
+        <span class="text-[11px] text-slate-500">앱에서 입력한 결과가 대교협 자료와 다르거나(*) 대교협 파일에 없는(†) 지원</span>
+        <button type="button" :disabled="!unsyncedApps.length" @click="exportUnsynced"
+          class="ml-auto px-3 py-1.5 rounded-lg border border-slate-300 bg-white font-bold text-slate-700 hover:bg-slate-100 disabled:opacity-40"
+          title="지금 보기 범위(학급·필터)의 미반영 건을 엑셀로 내려받습니다. 담임에게 대교협 입력을 요청할 때 쓰세요.">미반영 목록 엑셀로 받기</button>
+      </div>
+      <div v-if="onlyUnsynced && students.length && !tableRows.length" class="p-8 text-center text-sm text-emerald-700 font-bold">
+        이 범위에는 대교협 미반영 건이 없습니다.
+      </div>
       <div v-if="students.length === 0" class="p-10 text-center text-sm text-slate-500">
         {{ isLoadingYearData ? '자료를 불러오는 중...' : '이 범위에 지원 기록이 없습니다.' }}
       </div>
@@ -84,7 +98,7 @@
                 <td :rowspan="row.span" class="px-2 py-1.5 border border-slate-200 text-center text-slate-600 align-top bg-slate-50/60">{{ isFullMaskActive() ? '*' : row.st.studentNum }}</td>
                 <td :rowspan="row.span" class="px-2 py-1.5 border border-slate-200 font-black text-slate-900 align-top whitespace-nowrap bg-slate-50/60">
                   {{ maskName(row.st.name) }}
-                  <div class="text-[10px] font-bold mt-0.5" :class="row.st.passCount ? 'text-emerald-700' : 'text-slate-400'">합격 {{ row.st.passCount }}/{{ row.span }}</div>
+                  <div class="text-[10px] font-bold mt-0.5" :class="row.st.passCount ? 'text-emerald-700' : 'text-slate-400'">합격 {{ row.st.passCount }}/{{ row.st.apps.length }}</div>
                 </td>
               </template>
               <td class="px-2 py-1.5 border border-slate-200 text-center text-slate-400">{{ row.idx + 1 }}</td>
@@ -104,8 +118,10 @@
               <!-- 결과: 편집 가능하면 표 안에서 바로 고름 -->
               <template v-if="editableApp(row.app)">
                 <!-- 결과: 고르면 바로 저장 (예비는 번호까지 넣어야 저장). 방향키·Enter로 칸 이동 -->
-                <td class="relative px-1 py-1 border border-slate-200" :class="STATUS[draftOf(row.app).status].cell">
-                  <sup v-if="isEditedSinceSheet(row.app)" class="absolute top-0 right-0.5 text-[11px] font-black text-indigo-700 leading-none pointer-events-none" :title="EDITED_TITLE">*</sup>
+                <td class="relative px-1 py-1 border border-slate-200" :class="STATUS[draftOf(row.app).status].cell"
+                  :title="syncMarkOf(row.app) ? MARK[syncMarkOf(row.app)].title : ''">
+                  <sup v-if="syncMarkOf(row.app)" class="absolute top-0 right-0.5 text-[11px] font-black leading-none pointer-events-none"
+                    :class="MARK[syncMarkOf(row.app)].cls">{{ MARK[syncMarkOf(row.app)].sym }}</sup>
                   <select :value="draftOf(row.app).status" :data-r="ri" data-c="0"
                     @change="onStatusChange(row, ri, $event.target.value)" @keydown="onGridKey($event, row, ri, 0)"
                     class="w-full px-1.5 py-1 rounded-lg border border-slate-300 bg-white text-xs font-bold focus:outline-none focus:ring-2 focus:ring-indigo-400">
@@ -138,7 +154,7 @@
               </template>
               <template v-else>
                 <td class="px-2 py-1.5 border border-slate-200 text-center" :class="STATUS[statusOf(row.app)].cell" :title="cellTitle(row.app)">
-                  <span class="px-1.5 py-0.5 rounded-md text-[10px] font-black whitespace-nowrap" :class="STATUS[statusOf(row.app)].badge">{{ STATUS[statusOf(row.app)].label }}</span><sup v-if="isEditedSinceSheet(row.app)" class="ml-0.5 text-[11px] font-black text-indigo-700" :title="EDITED_TITLE">*</sup>
+                  <span class="px-1.5 py-0.5 rounded-md text-[10px] font-black whitespace-nowrap" :class="STATUS[statusOf(row.app)].badge">{{ STATUS[statusOf(row.app)].label }}</span><sup v-if="syncMarkOf(row.app)" class="ml-0.5 text-[11px] font-black" :class="MARK[syncMarkOf(row.app)].cls" :title="MARK[syncMarkOf(row.app)].title">{{ MARK[syncMarkOf(row.app)].sym }}</sup>
                   <p v-if="PASS.has(statusOf(row.app)) && minWarnOnPass(minOf(row.st, row.app))" class="m-0 mt-0.5 text-[10px] font-black text-rose-600">⚠ 최저 미충족인데 합격</p>
                 </td>
                 <td class="px-2 py-1.5 border border-slate-200 text-center text-slate-700">{{ ['wait', 'chuga', 'fail'].includes(statusOf(row.app)) ? rankOf(row.app) : '' }}</td>
@@ -153,6 +169,7 @@
       <div class="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3 border-t border-slate-100 text-[11px] text-slate-500">
         <span v-for="(s, k) in STATUS" :key="k"><span class="px-1.5 py-0.5 rounded-md font-black" :class="s.badge">{{ s.label }}</span></span>
         <span v-if="resultMarks.size" :title="EDITED_TITLE"><sup class="text-[11px] font-black text-indigo-700">*</sup> 대교협 xlsx 업로드 뒤 학생·교사가 입력·수정·삭제함</span>
+        <span v-if="resultMarks.size" :title="ABSENT_TITLE"><sup class="text-[11px] font-black text-slate-500">†</sup> 대교협 수시 파일에 없는 지원</span>
         <span class="ml-auto">수능최저는 6장 카드와 같은 시스템 판단(참고용)입니다.</span>
       </div>
     </div>
@@ -252,6 +269,7 @@ import { Chart as ChartJS, BarController, LineController } from 'chart.js'
 import { useData } from '../../composables/useStatData'
 import { staffIsAllowed, staffSubmitResult, staffClearResult, staffManualAdd, staffManualDelete, staffResultMarks } from '../../../api/kcueResultApi'
 import { judgeMinScore, minWarnOnPass, MIN_CHECK_STYLE } from '../../utils/minScoreCheck'
+import * as XLSX from 'xlsx'
 
 ChartJS.register(BarController, LineController)   // 막대 그래프 안에 합격률 선을 함께 그림
 
@@ -505,12 +523,12 @@ const editableApp = (a) => canEdit.value && !!appKeyOf(a)
 
 // ── '*' 표시: 학생·교사가 화면에서 입력·수정·삭제했고, 지금 결과가 마지막 대교협 xlsx 값과 다른 지원 ──
 //  다음 xlsx 가 같은 결과로 들어오면 자연히 사라지고, 여전히 다르면 남음
-const resultMarks = ref(new Map())   // app_key → { s: 대교협 시트 값, t: 화면 입력 있음 }
+const resultMarks = ref(new Map())   // app_key → { s: 대교협 시트 값, t: 화면 입력 있음, x: 대교협 수시 파일에 없는 지원, b/a: 마지막 앱 입력자·시각 }
 async function loadResultMarks() {
   if (!staffOk.value || !hasLinkedRows.value || !selectedAcademicYear.value) return
   try {
     const list = await staffResultMarks(selectedAcademicYear.value)
-    resultMarks.value = new Map((list || []).map((x) => [x.k, { s: x.s || {}, t: !!x.t }]))
+    resultMarks.value = new Map((list || []).map((x) => [x.k, { s: x.s || {}, t: !!x.t, x: !!x.x, b: x.b || '', a: x.a || '' }]))
   } catch {
     resultMarks.value = new Map()   // 서버에 18단계가 없으면 표시 없이 그대로
   }
@@ -525,28 +543,78 @@ const shownOf = (a) => {
   const c = currentOf(a)
   return `${c.status}|${['wait', 'chuga', 'fail'].includes(c.status) ? c.rank : ''}|${PASS.has(c.status) && c.register ? 'Y' : ''}`
 }
-function isEditedSinceSheet(a) {
+// '' = 표시 없음 / 'diff' = 대교협 값과 다름(*) / 'absent' = 대교협 수시 파일에 없는 지원인데 결과가 있음(†)
+function syncMarkOf(a) {
   const m = resultMarks.value.get(appKeyOf(a))
-  return !!m && m.t && shownOf(a) !== shownOf(sheetAsApp(m.s))
+  if (!m || !m.t || shownOf(a) === shownOf(sheetAsApp(m.s))) return ''
+  return m.x ? 'absent' : 'diff'
 }
+const isEditedSinceSheet = (a) => syncMarkOf(a) !== ''
 // 이 화면에서 저장·삭제한 건도 바로 '화면 입력 있음'으로
 function markTouched(a) {
   const k = appKeyOf(a)
   if (!k) return
   const next = new Map(resultMarks.value)
-  next.set(k, { s: next.get(k)?.s || {}, t: true })
+  const old = next.get(k)
+  next.set(k, { s: old?.s || {}, t: true, x: old ? old.x : true, b: '교사', a: new Date().toISOString() })
   resultMarks.value = next
 }
 const EDITED_TITLE = '대교협 xlsx를 올린 뒤 학생·교사가 입력·수정·삭제한 결과입니다 (지금 대교협 자료와 다름).\n다음 대교협 xlsx에 같은 결과로 들어오면 * 가 사라집니다.'
+const ABSENT_TITLE = '대교협 수시 파일에 없는 지원입니다 (추가입력·전송 기록에만 있는 지원 등).\n앱에서 입력한 결과가 대교협에는 없습니다.'
+const MARK = {
+  diff:   { sym: '*', cls: 'text-indigo-700', title: EDITED_TITLE },
+  absent: { sym: '†', cls: 'text-slate-500', title: ABSENT_TITLE },
+}
+
+// ── 대교협 미반영만 보기 · 내보내기 ──
+const onlyUnsynced = ref(false)
+const unsyncedApps = computed(() => inView.value.filter((a) => isEditedSinceSheet(a)))
+const sheetText = (a) => {
+  const m = resultMarks.value.get(appKeyOf(a))
+  if (!m || m.x) return '(대교협 파일에 없음)'
+  const s = sheetAsApp(m.s)
+  const t = statusOf(s) === 'pending' ? '(빈칸)' : statusText(s)
+  return t + (PASS.has(statusOf(s)) && isRegistered(s) ? ' · 등록' : '')
+}
+const appText = (a) => statusText(a) + (PASS.has(statusOf(a)) && isRegistered(a) ? ' · 등록' : '')
+function exportUnsynced() {
+  const list = unsyncedApps.value
+  if (!list.length) return
+  const fmtAt = (v) => {
+    const d = new Date(v)
+    return isNaN(d.getTime()) ? '' : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+  }
+  const rows = [...list]
+    .sort((x, y) => (Number(x.classNum) || 999) - (Number(y.classNum) || 999) || (Number(x.studentNum) || 999) - (Number(y.studentNum) || 999))
+    .map((a) => {
+      const m = resultMarks.value.get(appKeyOf(a)) || {}
+      return {
+        반: isGrad(a) ? '졸업' : a.classNum, 번호: a.studentNum, 이름: maskName(a.name),
+        대학: a.univName, 전형: a.admissionDetailType || a.admissionType || '', 모집단위: a.dept || '',
+        '앱 결과': appText(a), '대교협 결과': sheetText(a),
+        구분: syncMarkOf(a) === 'absent' ? '대교협 파일에 없는 지원' : '대교협 값과 다름',
+        '마지막 앱 입력': [m.b, fmtAt(m.a)].filter(Boolean).join(' '),
+      }
+    })
+  const ws = XLSX.utils.json_to_sheet(rows)
+  ws['!cols'] = [6, 5, 8, 22, 22, 22, 14, 18, 20, 20].map((w) => ({ wch: w }))
+  const wb = XLSX.utils.book_new()
+  XLSX.utils.book_append_sheet(wb, ws, '대교협 미반영')
+  XLSX.writeFile(wb, `대교협미반영_${selectedAcademicYear.value}_${viewLabel.value.replace(/[\\/:*?"<>|\s]+/g, '')}.xlsx`)
+}
 function cellTitle(a) {
   if (!isStaffUser.value || appKeyOf(a)) return ''
   return '합불 입력 시스템과 연결되지 않은 지원이라 여기서 수정할 수 없습니다.'
 }
 
 // 표에 그릴 행: 지원 한 건 = 한 행 (반·번호·이름은 학생의 첫 행에서 합침)
-const tableRows = computed(() => students.value.flatMap((st) => st.apps.map((app, idx) => ({
-  id: `${st.key}#${idx}`, st, app, idx, first: idx === 0, span: st.apps.length,
-}))))
+//  '대교협 미반영만 보기'면 * · † 표시가 있는 지원만
+const tableRows = computed(() => students.value.flatMap((st) => {
+  const apps = onlyUnsynced.value ? st.apps.filter((a) => isEditedSinceSheet(a)) : st.apps
+  return apps.map((app, idx) => ({
+    id: `${st.key}#${st.apps.indexOf(app)}`, st, app, idx, first: idx === 0, span: apps.length,
+  }))
+}))
 
 // 행마다 고치는 중인 값 (저장 전)
 const drafts = ref(new Map())
