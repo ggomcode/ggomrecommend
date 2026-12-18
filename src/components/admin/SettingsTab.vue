@@ -321,86 +321,20 @@
         </p>
 
         <div class="space-y-4">
-          <!-- 1. 학교장 추천 전형 구글 시트 ID -->
+          <!-- 1. 학교장 추천 전형 모집요강 (xlsx 업로드) -->
           <div class="p-4 bg-slate-50 dark:bg-slate-900/50 rounded-xl border border-slate-200/80 dark:border-slate-700 space-y-3">
             <label class="block text-xs font-bold text-slate-800 dark:text-slate-200">
-              1) 학교장 추천자 선발 전형 구글 시트 ID 
+              1) 학교장 추천자 선발 전형 모집요강
             </label>
-            <div class="flex gap-2">
-              <input
-                v-model="googleSheetPrincipalId"
-                type="text"
-                :placeholder="hasGoogleSheetPrincipalId ? '저장된 ID (마스킹됨)' : 'ID 입력 (예: 1BxiMVs...)'"
-                class="flex-1 text-xs font-mono bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg p-2.5 focus:outline-none focus:ring-2 focus:ring-emerald-400 text-slate-800 dark:text-white"
-              />
-              <button
-                type="button"
-                v-if="hasGoogleSheetPrincipalId || realGoogleSheetPrincipalId"
-                @click="toggleShowPrincipalId"
-                class="text-xs font-semibold px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-50 cursor-pointer whitespace-nowrap"
-              >
-                {{ showPrincipalId ? '숨김' : '보기' }}
-              </button>
-              <button
-                @click="saveGoogleSheetPrincipalId"
-                :disabled="googleSheetPrincipalLoading"
-                class="text-xs font-bold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg px-3.5 cursor-pointer transition-colors whitespace-nowrap"
-              >
-                {{ googleSheetPrincipalLoading ? '저장 중…' : 'ID 저장' }}
-              </button>
-              <button
-                @click="syncGoogleSheetPrincipal"
-                :disabled="syncPrincipalLoading || (!googleSheetPrincipalId.trim() && !realGoogleSheetPrincipalId)"
-                class="text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50 border-none rounded-lg px-4 cursor-pointer transition-colors whitespace-nowrap flex items-center gap-1"
-              >
-                <span>🔄</span>
-                <span>{{ syncPrincipalLoading ? '동기화 중…' : '학교장 전형 DB 동기화' }}</span>
-              </button>
-            </div>
-            <div class="pt-2 border-t border-slate-200/60 dark:border-slate-800">
-              <TrackXlsxUploadPanel kind="principal" />
-            </div>
+            <TrackXlsxUploadPanel kind="principal" />
           </div>
 
-          <!-- 2. 농어촌 및 기회균형 구글 시트 ID -->
+          <!-- 2. 농어촌 및 기회균형 전형 모집요강 (xlsx 업로드) -->
           <div class="p-4 bg-slate-50 dark:bg-slate-900/50 rounded-xl border border-slate-200/80 dark:border-slate-700 space-y-3">
             <label class="block text-xs font-bold text-slate-800 dark:text-slate-200">
-              2) 농어촌 및 기회균형 전형 구글 시트 ID 
+              2) 농어촌 및 기회균형 전형 모집요강
             </label>
-            <div class="flex gap-2">
-              <input
-                v-model="googleSheetRuralId"
-                type="text"
-                :placeholder="hasGoogleSheetRuralId ? '저장된 ID (마스킹됨)' : 'ID 입력 (예: 1CyiNWs...)'"
-                class="flex-1 text-xs font-mono bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg p-2.5 focus:outline-none focus:ring-2 focus:ring-emerald-400 text-slate-800 dark:text-white"
-              />
-              <button
-                type="button"
-                v-if="hasGoogleSheetRuralId || realGoogleSheetRuralId"
-                @click="toggleShowRuralId"
-                class="text-xs font-semibold px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-50 cursor-pointer whitespace-nowrap"
-              >
-                {{ showRuralId ? '숨김' : '보기' }}
-              </button>
-              <button
-                @click="saveGoogleSheetRuralId"
-                :disabled="googleSheetRuralLoading"
-                class="text-xs font-bold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg px-3.5 cursor-pointer transition-colors whitespace-nowrap"
-              >
-                {{ googleSheetRuralLoading ? '저장 중…' : 'ID 저장' }}
-              </button>
-              <button
-                @click="syncGoogleSheetRural"
-                :disabled="syncRuralLoading || (!googleSheetRuralId.trim() && !realGoogleSheetRuralId)"
-                class="text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 border-none rounded-lg px-4 cursor-pointer transition-colors whitespace-nowrap flex items-center gap-1"
-              >
-                <span>🔄</span>
-                <span>{{ syncRuralLoading ? '동기화 중…' : '농어촌 전형 DB 동기화' }}</span>
-              </button>
-            </div>
-            <div class="pt-2 border-t border-slate-200/60 dark:border-slate-800">
-              <TrackXlsxUploadPanel kind="rural" />
-            </div>
+            <TrackXlsxUploadPanel kind="rural" />
           </div>
 
           <!-- 3. 대교협 수시 지원 및 모의고사 성적 구글 시트 ID (꼼스탯 통계) -->
@@ -469,34 +403,6 @@
             <p class="text-[11px] text-amber-700 dark:text-amber-400 m-0 leading-relaxed">
               ⚠️ <strong>시트 ID 구분 필수:</strong> 배포용 암호화 시트 ID(<code>1U5Vnx...</code>)가 아니라, <strong>원본 대교협/모의고사 성적 시트 ID(<code>1hkgi-WKdbh_cIK1Ctzv3BBxqKLe50DCKAT8cmT9wbWg</code>)</strong>를 등록하셔야 모의고사 성적 원자료가 올바른 원본 시트의 [2027모의결과] 탭에 적재됩니다.
             </p>
-
-            <!-- 수시 통계 데이터 출처 (구글 시트 / Supabase) -->
-            <div class="pt-2.5 border-t border-slate-200/80 dark:border-slate-800 space-y-2">
-              <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                <span class="text-[11.5px] font-bold text-rose-700 dark:text-rose-400 flex items-center gap-1">
-                  <span>🗄️</span>
-                  <span>수시 통계 데이터 출처</span>
-                </span>
-                <div class="inline-flex p-0.5 rounded-lg bg-slate-200/70 dark:bg-slate-800">
-                  <button
-                    v-for="opt in [{ v: 'sheet', t: '구글 시트 (기존)' }, { v: 'supabase', t: 'Supabase (합불 입력 반영)' }]"
-                    :key="opt.v"
-                    type="button"
-                    :disabled="kcueStatSourceSaving"
-                    @click="changeKcueStatSource(opt.v)"
-                    :class="[
-                      'px-3 py-1.5 rounded-md text-[11px] font-bold transition-all cursor-pointer',
-                      kcueStatSource === opt.v ? 'bg-white dark:bg-slate-700 text-rose-700 dark:text-rose-300 shadow-sm' : 'text-slate-500'
-                    ]"
-                  >{{ opt.t }}</button>
-                </div>
-              </div>
-              <p class="text-[11px] text-slate-500 m-0 leading-relaxed">
-                <strong>Supabase</strong>를 고르면 꼼스탯의 수시 통계(올해·지난 학년도)를 Supabase에서 읽습니다. 학생·교사가 입력한 합불, 전문대·졸업생 지원이 반영되며
-                Secret 링크(학교 관리자·합격자 간단 통계)에도 적용됩니다. Supabase에서 읽지 못하면 자동으로 구글 시트를 사용합니다.
-                모의고사·수능최저 등 나머지 자료는 계속 구글 시트에서 읽습니다.
-              </p>
-            </div>
 
             <!-- 모의고사 성적 실시간 쓰기 연동용 GAS Web App URL (선택사항) -->
             <div class="pt-2.5 border-t border-slate-200/80 dark:border-slate-800 space-y-1.5">
@@ -1699,8 +1605,7 @@
 import { ref, computed, onMounted, watch } from 'vue'
 import { supabase } from '../../utils/supabaseClient'
 import { fetchSchoolName, setSchoolNameConfig } from '../../utils/schoolConfig'
-import { getDisclosureCount, setDisclosureCount, syncRegionalToUniversities, syncPrincipalUnivsFromGoogleSheet } from '../../api/admin.js'
-import { syncRuralTracksFromGoogleSheet } from '../../api/ruralApi.js'
+import { getDisclosureCount, setDisclosureCount, syncRegionalToUniversities } from '../../api/admin.js'
 import TrackXlsxUploadPanel from './TrackXlsxUploadPanel.vue'
 import { 
   getGeminiApiKey, 
@@ -1714,7 +1619,7 @@ import {
   fetchAvailableGeminiModels
 } from '../../api/geminiApi.js'
 import { getCurrentAcademicYear, compileComprehensiveStatPayload, loadComprehensiveAiReport } from '../../stat/composables/useStatData.js'
-import { getKcueSheetId, extractSheetId, saveKcueSheetId, KCUE_SHEET_KEY, verifyStatSheetPassword, getStatSessionPassword, setStatSessionPassword, getKcueStatSource, saveKcueStatSource } from '../../api/statApi.js'
+import { getKcueSheetId, extractSheetId, saveKcueSheetId, KCUE_SHEET_KEY } from '../../api/statApi.js'
 import { getAdmissionSheetId, saveAdmissionSheetId, fetchAdmissionCalendarData } from '../../services/admissionCalendarService.js'
 import { dialog } from '../common/dialog.js'
 import { archiveBeforeReset, getDefaultArchiveYear } from '../../api/yearArchiveApi.js'
@@ -1733,8 +1638,6 @@ import {
   getOrGenerateModuleSecretUrl,
   generateSecretAccessToken,
   verifySecretAccessToken,
-  saveSealedStatSheetPassword,
-  fetchSealedStatSheetPassword,
   getTodayDateString,
   getTodayIsoDate,
   getNextDayIsoDate,
@@ -1760,16 +1663,6 @@ import {
 } from 'lucide-vue-next'
 
 const auth = useAuthStore()
-
-const googleSheetPrincipalId = ref('')
-const realGoogleSheetPrincipalId = ref('')
-const googleSheetPrincipalLoading = ref(false)
-const syncPrincipalLoading = ref(false)
-
-const googleSheetRuralId = ref('')
-const realGoogleSheetRuralId = ref('')
-const googleSheetRuralLoading = ref(false)
-const syncRuralLoading = ref(false)
 
 function maskGoogleSheetId(id) {
   if (!id) return ''
@@ -1868,10 +1761,6 @@ const aiIncompleteSectionLabels = computed(() => {
 const isGeneratingAllAi = ref(false)
 const allAiProgressMessage = ref('')
 
-const hasGoogleSheetPrincipalId = ref(false)
-const showPrincipalId = ref(false)
-const hasGoogleSheetRuralId = ref(false)
-const showRuralId = ref(false)
 const googleSheetKcueId = ref('')
 const realGoogleSheetKcueId = ref('')
 const googleSheetKcueLoading = ref(false)
@@ -2057,42 +1946,9 @@ function getSecretDdayLabel(m) {
   return '만료됨'
 }
 
-async function ensureVerifiedStatPasswordForSecretLink(interactive = true) {
-  const sheetId = await getKcueSheetId()
-  if (!sheetId) return ''
-  const existingPw = getStatSessionPassword()
-  const check = await verifyStatSheetPassword(sheetId, existingPw)
-  if (!check.isEncrypted) return ''
-  if (check.success && existingPw) {
-    saveSealedStatSheetPassword(existingPw).catch(() => {})
-    return existingPw
-  }
-
-  const sealedPw = await fetchSealedStatSheetPassword()
-  if (sealedPw) {
-    const sealedCheck = await verifyStatSheetPassword(sheetId, sealedPw)
-    if (sealedCheck.success) {
-      setStatSessionPassword(sealedPw)
-      return sealedPw
-    }
-  }
-  if (!interactive) return ''
-
-  const inputPw = window.prompt('시크릿 링크에 복호화 키를 포함하려면 대교협 구글 시트 암호화 비밀번호를 입력해 주세요:')
-  if (!inputPw || !inputPw.trim()) return null
-  const cleanPw = inputPw.trim()
-  const verifyInput = await verifyStatSheetPassword(sheetId, cleanPw)
-  if (!verifyInput.success) {
-    await dialog.alert({
-      title: '비밀번호 불일치',
-      level: 'error',
-      message: verifyInput.message || '시트 암호화 비밀번호가 일치하지 않습니다.'
-    })
-    return null
-  }
-  setStatSessionPassword(cleanPw)
-  saveSealedStatSheetPassword(cleanPw).catch(() => {})
-  return cleanPw
+// 예전: Secret 링크에 대교협 시트 복호화 비밀번호를 넣음. 자료가 Supabase 로 옮겨져 비밀번호 없음 → 항상 ''
+async function ensureVerifiedStatPasswordForSecretLink() {
+  return ''
 }
 
 async function refreshModuleSecretUrls() {
@@ -2664,39 +2520,11 @@ const susiPeriodStatus = computed(() => {
 
 const isSusiPeriodActive = computed(() => susiPeriodStatus.value === 'ACTIVE')
 
-// ── 수시 통계 데이터 출처 (구글 시트 / Supabase) ──
-const kcueStatSource = ref('sheet')
-const kcueStatSourceSaving = ref(false)
-
-async function changeKcueStatSource(v) {
-  if (kcueStatSource.value === v || kcueStatSourceSaving.value) return
-  if (v === 'supabase') {
-    const ok = await dialog.confirm({
-      title: '수시 통계를 Supabase에서 읽기',
-      message: '꼼스탯 수시 통계와 Secret 링크가 Supabase 자료(합불 입력 반영, 전문대·졸업생 포함)를 사용합니다.\n\n읽지 못하면 자동으로 구글 시트를 사용하며, 언제든 다시 바꿀 수 있습니다.\n\n바꾸시겠습니까?',
-      confirmText: 'Supabase 사용',
-      cancelText: '취소'
-    })
-    if (!ok) return
-  }
-  kcueStatSourceSaving.value = true
-  try {
-    kcueStatSource.value = await saveKcueStatSource(v)
-    // 통계 Secret 링크도 서버에 등록해 둔다
-    syncKcueGuestLinks(suiteModules.value).catch(() => {})
-  } catch (e) {
-    await dialog.alert({ title: '저장 실패', message: e.message || String(e), level: 'error' })
-  } finally {
-    kcueStatSourceSaving.value = false
-  }
-}
-
 async function loadConfig() {
   inputSchoolName.value = await fetchSchoolName()
   inputLoginSystemName.value = await fetchLoginSystemName()
   suiteModules.value = await fetchSuiteModules()
   await refreshModuleSecretUrls()
-  getKcueStatSource(true).then(v => { kcueStatSource.value = v }).catch(() => {})
   const localEdit = localStorage.getItem('pcm_allow_area_edit') === 'true'
   allowAreaEdit.value = localEdit
   disclosureCount.value = await getDisclosureCount()
@@ -2760,21 +2588,6 @@ async function loadConfig() {
     }
 
 
-
-    const dbPrincipalId = configMap['google_sheet_principal_id'] || ''
-    realGoogleSheetPrincipalId.value = dbPrincipalId
-    hasGoogleSheetPrincipalId.value = !!dbPrincipalId
-    googleSheetPrincipalId.value = dbPrincipalId ? maskGoogleSheetId(dbPrincipalId) : ''
-
-    const dbRuralId = configMap['google_sheet_rural_id'] || ''
-    realGoogleSheetRuralId.value = dbRuralId
-    hasGoogleSheetRuralId.value = !!dbRuralId
-    googleSheetRuralId.value = dbRuralId ? maskGoogleSheetId(dbRuralId) : ''
-    if (dbRuralId) {
-      localStorage.setItem('pcm_google_sheet_rural_id', dbRuralId)
-    } else {
-      localStorage.removeItem('pcm_google_sheet_rural_id')
-    }
 
     const dbKcueId = configMap[KCUE_SHEET_KEY] || ''
     realGoogleSheetKcueId.value = dbKcueId
@@ -2850,107 +2663,6 @@ async function loadConfig() {
     jungsiApplyEndDate.value = configMap['jungsi_apply_end_date'] || ''
   } catch (e) {
     console.error('Error loading config:', e)
-  }
-}
-
-function toggleShowPrincipalId() {
-  showPrincipalId.value = !showPrincipalId.value
-  if (showPrincipalId.value) {
-    googleSheetPrincipalId.value = realGoogleSheetPrincipalId.value
-  } else {
-    googleSheetPrincipalId.value = maskGoogleSheetId(realGoogleSheetPrincipalId.value)
-  }
-}
-
-async function saveGoogleSheetPrincipalId() {
-  googleSheetPrincipalLoading.value = true
-  try {
-    if (supabase) {
-      const inputVal = googleSheetPrincipalId.value.trim()
-      let targetVal = inputVal
-      if (inputVal.includes('•')) {
-        targetVal = realGoogleSheetPrincipalId.value
-      } else {
-        realGoogleSheetPrincipalId.value = inputVal
-      }
-
-      const { error } = await supabase.from('config').upsert({ key: 'google_sheet_principal_id', value: targetVal }, { onConflict: 'key' })
-      if (error) throw error
-
-      hasGoogleSheetPrincipalId.value = !!targetVal
-      googleSheetPrincipalId.value = targetVal ? (showPrincipalId.value ? targetVal : maskGoogleSheetId(targetVal)) : ''
-      alert('학교장 추천전형 구글 스프레드시트 ID가 저장되었습니다.')
-    }
-  } catch (e) {
-    console.error(e)
-    alert('구글 시트 ID 저장 중 오류가 발생했습니다.')
-  } finally {
-    googleSheetPrincipalLoading.value = false
-  }
-}
-
-function toggleShowRuralId() {
-  showRuralId.value = !showRuralId.value
-  if (showRuralId.value) {
-    googleSheetRuralId.value = realGoogleSheetRuralId.value
-  } else {
-    googleSheetRuralId.value = maskGoogleSheetId(realGoogleSheetRuralId.value)
-  }
-}
-
-async function saveGoogleSheetRuralId() {
-  googleSheetRuralLoading.value = true
-  try {
-    if (supabase) {
-      const inputVal = googleSheetRuralId.value.trim()
-      let targetVal = inputVal
-      if (inputVal.includes('•')) {
-        targetVal = realGoogleSheetRuralId.value
-      } else {
-        realGoogleSheetRuralId.value = inputVal
-      }
-
-      const { error } = await supabase.from('config').upsert({ key: 'google_sheet_rural_id', value: targetVal }, { onConflict: 'key' })
-      if (error) throw error
-
-      if (targetVal) {
-        localStorage.setItem('pcm_google_sheet_rural_id', targetVal)
-      } else {
-        localStorage.removeItem('pcm_google_sheet_rural_id')
-      }
-
-      hasGoogleSheetRuralId.value = !!targetVal
-      googleSheetRuralId.value = targetVal ? (showRuralId.value ? targetVal : maskGoogleSheetId(targetVal)) : ''
-      alert('농어촌 전형 구글 스프레드시트 ID가 저장되었습니다.')
-    }
-  } catch (e) {
-    console.error(e)
-    alert('구글 시트 ID 저장 중 오류가 발생했습니다.')
-  } finally {
-    googleSheetRuralLoading.value = false
-  }
-}
-
-async function syncGoogleSheetPrincipal() {
-  const inputVal = googleSheetPrincipalId.value.trim()
-  let targetId = inputVal
-  if (inputVal.includes('•') || !inputVal) {
-    targetId = realGoogleSheetPrincipalId.value
-  }
-
-  if (!targetId) {
-    alert('구글 스프레드시트 ID를 먼저 입력하고 저장해 주세요.')
-    return
-  }
-  syncPrincipalLoading.value = true
-  try {
-    const res = await syncPrincipalUnivsFromGoogleSheet(targetId)
-    alert(`학교장 추천전형 DB 동기화 완료! (총 ${res.count}건 파싱 및 업데이트됨)`)
-  } catch (e) {
-    console.error('Failed to sync principal sheet:', e)
-    alert(`구글 시트 동기화 실패: ${e.message}`)
-  } finally {
-    syncPrincipalLoading.value = false
   }
 }
 
@@ -3251,29 +2963,6 @@ function handleRollbookGasBlur() {
     googleSheetRollbookGasUrl.value = maskGasUrl(realGoogleSheetRollbookGasUrl.value)
   } else if (!googleSheetRollbookGasUrl.value && realGoogleSheetRollbookGasUrl.value) {
     googleSheetRollbookGasUrl.value = maskGasUrl(realGoogleSheetRollbookGasUrl.value)
-  }
-}
-
-async function syncGoogleSheetRural() {
-  const inputVal = googleSheetRuralId.value.trim()
-  let targetId = inputVal
-  if (inputVal.includes('•') || !inputVal) {
-    targetId = realGoogleSheetRuralId.value
-  }
-
-  if (!targetId) {
-    alert('구글 스프레드시트 ID를 먼저 입력하고 저장해 주세요.')
-    return
-  }
-  syncRuralLoading.value = true
-  try {
-    const inserted = await syncRuralTracksFromGoogleSheet(targetId)
-    alert(`농어촌 및 기회균형 전형 DB 동기화 완료! (총 ${inserted.length}개 전형 저장됨)`)
-  } catch (e) {
-    console.error('Failed to sync rural sheet:', e)
-    alert(`구글 시트 동기화 실패: ${e.message}`)
-  } finally {
-    syncRuralLoading.value = false
   }
 }
 

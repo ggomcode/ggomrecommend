@@ -3908,43 +3908,6 @@ export const importRegionalRecommendations = async (file) => {
   return { count: sortedRows.length }
 }
 
-export const syncPrincipalUnivsFromGoogleSheet = async (sheetId) => {
-  if (!sheetId || !sheetId.trim()) {
-    throw new Error('학교장 추천 전형 구글 스프레드시트 ID가 입력되지 않았습니다.')
-  }
-
-  const cleanId = sheetId.trim()
-  const timestamp = Date.now()
-  let file = null
-
-  // 1. XLSX 바이너리 내보내기 시도 (캐시 방지 헤더 및 타임스탬프 적용)
-  try {
-    const xlsxUrl = `https://docs.google.com/spreadsheets/d/${cleanId}/export?format=xlsx&_t=${timestamp}`
-    const res = await fetch(xlsxUrl, { cache: 'no-store' })
-    if (res.ok) {
-      const buffer = await res.arrayBuffer()
-      const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })
-      file = new File([blob], '2027_대입_학교장추천전형.xlsx', { type: blob.type })
-    }
-  } catch (e) {
-    console.warn('XLSX format fetch failed, trying CSV format:', e)
-  }
-
-  // 2. CSV 내보내기 폴백 시도
-  if (!file) {
-    const csvUrl = `https://docs.google.com/spreadsheets/d/${cleanId}/export?format=csv&_t=${timestamp}`
-    const res = await fetch(csvUrl, { cache: 'no-store' })
-    if (!res.ok) {
-      throw new Error(`구글 스프레드시트를 불러올 수 없습니다. (상태 코드: ${res.status}). 구글 시트 공유 설정이 '링크가 있는 모든 사용자에게 공개(웹에 게시 또는 링크 보기 가능)' 상태인지 확인하세요.`)
-    }
-    const csvText = await res.text()
-    const blob = new Blob([csvText], { type: 'text/csv' })
-    file = new File([blob], '2027_대입_학교장추천전형.csv', { type: 'text/csv' })
-  }
-
-  return await importRegionalRecommendations(file)
-}
-
 function makeUnivMatchKey(univName, trackName) {
   const normU = normalizeUnivName(univName || '').replace(/\s+/g, '')
   const normT = String(trackName || '').trim().replace(/\s+/g, '')

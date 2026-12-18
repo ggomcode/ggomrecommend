@@ -721,15 +721,8 @@ export async function loadPeriodData(year, period = '수시', forceReload = fals
     return yearlyApplicationsCache.value[cacheKey]
   }
 
-  const rawSheetId = await getKcueSheetId()
-  const sheetId = extractSheetId(rawSheetId) || DEFAULT_KCUE_SHEET_ID
-
-  // 1. 구글 시트 ID가 전혀 없는 경우
-  if (!sheetId) {
-    return []
-  }
-
-  const loaded = await fetchAndParseKcueYearData(sheetId, strYear, period, null, { throwOnError: true })
+  // 대교협 자료는 Supabase 에서 읽음 (시트 ID 불필요)
+  const loaded = await fetchAndParseKcueYearData(null, strYear, period, null, { throwOnError: true })
   if (loaded && loaded.length > 0) {
     yearlyApplicationsCache.value[cacheKey] = loaded
     return loaded
@@ -1177,20 +1170,8 @@ async function ensureStatDataInitialized(forceReload = false) {
  */
 async function generateMultiYearStatsForYear(year, forceReload = true) {
   const strYear = String(year)
-  const sheetId = await getKcueSheetId()
-  if (!sheetId) {
-    throw new Error('대교협 구글 스프레드시트 ID가 설정되지 않았습니다.')
-  }
-
-  // 1. 구글 시트에 실제 탭이 존재하는지 확인
-  //    (출처가 Supabase면 xlsx 업로드로 구글 시트 탭이 없어도 되므로 확인하지 않음 — 행이 없으면 아래 3에서 걸러짐)
+  const sheetId = null // 대교협 자료는 Supabase 에서 읽음
   const tabName = `${strYear}수시`
-  if ((await getKcueStatSource()) !== 'supabase') {
-    const actualTabs = await getActualGoogleSheetTabs(sheetId, forceReload)
-    if (!actualTabs.includes(tabName)) {
-      throw new Error(`구글 스프레드시트에 '${tabName}' 탭이 등록되지 않았습니다. 시트에 탭을 먼저 생성해 주세요.`)
-    }
-  }
 
   // 2. 기본통계 로드 (3학년 학생 수)
   if (forceReload || Object.keys(basicSchoolStats.value).length === 0) {
@@ -1203,7 +1184,7 @@ async function generateMultiYearStatsForYear(year, forceReload = true) {
   // 3. 해당 연도 수시 원자료 가져오기
   const rows = await fetchAndParseKcueYearData(sheetId, strYear, '수시')
   if (!rows || rows.length === 0) {
-    throw new Error(`'${tabName}' 탭에서 유효한 수시 지원 원자료를 찾을 수 없습니다. (데이터 비어있음)`)
+    throw new Error(`${strYear}학년도 수시 지원 자료가 Supabase 에 없습니다. (대교협 수시 xlsx 를 올렸는지 확인)`)
   }
 
   // 필터별 재집계를 위해 원자료 보관 (화면 밖 저장 없음: 메모리에만)
@@ -1246,25 +1227,11 @@ async function generateMultiYearStatsForYear(year, forceReload = true) {
  * 구글 시트에 존재하는 모든 수시 탭을 자동 감지하여 5개년 통계에 일괄 생성/동기화
  */
 async function syncAllAvailableSheetYears(forceReload = false) {
-  const sheetId = await getKcueSheetId()
-  if (!sheetId) throw new Error('대교협 구글 스프레드시트 ID가 설정되지 않았습니다.')
-  const actualTabs = await getActualGoogleSheetTabs(sheetId, forceReload)
-
-  const matchedYears = []
-  for (const tab of actualTabs) {
-    const m = tab.match(/^(\d{4})수시$/)
-    if (m && reactiveMultiYearStats.years.includes(m[1])) {
-      matchedYears.push(m[1])
-    }
-  }
-  // 출처가 Supabase면 구글 시트에 탭이 없는 학년도(xlsx 로 올린 학년도)도 Supabase 에서 읽어 봄
-  if ((await getKcueStatSource()) === 'supabase') {
-    for (const y of reactiveMultiYearStats.years) if (!matchedYears.includes(y)) matchedYears.push(y)
-    matchedYears.sort()
-  }
+  // 대교협 자료는 Supabase 에 있음 → 비교 대상 학년도마다 Supabase 에서 읽어 봄 (자료 없는 해는 실패로 표시)
+  const matchedYears = [...reactiveMultiYearStats.years].sort()
 
   if (matchedYears.length === 0) {
-    throw new Error('구글 시트에서 수시 원자료 탭(예: 2026수시, 2027수시)을 찾을 수 없습니다.')
+    throw new Error('비교할 학년도가 없습니다.')
   }
 
   const results = []

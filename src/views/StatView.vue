@@ -349,8 +349,8 @@ const collapsed = ref(false)
 const currentTab = ref('university')
 
 
-// 관리자 설정에서 '농어촌 및 기회균형 전형 구글 시트 ID' 등록 여부 확인 (미등록 시 메뉴 숨김)
-const initialRuralSheetId = typeof window !== 'undefined' ? localStorage.getItem('pcm_google_sheet_rural_id') : ''
+// 농어촌 전형 모집요강 자료가 있을 때만 '농어촌 전형 분석' 메뉴 표시
+const initialRuralSheetId = typeof window !== 'undefined' ? localStorage.getItem('pcm_has_rural_tracks') : ''
 const hasRuralSheet = ref(!!(initialRuralSheetId && initialRuralSheetId.trim()))
 
 async function checkRuralSheetConfig() {

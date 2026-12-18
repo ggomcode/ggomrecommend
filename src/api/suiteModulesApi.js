@@ -1,6 +1,5 @@
 import { ref } from 'vue'
 import { supabase } from '../utils/supabaseClient.js'
-import { getStatSessionPassword } from './statApi.js'
 
 // ── 기본 시스템명 및 캐시 키 ──────────────────────────────────────────
 export const DEFAULT_SYSTEM_NAME = ''
@@ -353,9 +352,8 @@ export async function generateSecretAccessToken(moduleId, dateStr = null, expire
 
   const iv = cryptoObj.getRandomValues(new Uint8Array(12))
   const nonce = Math.random().toString(36).slice(2, 8)
-  const resolvedStatPw = (moduleId === 'stat' || moduleId === 'stat_simple')
-    ? (statPassword ?? getStatSessionPassword())
-    : ''
+  // 예전에는 통계 시트 복호화 비밀번호(sp)를 토큰에 넣었으나, 대교협 자료가 Supabase 로 옮겨져 넣지 않음
+  const resolvedStatPw = ''
   const rawPayload = resolvedStatPw
     ? JSON.stringify({ m: modCode, d: dStr, e: expiresAt, n: nonce, sp: resolvedStatPw })
     : `${modCode}:${dStr}:${expiresAt}:${nonce}`
@@ -371,79 +369,6 @@ export async function generateSecretAccessToken(moduleId, dateStr = null, expire
   const b64url = btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
 
   return b64url
-}
-
-const STAT_SEALED_KEY_CONFIG = 'stat_sheet_secret_sealed'
-
-/**
- * 대교협 시트 복호화 비밀번호를 AES-256-GCM으로 봉인하여 Supabase config에 저장
- * (시크릿 링크 접속 시 별도 비밀번호 입력 없이 자동 복호화용)
- */
-export async function saveSealedStatSheetPassword(password) {
-  if (!password || !supabase) return false
-  const cryptoObj = typeof window !== 'undefined' ? window.crypto : globalThis.crypto
-  if (!cryptoObj?.subtle) return false
-
-  try {
-    const enc = new TextEncoder()
-    const keySeed = enc.encode(`${SECRET_KEY_STR}_stat_sheet_key`)
-    const keyHash = await cryptoObj.subtle.digest('SHA-256', keySeed)
-    const key = await cryptoObj.subtle.importKey('raw', keyHash, { name: 'AES-GCM' }, false, ['encrypt'])
-
-    const iv = cryptoObj.getRandomValues(new Uint8Array(12))
-    const encryptedBuf = await cryptoObj.subtle.encrypt({ name: 'AES-GCM', iv }, key, enc.encode(String(password).trim()))
-    const combined = new Uint8Array(iv.length + encryptedBuf.byteLength)
-    combined.set(iv, 0)
-    combined.set(new Uint8Array(encryptedBuf), iv.length)
-
-    let binary = ''
-    for (let i = 0; i < combined.length; i++) binary += String.fromCharCode(combined[i])
-    const sealed = btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
-
-    const { error } = await supabase
-      .from('config')
-      .upsert({ key: STAT_SEALED_KEY_CONFIG, value: sealed }, { onConflict: 'key' })
-    return !error
-  } catch (e) {
-    console.warn('Failed to save sealed stat sheet password:', e)
-    return false
-  }
-}
-
-/**
- * Supabase config에 봉인된 대교협 시트 복호화 비밀번호 조회 및 복원
- */
-export async function fetchSealedStatSheetPassword() {
-  if (!supabase) return ''
-  const cryptoObj = typeof window !== 'undefined' ? window.crypto : globalThis.crypto
-  if (!cryptoObj?.subtle) return ''
-
-  try {
-    const { data, error } = await supabase
-      .from('config')
-      .select('value')
-      .eq('key', STAT_SEALED_KEY_CONFIG)
-      .maybeSingle()
-
-    if (error || !data?.value) return ''
-    let str = String(data.value).trim().replace(/-/g, '+').replace(/_/g, '/')
-    while (str.length % 4) str += '='
-    const binary = atob(str)
-    const rawBytes = new Uint8Array(binary.length)
-    for (let i = 0; i < binary.length; i++) rawBytes[i] = binary.charCodeAt(i)
-    if (rawBytes.length < 28) return ''
-
-    const iv = rawBytes.slice(0, 12)
-    const cipherData = rawBytes.slice(12)
-    const enc = new TextEncoder()
-    const keySeed = enc.encode(`${SECRET_KEY_STR}_stat_sheet_key`)
-    const keyHash = await cryptoObj.subtle.digest('SHA-256', keySeed)
-    const key = await cryptoObj.subtle.importKey('raw', keyHash, { name: 'AES-GCM' }, false, ['decrypt'])
-    const decryptedBuf = await cryptoObj.subtle.decrypt({ name: 'AES-GCM', iv }, key, cipherData)
-    return new TextDecoder().decode(decryptedBuf) || ''
-  } catch (e) {
-    return ''
-  }
 }
 
 /**
@@ -633,8 +558,7 @@ export async function getOrGenerateModuleSecretUrl(module, customExpireDate = nu
 
   if (token && !needRegenerate) {
     const check = await verifySecretAccessToken(token, moduleId)
-    const needsStatKey = (moduleId === 'stat' || moduleId === 'stat_simple') && !!getStatSessionPassword() && !check.statPassword
-    if (!check.valid || needsStatKey) {
+    if (!check.valid) {
       needRegenerate = true
     }
   }

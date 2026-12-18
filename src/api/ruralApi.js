@@ -1,12 +1,10 @@
 import { supabase } from '../utils/supabaseClient';
-import * as XLSX from 'xlsx';
 import { encryptText, decryptText } from '../utils/cryptoUtils';
 import { clearAllRuralStorage, deleteStudentRuralSignatures } from '../utils/storageUtils';
 import { isGraduatedStudent } from '../utils/ruralGraduationHelper';
 import { getAdmissionYearNumber } from '../utils/academicYear';
 import { archiveBeforeReset } from './yearArchiveApi';
-import { getRuralSheetId, extractSheetId } from './statApi';
-import { resolveTrackYear, withTrackYear, clearTrackYearCache, listTrackYears } from './trackYearApi';
+import { resolveTrackYear, withTrackYear } from './trackYearApi';
 import { resolveStudentId, getStudentToken, studentMe, hasStaffSession } from './studentAuthApi';
 
 const API_BASE_URL = 'https://www.schoolinfo.go.kr/openApi.do';
@@ -1595,81 +1593,6 @@ export async function checkRuralSystemOpenStatus() {
 }
 
 /**
- * 관리자 엑셀 (2027학년도 농어촌 및 기회균형(농어촌) 전형.xlsx) 파싱 및 DB 저장
- */
-export async function parseAndSaveRuralTracksExcel(workbook) {
-  const sheetName = workbook.SheetNames[0];
-  const worksheet = workbook.Sheets[sheetName];
-  const rows = XLSX.utils.sheet_to_json(worksheet, { header: 1 });
-
-  if (!rows || rows.length <= 1) {
-    throw new Error('엑셀 파일에 데이터가 존재하지 않습니다.');
-  }
-
-  const tracksToInsert = [];
-
-  // 2번째 행(인덱스 1)부터 데이터 파싱
-  for (let i = 1; i < rows.length; i++) {
-    const row = rows[i];
-    if (!row || row.length === 0) continue;
-
-    const termType = String(row[0] || '').trim(); // A컬럼: 구분 ('수시', '정시')
-    if (termType !== '수시' && termType !== '정시') {
-      continue; // A컬럼이 수시 또는 정시인 행만 저장
-    }
-
-    const medicalType = String(row[1] || '없음').trim(); // B컬럼: 메디컬
-    const region = String(row[2] || '').trim();         // C컬럼: 지역
-    const univName = String(row[3] || '').trim();       // D컬럼: 대학 (지역)
-    const trackType = String(row[4] || '').trim();      // E컬럼: 전형 유형 (교과/종합/가/나/다)
-    const trackName = String(row[5] || '').trim();      // F컬럼: 전형명
-    const quota = String(row[6] || '').trim();          // G컬럼: 모집인원
-    const evalMethod = String(row[7] || '').trim();     // H컬럼: 전형방법
-    const suneungMin = String(row[8] || '').trim();     // I컬럼: 수능최저
-    const remarks = String(row[9] || '').trim();        // J컬럼: 비고
-
-    if (!univName || !trackName) continue;
-
-    tracksToInsert.push({
-      term_type: termType,
-      medical_type: medicalType || '없음',
-      region,
-      univ_name: univName,
-      track_type: trackType,
-      track_name: trackName,
-      recruitment_quota: quota,
-      eval_method: evalMethod,
-      suneung_minimum: suneungMin,
-      remarks,
-      updated_at: new Date().toISOString()
-    });
-  }
-
-  if (tracksToInsert.length === 0) {
-    throw new Error('수시/정시 구분(A컬럼)이 유효한 전형 데이터가 존재하지 않습니다.');
-  }
-
-  // 기존 전형 데이터 삭제 후 재등록 — 학년도 열이 있으면 '지금 대입학년도' 자료만 교체 (다른 학년도 보존)
-  const hasYearCol = (await listTrackYears('rural', { force: true })) != null;
-  const curYear = getAdmissionYearNumber();
-  if (hasYearCol) tracksToInsert.forEach(t => { t.admission_year = curYear; });
-  let delQuery = supabase.from('rural_tracks').delete().neq('id', '00000000-0000-0000-0000-000000000000');
-  if (hasYearCol) delQuery = delQuery.eq('admission_year', curYear);
-  const { error: delErr } = await delQuery;
-  clearTrackYearCache();
-  if (delErr) {
-    console.warn('Error deleting old rural_tracks:', delErr);
-  }
-
-  const { data, error } = await supabase.from('rural_tracks').insert(tracksToInsert).select('*');
-  if (error) {
-    throw error;
-  }
-
-  return data;
-}
-
-/**
  * 농어촌 전형 모집요강 정렬 (지역: 서울 -> 경기 -> 인천 -> 기타 가나다순, 지역 내: 대학 -> 전형유형 -> 전형명)
  */
 export function sortRuralTracks(rows) {
@@ -1759,66 +1682,6 @@ export async function getRuralDefaultTerm() {
   return '수시';
 }
 
-export async function fetchRuralTracksFromGoogleSheetCsv() {
-  try {
-    // 학교별 Supabase config('google_sheet_rural_id')에 등록된 시트만 사용 (학교 간 시트 공유 방지)
-    const sheetId = extractSheetId(await getRuralSheetId());
-    if (!sheetId) return [];
-    const url = `https://docs.google.com/spreadsheets/d/${sheetId}/export?format=csv`;
-    const res = await fetch(url);
-    if (!res.ok) return [];
-    const text = await res.text();
-    const lines = text.split(/\r?\n/);
-    const result = [];
-
-    for (let i = 1; i < lines.length; i++) {
-      const line = lines[i].trim();
-      if (!line) continue;
-
-      const cols = [];
-      let inQuotes = false;
-      let cur = '';
-      for (let c = 0; c < line.length; c++) {
-        const char = line[c];
-        if (char === '"') {
-          inQuotes = !inQuotes;
-        } else if (char === ',' && !inQuotes) {
-          cols.push(cur.trim());
-          cur = '';
-        } else {
-          cur += char;
-        }
-      }
-      cols.push(cur.trim());
-
-      const termType = cols[0] ? cols[0].replace(/^"|"$/g, '').trim() : '';
-      if (termType !== '수시' && termType !== '정시') continue;
-
-      const univName = cols[3] ? cols[3].replace(/^"|"$/g, '').trim() : '';
-      const trackName = cols[5] ? cols[5].replace(/^"|"$/g, '').trim() : '';
-      if (!univName || !trackName) continue;
-
-      result.push({
-        id: `csv_${i}`,
-        term_type: termType,
-        medical_type: cols[1] ? cols[1].replace(/^"|"$/g, '').trim() : '없음',
-        region: cols[2] ? cols[2].replace(/^"|"$/g, '').trim() : '',
-        univ_name: univName,
-        track_type: cols[4] ? cols[4].replace(/^"|"$/g, '').trim() : '',
-        track_name: trackName,
-        recruitment_quota: cols[6] ? cols[6].replace(/^"|"$/g, '').trim() : '',
-        eval_method: cols[7] ? cols[7].replace(/^"|"$/g, '').trim() : '',
-        suneung_minimum: cols[8] ? cols[8].replace(/^"|"$/g, '').trim() : '',
-        remarks: cols[9] ? cols[9].replace(/^"|"$/g, '').trim() : ''
-      });
-    }
-    return result;
-  } catch (e) {
-    console.error('Failed fallback Google Sheet fetch:', e);
-    return [];
-  }
-}
-
 /**
  * 농어촌/기회균형 전형 모집요강 목록 조회
  */
@@ -1835,12 +1698,7 @@ export async function getRuralTracks(termType = null) {
       list = data;
     }
   } catch (e) {
-    console.warn('DB fetch error, falling back to sheet:', e);
-  }
-
-  if (list.length === 0) {
-    const csvList = await fetchRuralTracksFromGoogleSheetCsv();
-    list = termType ? csvList.filter(t => t.term_type === termType) : csvList;
+    console.warn('DB fetch error:', e);
   }
 
   return sortRuralTracks(list || []);
@@ -2007,68 +1865,6 @@ export async function deleteRuralApplicationByTeacher(applicationId) {
   }
 
   return true;
-}
-
-/**
- * 구글 스프레드시트 ID로 농어촌 및 기회균형(농어촌) 전형 모집요강 실시간 동기화
- */
-export async function syncRuralTracksFromGoogleSheet(sheetId) {
-  if (!sheetId || !sheetId.trim()) {
-    throw new Error('구글 스프레드시트 ID가 입력되지 않았습니다.');
-  }
-
-  const cleanId = sheetId.trim();
-  let workbook = null;
-
-  // 1. Google Visualization API (out:csv) — 가장 신뢰성 높은 CORS 허용 방식
-  try {
-    const gvizUrl = `https://docs.google.com/spreadsheets/d/${cleanId}/gviz/tq?tqx=out:csv`;
-    const res = await fetch(gvizUrl);
-    if (res.ok) {
-      const text = await res.text();
-      if (text && text.length > 20) {
-        workbook = XLSX.read(text, { type: 'string' });
-      }
-    }
-  } catch (e) {
-    console.warn('GViz CSV fetch failed, trying direct export / proxy:', e);
-  }
-
-  // 2. Direct export & Proxy Fallbacks
-  if (!workbook) {
-    const urlsToTry = [
-      `https://docs.google.com/spreadsheets/d/${cleanId}/export?format=csv`,
-      `https://docs.google.com/spreadsheets/d/${cleanId}/export?format=xlsx`,
-      `https://api.allorigins.win/raw?url=${encodeURIComponent(`https://docs.google.com/spreadsheets/d/${cleanId}/export?format=csv`)}`
-    ];
-
-    for (const u of urlsToTry) {
-      try {
-        const res = await fetch(u);
-        if (res.ok) {
-          const buffer = await res.arrayBuffer();
-          if (buffer.byteLength > 50) {
-            const isXlsx = u.includes('format=xlsx');
-            if (isXlsx) {
-              workbook = XLSX.read(buffer, { type: 'array' });
-            } else {
-              const text = new TextDecoder().decode(buffer);
-              workbook = XLSX.read(text, { type: 'string' });
-            }
-            break;
-          }
-        }
-      } catch (e) {
-        console.warn(`Fetch from ${u} failed:`, e);
-      }
-    }
-  }
-
-  if (!workbook) {
-    throw new Error(`구글 스프레드시트를 불러올 수 없습니다. 구글 시트 공유 설정이 '링크가 있는 모든 사용자에게 공개(웹에 게시 또는 링크 보기 가능)' 상태인지 확인하세요.`);
-  }
-
-  return await parseAndSaveRuralTracksExcel(workbook);
 }
 
 /**

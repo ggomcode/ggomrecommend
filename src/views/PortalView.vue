@@ -555,88 +555,6 @@
       </div>
     </div>
 
-    <!-- 🔐 대입 통계 시스템 보안 암호 입력 모달 -->
-    <div
-      v-if="showStatPasswordModal"
-      class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs transition-opacity"
-      @click.self="showStatPasswordModal = false"
-    >
-      <div class="bg-white rounded-3xl max-w-md w-full p-6 sm:p-7 shadow-2xl border border-slate-100 flex flex-col gap-5 animate-in fade-in zoom-in-95 duration-150">
-        <div class="flex items-center gap-3.5">
-          <div class="w-12 h-12 rounded-2xl bg-indigo-50 border border-indigo-100 text-indigo-600 flex items-center justify-center shrink-0">
-            <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-              <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
-              <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
-            </svg>
-          </div>
-          <div>
-            <h3 class="text-lg font-bold text-slate-900 m-0">대입 통계 시스템 보안 인증</h3>
-            <p class="text-xs text-slate-500 m-0 mt-0.5">시스템 관리자 로그인 암호를 입력하세요</p>
-          </div>
-        </div>
-
-        <div class="bg-indigo-50/60 border border-indigo-100/80 rounded-2xl p-3.5 text-xs text-slate-600 leading-relaxed">
-          <p class="m-0 font-medium text-slate-700">
-            🛡️ 본 통계 시스템의 원본 성적·입결 자료는 <strong>암호화되어 안전하게 보호받고 있습니다.</strong>
-          </p>
-          <p class="m-0 mt-1 text-slate-500 text-[11px]">
-            안전한 복호화 및 열람을 위해 <strong>시스템 관리자 로그인 암호</strong>를 입력해 주세요.
-          </p>
-        </div>
-
-        <form @submit.prevent="submitStatPassword" class="flex flex-col gap-3">
-          <div class="flex flex-col gap-1.5">
-            <label for="stat-pw-input" class="text-xs font-bold text-slate-700">관리자 암호</label>
-            <input
-              id="stat-pw-input"
-              ref="statPwInputRef"
-              v-model="statInputPassword"
-              type="password"
-              placeholder="시스템 관리자 로그인 암호를 입력하세요"
-              class="w-full px-4 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 transition-all font-mono"
-              :disabled="isVerifyingPassword"
-              autofocus
-            />
-          </div>
-
-          <div v-if="isVerifyingPassword" class="p-3 rounded-2xl bg-indigo-50 border border-indigo-200/80 text-xs font-bold text-indigo-700 flex items-center gap-2.5">
-            <svg class="animate-spin w-4 h-4 text-indigo-600 shrink-0" fill="none" viewBox="0 0 24 24">
-              <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
-              <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"></path>
-            </svg>
-            <span>보안 인증 및 복호화 키 확인 중... 잠시만 기다려 주세요.</span>
-          </div>
-
-          <p v-else-if="statPasswordError" class="text-xs font-bold text-rose-600 m-0 flex items-start gap-1.5 leading-relaxed bg-rose-50 p-2.5 rounded-xl border border-rose-200">
-            <span class="shrink-0">⚠️</span>
-            <span>{{ statPasswordError }}</span>
-          </p>
-
-          <div class="flex items-center justify-end gap-2.5 mt-2">
-            <button
-              type="button"
-              @click="showStatPasswordModal = false"
-              :disabled="isVerifyingPassword"
-              class="px-4 py-2.5 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100 transition-colors border border-slate-200 cursor-pointer"
-            >
-              취소
-            </button>
-            <button
-              type="submit"
-              :disabled="isVerifyingPassword || !statInputPassword.trim()"
-              class="px-5 py-2.5 rounded-xl text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 disabled:cursor-not-allowed transition-all shadow-sm flex items-center gap-1.5 cursor-pointer"
-            >
-              <svg v-if="isVerifyingPassword" class="animate-spin w-3.5 h-3.5 text-white" fill="none" viewBox="0 0 24 24">
-                <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
-                <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"></path>
-              </svg>
-              <span>{{ isVerifyingPassword ? '인증 및 복호화 검증 중...' : '인증 및 입장' }}</span>
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
-
     <!-- 하단 푸터 -->
     <footer class="py-6 border-t border-slate-200 bg-white text-center text-xs text-slate-500">
       <div class="max-w-6xl mx-auto px-4 flex flex-col sm:flex-row items-center justify-center gap-2 sm:gap-4">
@@ -682,14 +600,8 @@ import { schoolName, fetchSchoolName } from '../utils/schoolConfig'
 import { checkRuralSystemOpenStatus, getRuralEligibilityList } from '../api/ruralApi'
 import { checkExamIntentSystemEnabled } from '../api/examIntentApi'
 import { checkJuniorCollegeSystemEnabled } from '../api/juniorCollegeApi'
-import { 
-  isKcueStatSystemEnabled, 
-  getKcueSheetId, 
-  getStatSessionPassword, 
-  setStatSessionPassword, 
-  verifyStatSheetPassword,
-  preloadStatCipher
-} from '../api/statApi'
+import { isKcueStatSystemEnabled } from '../api/statApi'
+
 import { supabase } from '../utils/supabaseClient'
 import { fetchRoundSchedulesMap, computeRoundDisplayStatus, parseKstDate } from '../utils/roundSchedule'
 import { dialog } from '../components/common/dialog'
@@ -700,7 +612,6 @@ import {
   fetchSuiteModules,
   getModuleStatus,
   DEFAULT_SUITE_MODULES,
-  saveSealedStatSheetPassword,
   getScaCafeName,
   getScaUrl
 } from '../api/suiteModulesApi.js'
@@ -867,11 +778,6 @@ const portalGridClass = computed(() => {
 })
 
 // 대입 통계 시스템 보안 암호 및 로딩 상태
-const showStatPasswordModal = ref(false)
-const statInputPassword = ref('')
-const isVerifyingPassword = ref(false)
-const statPasswordError = ref('')
-const statPwInputRef = ref(null)
 const isCheckingStat = ref(false)
 const statLoadingMessage = ref('')
 
@@ -880,110 +786,24 @@ async function enterStatSystem() {
   if (!checkModuleScheduleAccess("stat")) return
   if (!isStatSystemEnabled.value) {
     await dialog.alert({
-      title: '자료 미등록 안내',
-      message: '대교협 수시 지원 원자료 구글 시트 ID가 아직 등록되지 않았습니다. 관리자 시스템 설정에서 시트 ID를 먼저 입력해 주세요.',
+      title: '대입 통계 꺼짐',
+      message: '대입 통계 메뉴가 꺼져 있습니다. 관리자 환경설정의 포털 대문 설정에서 대입 통계를 켜 주세요.',
       level: 'warn'
     })
     return
   }
 
-  const existingPw = getStatSessionPassword()
-
+  // 권한은 서버가 판단 (로그인 + 대입통계 허용 목록 / Secret 링크 토큰). 예전 '통계 비밀번호' 확인은 없앰
   isCheckingStat.value = true
-  statLoadingMessage.value = '대교협 원자료 보안 상태 및 세션을 확인하고 있습니다...'
-  statPasswordError.value = ''
-
-  let shouldKeepLoading = false
-
+  statLoadingMessage.value = '대입 통계 대시보드를 불러오는 중입니다...'
   try {
-    const sheetId = await getKcueSheetId()
-    // 1. 시트가 비암호화 상태이거나 기존 세션 암호로 복호화 가능한지 먼저 비동기 확인
-    const verifyRes = await verifyStatSheetPassword(sheetId, existingPw)
-    if (verifyRes.success) {
-      if (verifyRes.isEncrypted && existingPw) {
-        saveSealedStatSheetPassword(existingPw).catch(() => {})
-      }
-      // ⭕ 통과 (시트 미암호화 또는 세션 암호 일치): 모달 없이 즉시 대시보드 입장!
-      shouldKeepLoading = true
-      statLoadingMessage.value = '대입 통계 대시보드를 불러오는 중입니다...'
-      try {
-        await router.push('/stat')
-      } catch (err) {
-        console.error('Failed to navigate to /stat:', err)
-        isCheckingStat.value = false
-        shouldKeepLoading = false
-      }
-      return
-    }
-
-    // ❌ 시트가 암호화되어 있고 비밀번호가 없거나 불일치할 때만 모달 오픈
-    statPasswordError.value = existingPw
-      ? '시스템 로그인 암호와 구글 시트 복호화 암호가 일치하지 않습니다. 구글 시트 암호화에 사용한 암호를 입력해 주세요.'
-      : ''
-    statInputPassword.value = ''
-    isVerifyingPassword.value = false
-    showStatPasswordModal.value = true
-    nextTick(() => {
-      statPwInputRef.value?.focus()
-    })
-  } catch (e) {
-    statPasswordError.value = '인증 중 오류가 발생했습니다: ' + (e.message || '')
-    statInputPassword.value = ''
-    isVerifyingPassword.value = false
-    showStatPasswordModal.value = true
-    nextTick(() => {
-      statPwInputRef.value?.focus()
-    })
-  } finally {
-    if (!shouldKeepLoading) {
-      isCheckingStat.value = false
-      statLoadingMessage.value = ''
-    }
-  }
-}
-
-async function submitStatPassword() {
-  const pw = statInputPassword.value.trim()
-  if (!pw) {
-    statPasswordError.value = '암호를 입력해 주세요.'
-    return
-  }
-
-  isVerifyingPassword.value = true
-  statPasswordError.value = ''
-
-  try {
-    const sheetId = await getKcueSheetId()
-    const verifyRes = await verifyStatSheetPassword(sheetId, pw)
-
-    if (!verifyRes.success) {
-      statPasswordError.value = verifyRes.message || '암호가 올바르지 않습니다. 다시 확인해 주세요.'
-      isVerifyingPassword.value = false
-      return
-    }
-
-    // ⭕ 인증 성공: 브라우저 세션에 저장하고 시스템 대문 통과
-    setStatSessionPassword(pw)
-    if (verifyRes.isEncrypted) {
-      saveSealedStatSheetPassword(pw).catch(() => {})
-    }
-    showStatPasswordModal.value = false
-    isCheckingStat.value = true
-    statLoadingMessage.value = '대입 통계 대시보드를 불러오는 중입니다...'
-    try {
-      await router.push('/stat')
-    } catch (err) {
-      console.error('Failed to navigate to /stat:', err)
-      isCheckingStat.value = false
-      statLoadingMessage.value = ''
-    }
+    await router.push('/stat')
   } catch (err) {
-    statPasswordError.value = '인증 중 오류가 발생했습니다: ' + (err.message || '')
-  } finally {
-    isVerifyingPassword.value = false
+    console.error('Failed to navigate to /stat:', err)
+    isCheckingStat.value = false
+    statLoadingMessage.value = ''
   }
 }
-
 function enterKcueResultSystem() {
   if (!checkModuleScheduleAccess('kcue_result')) return
   if (auth.isStudent) router.push('/kcue-result')
@@ -1171,10 +991,7 @@ onMounted(async () => {
   isCheckingStat.value = false
   statLoadingMessage.value = ''
   await fetchLoginSystemName()
-  // 대입 통계 구글 시트 암호문 샘플 백그라운드 초고속 사전 로드 (포털 진입 즉시 병렬 시작)
-  getKcueSheetId().then(sheetId => {
-    if (sheetId) preloadStatCipher(sheetId)
-  }).catch(() => {})
+
   try {
     const mods = await fetchSuiteModules()
     if (mods && mods.length > 0) {
@@ -1212,14 +1029,6 @@ onMounted(async () => {
         const statEnabled = await isKcueStatSystemEnabled()
         const mStat = suiteModules.value.find(m => m.id === 'stat')
         isStatSystemEnabled.value = mStat ? mStat.isEnabled : statEnabled
-        if (isStatSystemEnabled.value) {
-          try {
-            const sheetId = await getKcueSheetId()
-            if (sheetId) {
-              preloadStatCipher(sheetId)
-            }
-          } catch (e) {}
-        }
       })(),
       (async () => {
         const status = await checkRuralSystemOpenStatus()

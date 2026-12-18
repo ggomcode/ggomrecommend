@@ -179,8 +179,8 @@ export async function getKcueSheetId() {
  * 통계 시스템 활성화 여부
  */
 export async function isKcueStatSystemEnabled() {
-  const sheetId = await getKcueSheetId()
-  return !!sheetId && sheetId.length > 0
+  // 대교협 자료는 Supabase 에 있음. 메뉴를 열지 말지는 관리자 대문 설정(stat 모듈)이 정함
+  return !!supabase
 }
 
 /**
@@ -276,46 +276,25 @@ export function maskGasUrl(url) {
   return trimmed
 }
 
-export const RURAL_SHEET_KEY = 'google_sheet_rural_id'
-
 /**
- * 관리자 설정에 등록된 '2) 농어촌 및 기회균형 전형 구글 시트 ID' 조회
+ * 농어촌 전형 모집요강 자료가 있는지 여부 (꼼스탯 '농어촌 전형 분석' 메뉴 표시용)
+ *  예전에는 구글 시트 ID 등록 여부로 판단했으나, 모집요강을 xlsx 업로드로 관리하면서 자료 유무로 판단
  */
-export async function getRuralSheetId() {
-  const cached = localStorage.getItem(`pcm_${RURAL_SHEET_KEY}`)
-  let sheetId = cached ? cached.trim() : ''
-
-  if (supabase) {
-    try {
-      const { data, error } = await supabase
-        .from('config')
-        .select('value')
-        .eq('key', RURAL_SHEET_KEY)
-        .maybeSingle()
-
-      if (!error) {
-        if (data && data.value != null && String(data.value).trim()) {
-          sheetId = String(data.value).trim()
-          localStorage.setItem(`pcm_${RURAL_SHEET_KEY}`, sheetId)
-        } else if (data && !data.value) {
-          sheetId = ''
-          localStorage.removeItem(`pcm_${RURAL_SHEET_KEY}`)
-        }
-      }
-    } catch (e) {
-      console.warn('Failed to fetch rural sheet config:', e)
-    }
-  }
-
-  return sheetId
-}
-
-/**
- * 관리자 설정에 농어촌 및 기회균형 전형 구글 시트 ID가 등록되어 있는지 여부
- */
+export const RURAL_MENU_CACHE_KEY = 'pcm_has_rural_tracks'
 export async function hasRuralSheetConfigured() {
-  const sheetId = await getRuralSheetId()
-  return !!(sheetId && sheetId.trim().length > 0)
+  if (!supabase) return false
+  try {
+    const { count, error } = await supabase.from('rural_tracks').select('id', { count: 'exact', head: true })
+    if (error) throw error
+    const has = (count || 0) > 0
+    localStorage.removeItem('pcm_google_sheet_rural_id') // 예전 시트 ID 캐시 정리
+    if (has) localStorage.setItem(RURAL_MENU_CACHE_KEY, '1')
+    else localStorage.removeItem(RURAL_MENU_CACHE_KEY)
+    return has
+  } catch (e) {
+    console.warn('Failed to check rural tracks:', e)
+    return !!localStorage.getItem(RURAL_MENU_CACHE_KEY)
+  }
 }
 
 export const DEFAULT_KNOWN_TABS = [
@@ -331,156 +310,26 @@ export const DEFAULT_KNOWN_TABS = [
   '진급명렬'
 ]
 
-function getStoredTabs(cleanId) {
-  try {
-    const raw = localStorage.getItem(`pcm_actual_sheet_tabs_${cleanId}`)
-    if (raw) {
-      const parsed = JSON.parse(raw)
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        // 'Sheet1' 단독이거나 모의/수시 관련 키워드가 없는 오염된 캐시는 무효화
-        const hasValidTabs = parsed.some(t => t.includes('수시') || t.includes('모의') || t.includes('가채점') || t.includes('결과'))
-        if (hasValidTabs && parsed.length > 1) {
-          return parsed
-        }
-        localStorage.removeItem(`pcm_actual_sheet_tabs_${cleanId}`)
-      }
-    }
-  } catch (_) {}
-  return null
-}
-
-function saveStoredTabs(cleanId, tabs) {
-  try {
-    if (Array.isArray(tabs) && tabs.length > 1) {
-      const hasValidTabs = tabs.some(t => t.includes('수시') || t.includes('모의') || t.includes('가채점') || t.includes('결과'))
-      if (hasValidTabs) {
-        localStorage.setItem(`pcm_actual_sheet_tabs_${cleanId}`, JSON.stringify(tabs))
-      }
-    }
-  } catch (_) {}
-}
-
-let cachedActualTabs = null
-let cachedActualTabsTime = 0
-
 /**
- * 타임아웃(기본 20초)이 적용된 fetch 헬퍼 (대용량 모의/수시 시트 다운로드 대기 및 타임아웃 방지)
+ * 대교협 자료(시트) 이름 목록 — Supabase 에 올라와 있는 것
  */
-async function fetchWithTimeout(url, options = {}, timeoutMs = 20000) {
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), timeoutMs)
-  try {
-    const res = await fetch(url, { ...options, signal: controller.signal })
-    return res
-  } finally {
-    clearTimeout(timer)
-  }
-}
-
-/**
- * 구글 스프레드시트에 실제로 존재하는 시트 탭(Sheet Names) 목록 조회
- * (XLSX export 엔드포인트를 통해 실제 탭 목록을 파악하여 허수 탭 접근 차단)
- * - 로컬 캐시(localStorage / in-memory) 및 기본 알려진 탭으로 즉각 반환 (무한 대기 및 AbortError 방지)
- * - forceReload 시에만 XLSX 엔드포인트를 적정 타임아웃(15초)과 bookSheets: true 초고속 모드로 조회하여 캐시 갱신
- */
-export async function getActualGoogleSheetTabs(sheetId, forceReload = false) {
-  // 구글 시트 탭 + Supabase 로 관리하는 자료 이름 (구글 시트에서 탭을 지워도 화면이 자료를 찾도록)
-  const tabs = await getActualGoogleSheetTabsRaw(sheetId, forceReload)
-  let sbNames = []
-  try { sbNames = await fetchSupabaseSheetNames(getGuestTicketToken()) } catch (e) { sbNames = [] }
-  const extra = sbNames.filter((n) => !tabs.includes(n))
-  return extra.length ? [...tabs, ...extra] : tabs
-}
-
-async function getActualGoogleSheetTabsRaw(sheetId, forceReload = false) {
-  const cleanId = extractSheetId(sheetId)
-  if (!cleanId) return [...DEFAULT_KNOWN_TABS]
-
-  const now = Date.now()
-
-  // 1. 메모리 캐시 확인 (5분 이내 유효)
-  if (!forceReload && cachedActualTabs && cachedActualTabs.length > 1 && (now - cachedActualTabsTime < 300000)) {
-    return cachedActualTabs
-  }
-
-  // 2. localStorage 영구 캐시 확인
-  const stored = getStoredTabs(cleanId)
-  if (!forceReload && stored && stored.length > 1) {
-    cachedActualTabs = stored
-    cachedActualTabsTime = now
-    return cachedActualTabs
-  }
-
-  // 3. forceReload가 아닐 때는 컴포넌트 마운트 및 렌더링 블로킹을 차단하기 위해 즉시 반환
-  if (!forceReload) {
-    const fallback = stored || [...DEFAULT_KNOWN_TABS]
-    cachedActualTabs = fallback
-    cachedActualTabsTime = now
-    return fallback
-  }
-
-  // 4. forceReload 시 실제 구글 시트 XLSX export로 백그라운드 갱신 시도
-  try {
-    const url = `https://docs.google.com/spreadsheets/d/${cleanId}/export?format=xlsx&_t=${now}`
-    const res = await fetchWithTimeout(url, {}, 15000)
-    if (res.ok) {
-      const buffer = await res.arrayBuffer()
-      if (buffer && buffer.byteLength > 1000) {
-        // bookSheets: true 옵션으로 셀 파싱을 건너뛰고 탭 이름만 수 ms 내 초고속 추출
-        const wb = XLSX.read(buffer, { type: 'buffer', bookSheets: true })
-        if (wb && Array.isArray(wb.SheetNames) && wb.SheetNames.length > 1 && wb.SheetNames.some(t => t.includes('수시') || t.includes('모의') || t.includes('가채점'))) {
-          cachedActualTabs = wb.SheetNames
-          cachedActualTabsTime = now
-          saveStoredTabs(cleanId, wb.SheetNames)
-          return cachedActualTabs
-        }
-      }
-    }
-  } catch (err) {
-    console.warn('[statApi] Failed to fetch actual sheet tabs via xlsx (using cached/fallback):', err.message || err)
-  }
-
-  // 네트워크 실패 시 기존 캐시 또는 저장소 또는 기본 탭으로 안전하게 복구 (절대 빈 배열 반환으로 화면을 깨뜨리지 않음)
-  const safeFallback = (cachedActualTabs && cachedActualTabs.length > 1 ? cachedActualTabs : null) || stored || [...DEFAULT_KNOWN_TABS]
-  cachedActualTabs = safeFallback
-  cachedActualTabsTime = now
-  return safeFallback
+export async function getActualGoogleSheetTabs(sheetId = null, forceReload = false) {
+  // 대교협 자료는 모두 Supabase 에 있음 (구글 시트는 더 이상 읽지 않음). sheetId 인자는 예전 호출 호환용
+  try { return await fetchSupabaseSheetNames(getGuestTicketToken()) } catch (e) { return [] }
 }
 
 /**
  * 특정 시트 탭의 CSV 내용 비동기 가져오기
  */
-export async function fetchKcueSheetTabCsv(sheetId, tabName, range = null) {
-  // 구글 시트 대신 Supabase(xlsx 업로드)로 관리하는 자료 (22단계): 모의결과·가채점·등급컷·수능최저·충족률·전송자료
-  //  → Supabase 에서 읽어 예전과 같은 CSV 모양으로 돌려줌. 읽지 못하면(권한·서버 미설치) 아래 구글 시트로
-  if (!range && isManagedSheet(tabName)) {
-    try {
-      const sheet = await fetchManagedSheet(String(tabName).trim(), { guestToken: getGuestTicketToken() })
-      if (sheet?.aoa) {
-        if (sheet.committedAt && !latestSheetSyncedAt.value) latestSheetSyncedAt.value = formatSyncedAtKorean(sheet.committedAt)
-        return XLSX.utils.sheet_to_csv(XLSX.utils.aoa_to_sheet(sheet.aoa))
-      }
-    } catch (e) {
-      console.warn(`[statApi] Supabase '${tabName}' 읽기 실패 → 구글 시트 사용:`, e?.message || e)
-    }
-  }
-  const cleanId = extractSheetId(sheetId)
-  if (!cleanId) {
-    throw new Error('유효한 구글 시트 ID가 설정되지 않았습니다.')
-  }
-  const rangeParam = range ? `&range=${encodeURIComponent(range)}` : ''
-  const url = `${buildSheetTabGvizUrl(cleanId, tabName)}${rangeParam}&_t=${Date.now()}`
-  
-  // 1.76MB 이상의 대용량 모의고사 탭을 고려하여 타임아웃을 30초(30000ms)로 넉넉하게 적용
-  const res = await fetchWithTimeout(url, {}, 30000)
-  if (!res.ok) {
-    throw new Error(`[${tabName}] 탭을 읽을 수 없습니다. (HTTP ${res.status}) 시트의 공유 권한 및 탭 이름을 확인하세요.`)
-  }
-  const lastMod = res.headers?.get?.('last-modified')
-  if (lastMod && !latestSheetSyncedAt.value) {
-    latestSheetSyncedAt.value = formatSyncedAtKorean(lastMod)
-  }
-  return await res.text()
+export async function fetchKcueSheetTabCsv(sheetId, tabName) {
+  // 대교협 자료는 Supabase 에서만 읽음 (모의결과·가채점·등급컷·수능최저·충족률·전송자료·정시 등)
+  //  → 예전 구글 시트와 같은 CSV 모양으로 돌려줌. 자료가 없으면 '' . sheetId 인자는 예전 호출 호환용
+  const name = String(tabName || '').trim()
+  if (!name) return ''
+  const sheet = await fetchManagedSheet(name, { guestToken: getGuestTicketToken() })
+  if (!sheet?.aoa) return ''
+  if (sheet.committedAt && !latestSheetSyncedAt.value) latestSheetSyncedAt.value = formatSyncedAtKorean(sheet.committedAt)
+  return XLSX.utils.sheet_to_csv(XLSX.utils.aoa_to_sheet(sheet.aoa))
 }
 
 /**
@@ -1074,23 +923,8 @@ let _statSourcePromise = null
 let _statSourceAt = 0
 
 export async function getKcueStatSource(forceReload = false) {
-  const now = Date.now()
-  if (!forceReload && _statSourcePromise && now - _statSourceAt < 60000) return _statSourcePromise
-  _statSourceAt = now
-  _statSourcePromise = (async () => {
-    let v = (typeof localStorage !== 'undefined' && localStorage.getItem(KCUE_STAT_SOURCE_CACHE_KEY)) || 'sheet'
-    if (supabase) {
-      try {
-        const { data, error } = await supabase.from('config').select('value').eq('key', KCUE_STAT_SOURCE_CONFIG_KEY).maybeSingle()
-        if (!error) {
-          v = data?.value === 'supabase' ? 'supabase' : 'sheet'
-          try { localStorage.setItem(KCUE_STAT_SOURCE_CACHE_KEY, v) } catch (e) {}
-        }
-      } catch (e) {}
-    }
-    return v === 'supabase' ? 'supabase' : 'sheet'
-  })()
-  return _statSourcePromise
+  // 구글 시트 출처는 없앰 — 항상 Supabase
+  return 'supabase'
 }
 
 export async function saveKcueStatSource(source) {
@@ -1137,30 +971,28 @@ export async function fetchAndParseKcueYearData(sheetId, year, type = '수시', 
   const tabName = getKcueTabName(year, type)
   const { throwOnError = false } = options || {}
 
-  // Supabase 출처: 합불 입력이 반영된 통계 행 (실패 시 아래 시트 경로로 계속)
-  if (type === '수시' && (await getKcueStatSource()) === 'supabase') {
+  // 수시: 합불 입력이 반영된 Supabase 통계 행 (구글 시트는 더 이상 읽지 않음)
+  if (type === '수시') {
     try {
       const sb = await fetchKcueStatRowsFromSupabase(year)
-      if (sb) {
-        // '(… 현재)' 표시 = 합불 DB가 마지막으로 바뀐 시각 (없으면 통계 계산 시각), 한국 시간
-        const stamp = sb.resultsUpdatedAt || sb.builtAt
-        if (stamp) {
-          const formatted = formatSyncedAtKorean(stamp)
-          if (formatted) latestSheetSyncedAt.value = formatted
-        }
-        return parseKcueRows(null, null, sb.rows)
+      if (!sb) return []
+      // '(… 현재)' 표시 = 합불 DB가 마지막으로 바뀐 시각 (없으면 통계 계산 시각), 한국 시간
+      const stamp = sb.resultsUpdatedAt || sb.builtAt
+      if (stamp) {
+        const formatted = formatSyncedAtKorean(stamp)
+        if (formatted) latestSheetSyncedAt.value = formatted
       }
+      return parseKcueRows(null, null, sb.rows)
     } catch (e) {
-      console.warn(`[statApi] Supabase 통계 행 처리 실패 (${year}) → 시트 사용:`, e)
+      console.warn(`[statApi] Supabase 통계 행 처리 실패 (${year}):`, e)
+      if (throwOnError) throw e
+      return []
     }
   }
-  
-  // 실제 구글 스프레드시트에 존재하는 탭 목록 확인 (XLSX 목록이 확보된 경우에만 필터링)
-  const actualTabs = await getActualGoogleSheetTabs(sheetId)
-  if (actualTabs && actualTabs.length > 0 && !actualTabs.includes(tabName)) {
-    console.log(`[statApi] 구글 시트에 '${tabName}' 탭이 아직 등록되지 않았습니다. 빈 데이터를 반환합니다.`)
-    return []
-  }
+
+  // 정시 등: Supabase 에 올린 'YYYY정시' 자료
+  const actualTabs = await getActualGoogleSheetTabs()
+  if (!actualTabs.includes(tabName)) return []
 
   try {
     const csv = await fetchKcueSheetTabCsv(sheetId, tabName)
@@ -1174,183 +1006,6 @@ export async function fetchAndParseKcueYearData(sheetId, year, type = '수시', 
   }
 }
 
-/**
- * 구글 시트의 암호화 상태 확인 및 입력된 비밀번호 검증
- * @param {string} sheetId 
- * @param {string} password 
- * @returns {Promise<{ success: boolean, isEncrypted: boolean, message?: string }>}
- */
-const STAT_SAMPLE_CIPHER_KEY = 'pcm_stat_sample_cipher'
-const STAT_NOT_ENCRYPTED_FLAG = '__NOT_ENCRYPTED__'
-let memorySampleCipher = ''
-
-/**
- * 구글 시트의 암호문 샘플 1개를 초고속으로 획득 (캐시 우선 & gviz limit 3 초경량 쿼리)
- * - 암호화된 시트: 암호문 샘플 문자열(U2FsdGVkX1...) 반환
- * - 암호화되지 않은 시트: 빈 문자열('') 반환
- */
-export async function getStatSampleCipher(sheetId, forceReload = false) {
-  const cleanId = extractSheetId(sheetId) || DEFAULT_KCUE_SHEET_ID
-  if (!cleanId) return ''
-
-  if (!forceReload) {
-    if (memorySampleCipher) {
-      return memorySampleCipher === STAT_NOT_ENCRYPTED_FLAG ? '' : memorySampleCipher
-    }
-    const sess = sessionStorage.getItem(`${STAT_SAMPLE_CIPHER_KEY}_${cleanId}`) || 
-                 localStorage.getItem(`${STAT_SAMPLE_CIPHER_KEY}_${cleanId}`)
-    if (sess) {
-      if (sess === STAT_NOT_ENCRYPTED_FLAG) {
-        memorySampleCipher = STAT_NOT_ENCRYPTED_FLAG
-        return ''
-      }
-      if (typeof sess === 'string' && sess.startsWith('U2FsdGVkX1')) {
-        memorySampleCipher = sess
-        return sess
-      }
-      // 손상되거나 비정상적인 캐시([object Object] 등)는 자동 제거
-      try {
-        sessionStorage.removeItem(`${STAT_SAMPLE_CIPHER_KEY}_${cleanId}`)
-        localStorage.removeItem(`${STAT_SAMPLE_CIPHER_KEY}_${cleanId}`)
-        sessionStorage.removeItem(STAT_SAMPLE_CIPHER_KEY)
-        localStorage.removeItem(STAT_SAMPLE_CIPHER_KEY)
-      } catch (_) {}
-    }
-  }
-
-  // 초고속 GViz 쿼리 (단 3개 행만 요청: 5KB 미만, 0.2~0.5초 완료)
-  const candidateTabs = ['2027수시', '2026수시', '']
-  for (const tab of candidateTabs) {
-    try {
-      const tabParam = tab ? `&sheet=${encodeURIComponent(tab)}` : ''
-      const url = `https://docs.google.com/spreadsheets/d/${cleanId}/gviz/tq?tqx=out:csv${tabParam}&tq=limit%203&_t=${Date.now()}`
-      const res = await fetch(url)
-      if (!res.ok) continue
-      const csv = await res.text()
-      if (!csv || !csv.trim()) continue
-
-      const wb = XLSX.read(csv, { type: 'string' })
-      if (!wb.SheetNames || wb.SheetNames.length === 0) continue
-      const ws = wb.Sheets[wb.SheetNames[0]]
-      const rows = XLSX.utils.sheet_to_json(ws, { header: 1 })
-      if (!rows || rows.length < 2) continue
-
-      const rawHeaders = rows[0] || []
-      let encColIdx = rawHeaders.findIndex(h => String(h || '').trim() === 'encrypted_data')
-      if (encColIdx === -1) {
-        for (const cIdx of [0, 156, 104, 78]) {
-          if (rawHeaders.length > cIdx && String(rows[1]?.[cIdx] || '').trim().startsWith('U2FsdGVkX1')) {
-            encColIdx = cIdx
-            break
-          }
-        }
-        if (encColIdx === -1) {
-          if (rawHeaders.length >= 157) {
-            encColIdx = 156
-          } else if (rawHeaders.length >= 105) {
-            encColIdx = 104
-          }
-        }
-      }
-
-      let foundCipher = ''
-      if (encColIdx !== -1) {
-        for (let i = 1; i < rows.length; i++) {
-          const val = String(rows[i]?.[encColIdx] || '').trim()
-          if (val.startsWith('U2FsdGVkX1')) {
-            foundCipher = val
-            break
-          }
-        }
-      }
-
-      // 지정 열에 없을 경우 데이터 행 전체 열 fallback 탐색
-      if (!foundCipher) {
-        for (let i = 1; i < rows.length; i++) {
-          const r = rows[i] || []
-          for (let c = 0; c < r.length; c++) {
-            const val = String(r[c] || '').trim()
-            if (val.startsWith('U2FsdGVkX1')) {
-              foundCipher = val
-              break
-            }
-          }
-          if (foundCipher) break
-        }
-      }
-
-      if (foundCipher) {
-        memorySampleCipher = foundCipher
-        try {
-          sessionStorage.setItem(`${STAT_SAMPLE_CIPHER_KEY}_${cleanId}`, foundCipher)
-          localStorage.setItem(`${STAT_SAMPLE_CIPHER_KEY}_${cleanId}`, foundCipher)
-          sessionStorage.setItem(STAT_SAMPLE_CIPHER_KEY, foundCipher)
-          localStorage.setItem(STAT_SAMPLE_CIPHER_KEY, foundCipher)
-        } catch (_) {}
-        return foundCipher
-      }
-    } catch (e) {
-      // 다음 후보 탭 시도
-    }
-  }
-
-  // 암호화된 셀이 전혀 없는 시트인 경우 플래그 저장 후 빈 문자열 반환
-  memorySampleCipher = STAT_NOT_ENCRYPTED_FLAG
-  try {
-    sessionStorage.setItem(`${STAT_SAMPLE_CIPHER_KEY}_${cleanId}`, STAT_NOT_ENCRYPTED_FLAG)
-    localStorage.setItem(`${STAT_SAMPLE_CIPHER_KEY}_${cleanId}`, STAT_NOT_ENCRYPTED_FLAG)
-  } catch (_) {}
-
-  return ''
-}
-
-/**
- * 포털 진입 시 백그라운드에서 암호문 샘플을 조용히 사전 로드 (클릭 시 0초 즉시 판정)
- */
-export function preloadStatCipher(sheetId) {
-  setTimeout(() => {
-    getStatSampleCipher(sheetId).catch(() => {})
-  }, 50)
-}
-
-/**
- * 대교협 구글 시트의 복호화 암호 검증 (초고속 캐시 활용)
- * @param {string} sheetId 
- * @param {string} password 
- * @returns {Promise<{ success: boolean, isEncrypted: boolean, message?: string }>}
- */
-export async function verifyStatSheetPassword(sheetId, password) {
-  const cleanId = extractSheetId(sheetId) || DEFAULT_KCUE_SHEET_ID
-  try {
-    // 캐시 우선으로 0ms 만에 암호문 샘플 획득
-    const sampleCipher = await getStatSampleCipher(cleanId)
-
-    // 시트에 암호화된 내용이 전혀 없는 경우 (기존 일반 평문 시트)
-    if (!sampleCipher || typeof sampleCipher !== 'string' || !sampleCipher.trim() || !sampleCipher.startsWith('U2FsdGVkX1')) {
-      return { success: true, isEncrypted: false, message: '암호화되지 않은 시트입니다.' }
-    }
-
-    // 암호문이 있는 경우: 비밀번호 검증
-    if (!password || !password.trim()) {
-      return { success: false, isEncrypted: true, message: '비밀번호를 입력해야 합니다.' }
-    }
-
-    const decrypted = decryptAES(sampleCipher, password)
-    if (!decrypted) {
-      return { success: false, isEncrypted: true, message: '비밀번호가 올바르지 않습니다.' }
-    }
-
-    try {
-      JSON.parse(decrypted)
-      return { success: true, isEncrypted: true, message: '인증 성공' }
-    } catch (e) {
-      return { success: false, isEncrypted: true, message: '복호화 데이터가 손상되었습니다.' }
-    }
-  } catch (err) {
-    return { success: false, isEncrypted: false, message: err.message || '시트 확인 실패' }
-  }
-}
-
 let cachedBasicStats = null
 let cachedBasicStatsTime = 0
 
@@ -1360,9 +1015,7 @@ let cachedBasicStatsTime = 0
  * @param {boolean} forceReload 
  * @returns {Promise<Record<string, { academicYear: number, totalStudents: number|null, classCount: number|null }>>}
  */
-export async function fetchBasicSchoolStats(sheetId, forceReload = false) {
-  const cleanId = extractSheetId(sheetId) || DEFAULT_KCUE_SHEET_ID
-  if (!cleanId) return cachedBasicStats || {}
+export async function fetchBasicSchoolStats(sheetId = null, forceReload = false) {
   const now = Date.now()
   if (!forceReload && cachedBasicStats && (now - cachedBasicStatsTime < 300000)) {
     return cachedBasicStats
@@ -1385,72 +1038,9 @@ export async function fetchBasicSchoolStats(sheetId, forceReload = false) {
         cachedBasicStatsTime = now
         return cachedBasicStats
       }
-    } catch (e) { /* 아래 구글 시트로 */ }
+    } catch (e) { /* 없음 */ }
   }
-
-  // 2) (예전) 구글 시트 '기본통계' 탭
-  try {
-    const [csvText, b31Csv] = await Promise.all([
-      fetchKcueSheetTabCsv(cleanId, '기본통계'),
-      fetchKcueSheetTabCsv(cleanId, '기본통계', 'B31:B31').catch(() => '')
-    ])
-    if (!csvText || !csvText.trim()) return cachedBasicStats || {}
-
-    const wb = XLSX.read(csvText, { type: 'string' })
-    const sheet = wb.Sheets[wb.SheetNames[0]]
-
-    // '기본통계' 시트 B31 셀에 기록된 최종 배포 시각(KST) 읽기 (GViz range=B31:B31 우선, fallback으로 sheet['B31'])
-    const rawB31 = b31Csv
-      ? String(b31Csv).trim().replace(/^["']+|["']+$/g, '').trim()
-      : (sheet && sheet['B31'] ? (sheet['B31'].w || sheet['B31'].v) : '')
-    if (rawB31) {
-      const cleanB31 = String(rawB31).replace(/^synced_at:/i, '').trim()
-      const formatted = formatSyncedAtKorean(cleanB31)
-      if (formatted) {
-        latestSheetSyncedAt.value = formatted
-      }
-    }
-
-    const rows = XLSX.utils.sheet_to_json(sheet, { header: 1 })
-
-    let yearRow = null
-    let studentCountRow = null
-    let classCountRow = null
-
-    for (const r of rows) {
-      if (!r || r.length === 0) continue
-      const title = String(r[0] || '').replace(/\s+/g, '')
-      if (title.includes('대입학년도')) yearRow = r
-      else if (title.includes('학생수')) studentCountRow = r
-      else if (title.includes('학급수')) classCountRow = r
-    }
-
-    const byYear = {}
-    if (yearRow) {
-      for (let c = 1; c < yearRow.length; c++) {
-        const y = String(yearRow[c] || '').trim()
-        if (!y) continue
-        const totalStudents = studentCountRow && studentCountRow[c] != null && !isNaN(studentCountRow[c])
-          ? Number(studentCountRow[c])
-          : null
-        const classCount = classCountRow && classCountRow[c] != null && !isNaN(classCountRow[c])
-          ? Number(classCountRow[c])
-          : null
-        byYear[y] = {
-          academicYear: Number(y),
-          totalStudents,
-          classCount
-        }
-      }
-    }
-
-    cachedBasicStats = byYear
-    cachedBasicStatsTime = now
-    return cachedBasicStats
-  } catch (err) {
-    console.warn('[statApi] Failed to fetch basic school stats:', err)
-    return cachedBasicStats || {}
-  }
+  return cachedBasicStats || {}
 }
 
 /**
@@ -1591,8 +1181,8 @@ export function smartMergeMockExamRecords(resultRecords = [], tentativeRecords =
 const mockDataMemoryCache = new Map()
 
 export async function fetchAndParseKcueMockData(sheetId = null, tabName = null, customPassword = null, forceReload = false, targetYear = null) {
-  const cleanId = sheetId ? extractSheetId(sheetId) : await getKcueSheetId()
-  if (!cleanId) throw new Error('구글 시트 ID가 설정되지 않았습니다.')
+  // 자료는 Supabase 에서 읽음. cleanId 는 캐시 열쇠 구분용으로만 남김
+  const cleanId = 'supabase'
 
   const yearTag = targetYear ? String(targetYear) : 'all'
   const cacheKey = `${cleanId}_${tabName || yearTag}`
@@ -1681,7 +1271,6 @@ export async function fetchAndParseKcueMockData(sheetId = null, tabName = null, 
 }
 
 async function parseSingleMockTab(cleanId, targetTab, customPassword = null) {
-  if (!cleanId) throw new Error('구글 시트 ID가 설정되지 않았습니다.')
   if (!targetTab) return []
 
   const password = customPassword || getStatSessionPassword()
@@ -2351,26 +1940,19 @@ const csatMinScoreCache = new Map()
  * @returns {Promise<Array<object>>} 9개 컬럼 정규화 레코드 배열
  */
 export async function fetchCsatMinScoreTable(sheetId = null, year = '2027', forceRefresh = false) {
-  const targetSheetId = sheetId ? extractSheetId(sheetId) : await getKcueSheetId()
-  const cacheKey = `${targetSheetId}_${year}`
+  const cacheKey = `supabase_${year}`
 
   if (!forceRefresh && csatMinScoreCache.has(cacheKey)) {
     return csatMinScoreCache.get(cacheKey)
   }
 
   const tabName = `${year}수능최저`
-  const gvizUrl = buildSheetTabGvizUrl(targetSheetId, tabName)
 
   try {
-    const res = await fetch(gvizUrl)
-    if (!res.ok) {
-      console.warn(`[fetchCsatMinScoreTable] '${tabName}' 탭 로드 실패: HTTP ${res.status}`)
-      return []
-    }
-
-    const text = await res.text()
-    if (!text || text.includes('google-signin') || text.includes('accounts.google.com')) {
-      console.warn(`[fetchCsatMinScoreTable] 구글 로그인 필요 또는 시트 권한 부족`)
+    // Supabase 에 올린 'YYYY수능최저' 자료
+    const text = await fetchKcueSheetTabCsv(null, tabName)
+    if (!text) {
+      console.warn(`[fetchCsatMinScoreTable] '${tabName}' 자료가 없습니다`)
       return []
     }
 
@@ -3062,25 +2644,19 @@ const csatPassRateCache = new Map()
  * (시트 데이터가 있을 경우 우선 적용하며, 기본 벤치마크와 융합 반환)
  */
 export async function fetchCsatPassRateTable(sheetId = null, forceRefresh = false) {
-  const targetSheetId = sheetId ? extractSheetId(sheetId) : await getKcueSheetId()
-  const cacheKey = `csat_pass_rate_${targetSheetId}`
+  const cacheKey = 'csat_pass_rate_supabase'
 
   if (!forceRefresh && csatPassRateCache.has(cacheKey)) {
     return csatPassRateCache.get(cacheKey)
   }
 
   const tabName = '수능최저충족률'
-  const gvizUrl = buildSheetTabGvizUrl(targetSheetId, tabName)
 
   try {
-    const res = await fetch(gvizUrl)
-    if (!res.ok) {
-      console.log(`[fetchCsatPassRateTable] '${tabName}' 탭 원격 로드 불가 -> 기본 벤치마크 데이터 활용`)
-      return DEFAULT_CSAT_PASS_RATE_BENCHMARK
-    }
-
-    const text = await res.text()
-    if (!text || text.includes('google-signin') || text.includes('accounts.google.com')) {
+    // Supabase 에 올린 '수능최저충족률' 자료 (없으면 기본 벤치마크)
+    const text = await fetchKcueSheetTabCsv(null, tabName)
+    if (!text) {
+      console.log(`[fetchCsatPassRateTable] '${tabName}' 자료 없음 -> 기본 벤치마크 데이터 활용`)
       return DEFAULT_CSAT_PASS_RATE_BENCHMARK
     }
 

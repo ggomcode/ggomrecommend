@@ -12,19 +12,10 @@
     <!-- 직관적인 안내 가이드 카드 (고정 영역) -->
     <div class="shrink-0 mb-3 p-3 rounded-2xl flex items-center justify-between gap-4" style="background: #eff6ff; border: 1px solid #bfdbfe;">
       <div>
-        <h2 class="text-sm font-bold" style="color: #1e3a8a; margin: 0;">대학별 추천전형 요강 구글 스프레드시트 동기화</h2>
+        <h2 class="text-sm font-bold" style="color: #1e3a8a; margin: 0;">대학별 추천전형 요강</h2>
         <p class="text-xs mt-0.5" style="color: #2563eb; margin: 2px 0 0;">
-          구글 스프레드시트를 동기화하시면 지역, 대학명, 전형구분, 전형명, 인원제한, 졸업년도조건, 수능최저학력기준, 본교지원가능여부, 사전마감여부 9개 핵심 전형 정보가 자동으로 연동됩니다.
+          요강 자료는 <strong>[관리자 설정] → 1) 학교장 추천자 선발 전형</strong>에서 xlsx 파일로 올립니다 (대입학년도별 저장, 기존 자료 내려받기 → 고쳐서 다시 올리기).
         </p>
-      </div>
-      <div class="flex items-center gap-2 shrink-0">
-        <button
-          @click="handleSyncGoogleSheet"
-          :disabled="syncing"
-          class="text-xs font-bold px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl cursor-pointer shadow-sm border-none flex items-center gap-1.5 disabled:opacity-50"
-        >
-          <span>🔄 {{ syncing ? '동기화 진행 중…' : '추천 전형 동기화' }}</span>
-        </button>
       </div>
     </div>
 
@@ -54,15 +45,6 @@
         >
           📥 현재 데이터 백업 (엑셀)
         </button>
-        <button
-          v-if="regionalRecs.length > 0"
-          class="text-base font-medium rounded-lg"
-          style="padding: 7px 16px; border: 1px solid #fca5a5; background: #fef2f2; color: #dc2626; cursor: pointer;"
-          :disabled="saving"
-          @click="clearRegionalRecs"
-        >
-          🗑️ 데이터 전체 삭제
-        </button>
       </div>
     </div>
 
@@ -86,7 +68,7 @@
             </div>
             <h3 class="text-lg font-bold mb-1" style="color: #1e293b; margin: 0 0 6px;">등록된 학교장추천전형 정보가 없습니다</h3>
             <p class="text-xs mb-0" style="color: #64748b; line-height: 1.6;">
-              상단 파란색 <strong>[추천 전형 동기화]</strong> 버튼으로 구글 스프레드시트를 동기화해 주세요.
+              <strong>[관리자 설정] → 1) 학교장 추천자 선발 전형</strong>에서 xlsx 파일을 올려 주세요.
             </p>
           </div>
         </div>
@@ -297,10 +279,9 @@ import {
   getQuotaStats, exportQuotaStats, getTrackRecommendedList,
   downloadUnivSettingsTemplate, exportUnivSettings, previewUnivSettings, importUnivSettings,
   blobErrMsg,
-  getRegionalRecommendations, exportRegionalRecommendations, deleteRegionalRecommendations, importRegionalRecommendations, syncRegionalToUniversities,
+  getRegionalRecommendations, exportRegionalRecommendations, importRegionalRecommendations, syncRegionalToUniversities,
   updateRegionalRecommendation, deleteSingleRegionalRecommendation,
   getDisclosureCount,
-  syncPrincipalUnivsFromGoogleSheet,
 } from '../../api/admin.js'
 import { getTrackCategory, getRecruitQuota } from '../../utils/admissionTrackRules.js'
 import HelpBox from '../common/HelpBox.vue'
@@ -358,47 +339,8 @@ const univs           = ref([])
 const tracks          = ref([])
 const error           = ref('')
 const saving          = ref(false)
-const syncing         = ref(false)
 const downloading     = ref(false)
 const disclosureCount = ref(null)  // 정보공시 재학생 수 (% 인원제한 환산용)
-
-async function handleSyncGoogleSheet() {
-  syncing.value = true
-  try {
-    let sheetId = ''
-    if (supabase) {
-      const { data } = await supabase
-        .from('config')
-        .select('value')
-        .eq('key', 'google_sheet_principal_id')
-        .maybeSingle()
-      if (data && data.value) sheetId = data.value.trim()
-    }
-
-    if (!sheetId) {
-      await dialog.alert({
-        title: '구글 스프레드시트 ID 필요',
-        message: '학교장 추천전형 구글 스프레드시트 ID가 설정되어 있지 않습니다.\n\n[관리자 설정] 탭에서 "1) 학교장 추천자 선발 전형 구글 시트 ID"를 먼저 저장해 주세요.'
-      })
-      return
-    }
-
-    const res = await syncPrincipalUnivsFromGoogleSheet(sheetId)
-    await dialog.alert({
-      title: '추천 전형 구글 시트 동기화 완료',
-      message: `총 ${res.count}건의 대학별 추천전형 요강 데이터가 DB에 연동되었습니다.`
-    })
-    await Promise.all([loadRegionalRecs(), loadUnivs(), loadQuotaStats()])
-  } catch (err) {
-    console.error('Failed to sync google sheet:', err)
-    await dialog.alert({
-      title: '동기화 실패',
-      message: err.message || '구글 스프레드시트 연동 중 오류가 발생했습니다.'
-    })
-  } finally {
-    syncing.value = false
-  }
-}
 
 /**
  * quota_limit 값을 표시용 문자열로 변환합니다.
@@ -883,24 +825,6 @@ async function doSyncRegionalToUnivs() {
 }
 
 
-async function clearRegionalRecs() {
-  if (!(await dialog.confirm({
-    title: '전형 정보 전체 삭제',
-    message: '등록된 학교장추천전형 엑셀 정보 및 대학 설정, 결과 보고서 데이터를 모두 초기화하시겠습니까?',
-    confirmText: '전체 삭제',
-    level: 'danger',
-  }))) return
-  saving.value = true
-  try {
-    await deleteRegionalRecommendations()
-    await loadRegionalRecs()
-    await loadUnivs()  // universities 테이블도 초기화됐으므로 대학 설정 목록 갱신
-  } catch (e) {
-    error.value = e.message || '삭제 중 오류가 발생했습니다.'
-  } finally {
-    saving.value = false
-  }
-}
 
 // ── 1단계 요강 정보 수동 수정 모달 ──────────────────────────────
 const editRegionalModal = ref({

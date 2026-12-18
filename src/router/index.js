@@ -3,14 +3,13 @@ import { useAuthStore } from '../stores/auth'
 import { checkRuralSystemOpenStatus } from '../api/ruralApi.js'
 import { checkExamIntentSystemEnabled } from '../api/examIntentApi.js'
 import { checkJuniorCollegeSystemEnabled } from '../api/juniorCollegeApi.js'
-import { isKcueStatSystemEnabled, setStatSessionPassword } from '../api/statApi.js'
+import { isKcueStatSystemEnabled } from '../api/statApi.js'
 import { 
   isModuleSecretAccessEnabled, 
   getModuleIdByPath, 
   MODULE_ROUTE_MAP,
   verifySecretAccessToken,
   CODE_TO_MODULE_MAP,
-  fetchSealedStatSheetPassword,
   fetchSuiteModules
 } from '../api/suiteModulesApi.js'
 
@@ -195,13 +194,7 @@ router.beforeEach(async to => {
       return true
     }
 
-    // 3) 검증 통과: 시크릿 토큰 또는 봉인 설정에 저장된 시트 복호화 키 자동 적용 + 게스트 세션 승인 및 1일 한정 티켓 등록
-    if (verifyResult.statPassword) {
-      setStatSessionPassword(verifyResult.statPassword)
-    } else if (verifiedModuleId === 'stat' || verifiedModuleId === 'stat_simple') {
-      const sealedPw = await fetchSealedStatSheetPassword()
-      if (sealedPw) setStatSessionPassword(sealedPw)
-    }
+    // 3) 검증 통과: 게스트 세션 승인 및 1일 한정 티켓 등록 (대교협 자료 권한은 서버의 게스트 링크 토큰으로 판단)
     if (!auth.isAdmin && !auth.isTeacher) {
       auth.loginAsGuest(verifiedModuleId, { ...verifyResult, token })
     }
@@ -271,6 +264,11 @@ router.beforeEach(async to => {
   if (to.path === '/stat' || to.path === '/stat-simple') {
     const isEnabled = await isKcueStatSystemEnabled()
     if (!isEnabled) return '/select-system'
+    // 관리자 대문 설정에서 대입 통계가 꺼져 있으면 차단 (게스트는 위 Secret 통로 확인으로 판단)
+    if (!auth.isGuest) {
+      const statMod = (await fetchSuiteModules()).find(m => m.id === 'stat')
+      if (statMod && (statMod.isEnabled === false || statMod.isEnabled === 'false')) return '/select-system'
+    }
   }
 
   if (to.path === '/rural') {

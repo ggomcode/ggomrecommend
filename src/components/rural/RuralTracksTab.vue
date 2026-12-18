@@ -12,17 +12,9 @@
         </p>
       </div>
 
-      <div v-if="auth.isAdmin || auth.isTeacher" class="flex items-center gap-2">
-        <button
-          v-if="auth.isAdmin"
-          @click="handleSyncRuralGoogleSheet"
-          :disabled="syncing"
-          class="flex items-center gap-1.5 px-4 py-2 text-sm font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg shadow-xs transition-colors cursor-pointer border-none disabled:opacity-50"
-        >
-          <RefreshCw :class="{ 'animate-spin': syncing }" class="w-4 h-4" />
-          {{ syncing ? '동기화 중…' : AY + ' 농어촌 전형 동기화' }}
-        </button>
-      </div>
+      <p v-if="auth.isAdmin" class="text-xs text-slate-500 m-0">
+        모집요강은 <strong>[관리자 설정] → 2) 농어촌 및 기회균형 전형</strong>에서 xlsx 파일로 올립니다.
+      </p>
     </div>
 
     <!-- 검색 및 필터 바 -->
@@ -113,7 +105,7 @@
           <tbody class="divide-y divide-slate-200">
             <tr v-if="filteredTracks.length === 0">
               <td colspan="10" class="py-12 text-center text-slate-400">
-                등록된 전형 모집요강 데이터가 없습니다. (상단 '{{ AY }} 농어촌 전형 동기화' 버튼을 눌러주세요)
+                등록된 전형 모집요강 데이터가 없습니다. ([관리자 설정] → 2) 농어촌 및 기회균형 전형에서 xlsx 파일을 올려 주세요)
               </td>
             </tr>
             <tr
@@ -192,15 +184,12 @@
 import { getCurrentAcademicYear } from '../../utils/academicYear.js'
 const AY = getCurrentAcademicYear() // 대입 학년도 (한국시간 3월 1일 자동 전환)
 import { ref, computed, onMounted } from 'vue';
-import { BookOpen, RefreshCw, Search } from 'lucide-vue-next';
+import { BookOpen, Search } from 'lucide-vue-next';
 import { useAuthStore } from '../../stores/auth';
-import { getRuralTracks, syncRuralTracksFromGoogleSheet, sortRuralTracks, getRuralDefaultTerm } from '../../api/ruralApi';
-import { supabase } from '../../utils/supabaseClient';
-import { dialog } from '../common/dialog';
+import { getRuralTracks, sortRuralTracks, getRuralDefaultTerm } from '../../api/ruralApi';
 
 const auth = useAuthStore();
 const loading = ref(false);
-const syncing = ref(false);
 
 const tracksList = ref([]);
 const filterTerm = ref('all');
@@ -225,43 +214,6 @@ async function loadTracks() {
   }
 }
 
-async function handleSyncRuralGoogleSheet() {
-  syncing.value = true;
-  try {
-    let sheetId = '';
-    if (supabase) {
-      const { data } = await supabase
-        .from('config')
-        .select('value')
-        .eq('key', 'google_sheet_rural_id')
-        .maybeSingle();
-      if (data && data.value) sheetId = data.value.trim();
-    }
-
-    if (!sheetId) {
-      await dialog.alert({
-        title: '구글 스프레드시트 ID 필요',
-        message: '농어촌 및 기회균형 전형 구글 스프레드시트 ID가 설정되어 있지 않습니다.\n\n[관리자 설정] 탭에서 "2) 농어촌 및 기회균형 전형 구글 시트 ID"를 먼저 저장해 주세요.'
-      });
-      return;
-    }
-
-    const inserted = await syncRuralTracksFromGoogleSheet(sheetId);
-    await dialog.alert({
-      title: '농어촌 전형 구글 시트 동기화 완료',
-      message: `${AY}학년도 농어촌 및 기회균형 전형 총 ${inserted.length}개 전형 데이터가 DB에 연동되었습니다.`
-    });
-    await loadTracks();
-  } catch (err) {
-    console.error('Failed to sync rural google sheet:', err);
-    await dialog.alert({
-      title: '동기화 실패',
-      message: err.message || '농어촌 전형 구글 시트 동기화 중 오류가 발생했습니다.'
-    });
-  } finally {
-    syncing.value = false;
-  }
-}
 
 const filteredTracks = computed(() => {
   const filtered = tracksList.value.filter(t => {
