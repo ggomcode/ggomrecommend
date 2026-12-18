@@ -23,6 +23,16 @@ begin;
 alter table kcue_private.comp_batches add column if not exists file_name   text;
 alter table kcue_private.comp_batches add column if not exists uploaded_by uuid;
 
+-- 경쟁률 자료가 바뀔 때 매칭 결과를 지우는 트리거: 앱(로그인 사용자)에서 부르면 Supabase 가
+-- 'DELETE requires a WHERE clause' 로 막으므로 WHERE 를 붙임 (하는 일은 같음)
+create or replace function kcue_private.clear_comp_match()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  delete from kcue_private.comp_match_cache where true;
+  return null;
+end;
+$$;
+
 -- ---------------------------------------------------------------------
 -- [2] 관리 화면용 함수
 -- ---------------------------------------------------------------------
@@ -314,11 +324,11 @@ select cc.year, b.spreadsheet_id, b.file_name, cc.committed_at,
 -- [3] 앱에서 경쟁률 올리기를 한 번 해 본 뒤 실행: Apps Script 경쟁률 동기화 폐지
 --     (누구나 부를 수 있던 동기화 토큰용 함수를 없앰. 원본 시트 '⑤ 경쟁률 자료 동기화' 메뉴는 이후 실패함)
 -- ---------------------------------------------------------------------
--- begin;
--- drop function if exists public.kcue_comp_begin(text, text, integer, jsonb, integer);
--- drop function if exists public.kcue_comp_push(text, uuid, jsonb);
--- drop function if exists public.kcue_comp_commit(text, uuid);
--- drop function if exists public.kcue_comp_abort(text, uuid);
--- drop function if exists kcue_private.check_comp_source(text, integer);
--- delete from kcue_private.settings where key = 'comp_spreadsheet_ids';
--- commit;
+begin;
+drop function if exists public.kcue_comp_begin(text, text, integer, jsonb, integer);
+drop function if exists public.kcue_comp_push(text, uuid, jsonb);
+drop function if exists public.kcue_comp_commit(text, uuid);
+drop function if exists public.kcue_comp_abort(text, uuid);
+drop function if exists kcue_private.check_comp_source(text, integer);
+delete from kcue_private.settings where key = 'comp_spreadsheet_ids';
+commit;

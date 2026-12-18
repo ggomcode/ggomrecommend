@@ -8,37 +8,43 @@
       </p>
     </div>
 
-    <!-- 등록된 수시 시트 -->
-    <div v-if="sheets.length" class="text-[11px] space-y-1">
-      <div v-for="s in sheets" :key="s.sheet_name" class="flex flex-wrap items-center gap-2 px-2 py-1 rounded-lg bg-slate-50 dark:bg-slate-800">
-        <span class="font-bold text-slate-800 dark:text-slate-100">{{ s.year }}학년도</span>
-        <span class="text-slate-500">{{ s.rows }}행</span>
-        <span class="px-1.5 py-0.5 rounded font-bold" :class="s.source === 'xlsx' ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-600'">
-          {{ s.source === 'xlsx' ? 'xlsx 업로드' : '구글시트 동기화' }}
+    <!-- 학년도 고르기 + 그 학년도 자료 + 파일 선택 -->
+    <div class="p-2 rounded-lg border border-slate-200 dark:border-slate-700 text-xs">
+      <div class="flex flex-wrap items-center gap-x-2 gap-y-1.5">
+        <label class="font-bold text-slate-600">학년도
+          <select v-model="year" :disabled="busy || !!preview" class="ml-1 px-2 py-1.5 rounded-lg border border-slate-300 dark:bg-slate-800 font-bold">
+            <option v-for="y in yearOptions" :key="y" :value="y">{{ y }}학년도{{ sheetOf(y) ? '' : ' (없음)' }}</option>
+          </select>
+        </label>
+        <template v-if="cur">
+          <span class="text-slate-500">{{ cur.rows }}행</span>
+          <span class="px-1.5 py-0.5 rounded font-bold" :class="cur.source === 'xlsx' ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-600'">
+            {{ cur.source === 'xlsx' ? 'xlsx 업로드' : '구글시트 동기화' }}
+          </span>
+          <span v-if="cur.as_of" class="text-slate-500">파일 기준 {{ fmt(cur.as_of) }}</span>
+        </template>
+        <span v-else class="text-slate-400">아직 없음</span>
+        <span class="ml-auto flex flex-wrap items-center gap-1">
+          <label class="px-2 py-1 rounded bg-slate-900 text-white font-bold cursor-pointer hover:bg-slate-700" :class="busy || preview ? 'opacity-40 pointer-events-none' : ''">
+            파일 선택
+            <input type="file" accept=".xlsx,.xls" class="hidden" @change="onFile" :disabled="busy || !!preview" />
+          </label>
+          <button v-if="cur?.source === 'xlsx'" type="button" :disabled="busy" @click="rollback(year)" class="px-2 py-1 font-bold text-slate-400 underline hover:text-rose-600">직전 업로드로 되돌리기</button>
         </span>
-        <span v-if="s.as_of" class="text-slate-500">파일 기준 {{ fmt(s.as_of) }}</span>
-        <button v-if="s.source === 'xlsx'" type="button" @click="rollback(s.year)" class="ml-auto text-slate-400 underline hover:text-rose-600">직전 업로드로 되돌리기</button>
       </div>
+      <p v-if="file" class="m-0 mt-1 text-[11px] text-slate-600 dark:text-slate-300 truncate">선택한 파일: {{ file.name }}</p>
     </div>
 
     <!-- 업로드 뒤 지원 건과 떨어진 앱 입력 점검 (가장 최근 학년도) -->
     <KcueOrphanPanel ref="orphanPanel" :year="orphanYear" />
 
-    <!-- 1. 파일 선택 -->
-    <div class="flex flex-wrap items-end gap-2">
-      <label class="px-3 py-2 rounded-lg bg-slate-900 text-white text-xs font-bold cursor-pointer hover:bg-slate-700">
-        파일 선택
-        <input type="file" accept=".xlsx,.xls" class="hidden" @change="onFile" :disabled="busy" />
-      </label>
-      <span v-if="file" class="text-[11px] text-slate-600 dark:text-slate-300 truncate max-w-65">{{ file.name }}</span>
-    </div>
-
     <div v-if="parsed" class="space-y-2 text-xs">
+      <p v-if="yearNote" class="m-0 text-[11px] font-bold text-indigo-700">{{ yearNote }}</p>
       <div class="grid grid-cols-2 gap-2">
-        <label class="space-y-0.5">
+        <div class="space-y-0.5">
           <span class="text-[11px] font-bold text-slate-500">대입 학년도</span>
-          <input v-model="year" type="text" maxlength="4" class="w-full px-2 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 dark:bg-slate-800 font-mono" />
-        </label>
+          <p class="m-0 px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-bold">{{ year }}학년도 <span class="font-normal text-slate-500">(위 드롭다운에서 바꿈)</span></p>
+        </div>
         <label class="space-y-0.5">
           <span class="text-[11px] font-bold text-slate-500">파일 기준 시각 (다운로드한 때)</span>
           <input v-model="asOf" type="datetime-local" step="1" @input="asOfFromFile = false"
@@ -166,11 +172,14 @@ import {
   commitUpload, cancelUpload, rollbackUpload, rebuildNow
 } from '../../api/kcueSheetUploadApi'
 import KcueOrphanPanel from './KcueOrphanPanel.vue'
+import { getCurrentAcademicYear } from '../../utils/academicYear.js'
 
+const curYear = String(getCurrentAcademicYear())
 const sheets = ref([])
 const file = ref(null)
 const parsed = ref(null)
-const year = ref('')
+const year = ref(curYear)   // 드롭다운에서 고른 학년도 = 올릴 학년도
+const yearNote = ref('')
 const asOf = ref('')
 const asOfFromFile = ref(false)   // 파일 안의 생성 시각을 그대로 쓰는 중인지
 const preview = ref(null)
@@ -184,6 +193,15 @@ const msg = ref('')
 const msgErr = ref(false)
 
 const yearOk = computed(() => /^\d{4}$/.test(year.value))
+// 학년도 고르기: 내년도 ~ 5년 전 (+ 이미 있는 학년도, 파일 이름의 학년도)
+const yearOptions = computed(() => {
+  const set = new Set(Array.from({ length: 7 }, (_, i) => String(Number(curYear) + 1 - i)))
+  sheets.value.forEach(s => set.add(String(s.year)))
+  if (yearOk.value) set.add(String(year.value))
+  return [...set].sort((a, b) => Number(b) - Number(a))
+})
+const sheetOf = (y) => sheets.value.find(s => String(s.year) === String(y)) || null
+const cur = computed(() => sheetOf(year.value))
 // 연결 끊긴 앱 입력 점검: xlsx 로 올린 학년도 중 가장 최근
 const orphanPanel = ref(null)
 const orphanYear = computed(() => sheets.value.filter(s => s.source === 'xlsx').map(s => String(s.year)).sort().pop() || '')
@@ -219,12 +237,18 @@ async function onFile(ev) {
     busy.value = true
     parsed.value = await parseSusiXlsx(f)
     const g = guessFromFileName(f.name)
-    year.value = g.year
+    // 파일 이름에 학년도가 있으면 드롭다운을 그 학년도로 맞춤
+    yearNote.value = ''
+    if (g.year && String(g.year) !== String(year.value)) {
+      yearNote.value = `파일 이름의 학년도에 맞춰 ${g.year}학년도로 바꿨습니다. 다르면 위 드롭다운에서 고르세요.`
+      year.value = String(g.year)
+    } else if (!g.year) {
+      yearNote.value = `파일 이름에 학년도가 없어 드롭다운에서 고른 ${year.value}학년도로 올립니다. 맞는지 확인하세요.`
+    }
     // 기준 시각 = 파일 안의 생성 시각. 없으면 비워 두고 직접 입력하게 함 (파일명 날짜로 임의 시각을 채우지 않음)
     asOf.value = toLocalInput(parsed.value.createdAt)
     asOfFromFile.value = !!asOf.value
-    const need = [!g.year && '학년도', !asOf.value && '파일 기준 시각(내려받은 시각)'].filter(Boolean)
-    if (need.length) say(`${need.join('와 ')}을(를) 직접 입력하세요.`, true)
+    if (!asOf.value) say('파일 기준 시각(내려받은 시각)을 직접 입력하세요.', true)
   } catch (e) {
     say(e.message, true)
   } finally {
