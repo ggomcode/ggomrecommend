@@ -29,9 +29,26 @@ function getRollbookSecretToken() {
  * ─────────────────────────────────────────────────────────────────────────────
  */
 
+/**
+ * 학교별(ggom/pogok) 값은 코드에 두지 않고 각 학교 Supabase 의 config 테이블에서 읽습니다.
+ *  - google_sheet_rollbook_id            : 출석부 구글 스프레드시트 ID
+ *  - google_sheet_rollbook_gas_url       : 출석부 시트에 바인딩된 GAS 웹앱 URL
+ *  - rollbook_drive_folder_id            : 결석계 PDF 저장 폴더
+ *  - rollbook_drive_parent_folder_id     : 학부모 서명 이미지 폴더
+ *  - rollbook_drive_student_folder_id    : 학생 서명 이미지 폴더
+ * 시트를 '사본 만들기'로 복제하면 탭 GID 가 그대로 유지되므로 GIDS 는 공통으로 둡니다.
+ */
+export const ROLLBOOK_CONFIG_KEYS = {
+  SHEET_ID: 'google_sheet_rollbook_id',
+  GAS_URL: 'google_sheet_rollbook_gas_url',
+  FOLDER_ID: 'rollbook_drive_folder_id',
+  PARENT_FOLDER_ID: 'rollbook_drive_parent_folder_id',
+  STUDENT_FOLDER_ID: 'rollbook_drive_student_folder_id'
+};
+
 export const ROLLBOOK_CONFIG = {
-  // 1. 구글 스프레드시트 ID (단 하나만 필요)
-  SHEET_ID: '1-Ki9X_EKw5xEq-Pc-ba-PBU6VWhvdBun-1bkUjTTH0Q',
+  // 1. 구글 스프레드시트 ID — loadSchoolConfig() 가 config 에서 채움
+  SHEET_ID: '',
 
   // 2. 스프레드시트 각 탭 GID 및 시트명 (gviz로 0초 만에 실시간 조회)
   GIDS: {
@@ -42,11 +59,11 @@ export const ROLLBOOK_CONFIG = {
     RECORDS_NAME: '출결기록'   // 실시간 출결 오버라이드 기록 시트명
   },
 
-  // 3. 구글 드라이브 폴더 ID (필요 시 지정)
+  // 3. 구글 드라이브 폴더 ID — loadSchoolConfig() 가 config 에서 채움
   DRIVE_FOLDERS: {
-    FOLDER_ID: '11gsPw9c_6SYtu4z-6sFFyJ6ZFXW0lvxq',          // 결석계 PDF 저장 폴더
-    PARENT_FOLDER_ID: '1SkhLY-CuzamZNTXkHwHKZ0d_ijWu2_n-',   // 학부모 서명 이미지 저장 폴더
-    STUDENT_FOLDER_ID: '1WDh936rDpZZKOva1zPLA7gza5nTWNDXe',  // 학생 서명 이미지 저장 폴더
+    FOLDER_ID: '',          // 결석계 PDF 저장 폴더
+    PARENT_FOLDER_ID: '',   // 학부모 서명 이미지 저장 폴더
+    STUDENT_FOLDER_ID: '',  // 학생 서명 이미지 저장 폴더
     TARGET_ROW: ''
   },
 
@@ -94,6 +111,45 @@ export const SheetAPI = {
   },
   getHolidaysSheetUrl() {
     return `https://docs.google.com/spreadsheets/d/${this.sheetId}/edit?gid=${this.gidHolidays}#gid=${this.gidHolidays}`;
+  },
+
+  /**
+   * 이 학교 Supabase config 에서 시트 ID·GAS URL·드라이브 폴더를 읽어 적용.
+   * 출석부 앱 init() 전에 한 번 호출합니다. 반환: 시트 ID 설정 여부
+   */
+  async loadSchoolConfig() {
+    if (!supabase) return !!this.sheetId;
+    const K = ROLLBOOK_CONFIG_KEYS;
+    try {
+      const { data, error } = await supabase
+        .from('config')
+        .select('key, value')
+        .in('key', Object.values(K));
+      if (error) throw error;
+      const map = {};
+      (data || []).forEach(r => { map[r.key] = String(r.value || '').trim(); });
+
+      const rawId = map[K.SHEET_ID] || '';
+      const idMatch = rawId.match(/\/d\/([a-zA-Z0-9-_]+)/);
+      const sheetId = idMatch ? idMatch[1] : rawId;
+      ROLLBOOK_CONFIG.SHEET_ID = sheetId;
+      this.sheetId = sheetId;
+
+      ROLLBOOK_CONFIG.DRIVE_FOLDERS.FOLDER_ID = map[K.FOLDER_ID] || '';
+      ROLLBOOK_CONFIG.DRIVE_FOLDERS.PARENT_FOLDER_ID = map[K.PARENT_FOLDER_ID] || '';
+      ROLLBOOK_CONFIG.DRIVE_FOLDERS.STUDENT_FOLDER_ID = map[K.STUDENT_FOLDER_ID] || '';
+
+      // DB 값을 우선 (다른 학교·이전 설정이 브라우저에 남아 있어도 덮어씀)
+      if (map[K.GAS_URL]) {
+        this.setGasUrl(map[K.GAS_URL]);
+      }
+    } catch (e) {
+      console.warn('출석부 학교 설정(config) 조회 실패:', e);
+    }
+    if (!this.sheetId) {
+      console.warn('출석부 구글 시트 ID가 설정되지 않았습니다. 관리자 설정 > 5) 학년 출석관리 시트 ID를 등록하세요.');
+    }
+    return !!this.sheetId;
   },
 
   getGasUrl() {

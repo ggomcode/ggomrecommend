@@ -683,6 +683,34 @@
               </div>
             </div>
 
+            <!-- 결석계 PDF·서명 이미지 저장용 구글 드라이브 폴더 (학교별) -->
+            <div class="pt-2 border-t border-slate-200/60 dark:border-slate-800 space-y-1.5">
+              <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-1 mb-1">
+                <span class="text-[11px] font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1">
+                  <span>📁</span>
+                  <span>결석계·서명 저장 구글 드라이브 폴더 ID</span>
+                </span>
+                <span class="text-[10px] text-slate-400">폴더 ID 또는 폴더 주소를 붙여넣으세요 (GAS 실행 계정이 쓰기 가능한 폴더)</span>
+              </div>
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <input v-model="rollbookDriveFolders.folder" type="text" placeholder="결석계 PDF 폴더"
+                  class="text-xs font-mono bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg p-2 focus:outline-none focus:ring-2 focus:ring-indigo-400 text-slate-800 dark:text-white" />
+                <input v-model="rollbookDriveFolders.parent" type="text" placeholder="학부모 서명 폴더"
+                  class="text-xs font-mono bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg p-2 focus:outline-none focus:ring-2 focus:ring-indigo-400 text-slate-800 dark:text-white" />
+                <input v-model="rollbookDriveFolders.student" type="text" placeholder="학생 서명 폴더"
+                  class="text-xs font-mono bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg p-2 focus:outline-none focus:ring-2 focus:ring-indigo-400 text-slate-800 dark:text-white" />
+              </div>
+              <div class="flex justify-end">
+                <button
+                  @click="saveRollbookDriveFolders"
+                  :disabled="rollbookDriveFoldersLoading"
+                  class="text-xs font-bold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg px-3.5 py-1.5 cursor-pointer transition-colors whitespace-nowrap"
+                >
+                  {{ rollbookDriveFoldersLoading ? '저장 중…' : '폴더 저장' }}
+                </button>
+              </div>
+            </div>
+
             <!-- 연간 학교장허가 교외체험학습 허용일수 설정 -->
             <div class="pt-3 border-t border-slate-200/60 dark:border-slate-800 space-y-1.5">
               <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
@@ -1867,6 +1895,39 @@ const showRollbookGasUrl = ref(false)
 
 const experienceLimitDaysInput = ref('20')
 const experienceLimitLoading = ref(false)
+// 출석부 결석계·서명 저장용 구글 드라이브 폴더 (학교별 config)
+const rollbookDriveFolders = ref({ folder: '', parent: '', student: '' })
+const rollbookDriveFoldersLoading = ref(false)
+const ROLLBOOK_DRIVE_FOLDER_KEYS = {
+  folder: 'rollbook_drive_folder_id',
+  parent: 'rollbook_drive_parent_folder_id',
+  student: 'rollbook_drive_student_folder_id'
+}
+function extractDriveFolderId(input) {
+  const s = String(input || '').trim()
+  const m = s.match(/\/folders\/([a-zA-Z0-9-_]+)/) || s.match(/[?&]id=([a-zA-Z0-9-_]+)/)
+  return m ? m[1] : s
+}
+async function saveRollbookDriveFolders() {
+  rollbookDriveFoldersLoading.value = true
+  try {
+    const rows = Object.entries(ROLLBOOK_DRIVE_FOLDER_KEYS).map(([field, key]) => {
+      const id = extractDriveFolderId(rollbookDriveFolders.value[field])
+      rollbookDriveFolders.value[field] = id
+      return { key, value: id }
+    })
+    if (supabase) {
+      const { error } = await supabase.from('config').upsert(rows, { onConflict: 'key' })
+      if (error) throw error
+    }
+    alert('출석부 드라이브 폴더 ID가 저장되었습니다.')
+  } catch (e) {
+    console.error(e)
+    alert('드라이브 폴더 ID 저장 중 오류가 발생했습니다: ' + e.message)
+  } finally {
+    rollbookDriveFoldersLoading.value = false
+  }
+}
 const academicDaysInput = ref('190')
 const academicDaysLoading = ref(false)
 
@@ -2734,6 +2795,12 @@ async function loadConfig() {
     realGoogleSheetRollbookGasUrl.value = dbRollbookGasUrl
     hasGoogleSheetRollbookGasUrl.value = !!dbRollbookGasUrl
     googleSheetRollbookGasUrl.value = dbRollbookGasUrl ? maskGasUrl(dbRollbookGasUrl) : ''
+
+    rollbookDriveFolders.value = {
+      folder: configMap['rollbook_drive_folder_id'] || '',
+      parent: configMap['rollbook_drive_parent_folder_id'] || '',
+      student: configMap['rollbook_drive_student_folder_id'] || ''
+    }
 
     const dbExpLimit = configMap['rollbook_experience_limit_days'] || localStorage.getItem('pcm_rollbook_experience_limit_days') || '20'
     experienceLimitDaysInput.value = String(Number(dbExpLimit) > 0 ? Number(dbExpLimit) : 20)

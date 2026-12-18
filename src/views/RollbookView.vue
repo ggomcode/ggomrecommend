@@ -803,7 +803,8 @@ const viewLabelMap = {
   lunch: '급식 식단표 데이터를 불러오는 중입니다...',
   finder: '학생 시간표 검색 인덱스를 구성하는 중입니다...'
 }
-const printSheetUrl = computed(() => SheetAPI.getPrintSheetUrl())
+// 학교별 시트 ID 는 onMounted 에서 config 로딩 후 채워짐 (SheetAPI 는 반응형이 아니므로 ref 로 보관)
+const printSheetUrl = ref('#')
 
 // 사이드바 메뉴 정의 (전체 테마와 일치하는 효율적 구조)
 const rollbookMenus = [
@@ -904,6 +905,12 @@ onMounted(async () => {
   syncHashToView()
   window.addEventListener('hashchange', syncHashToView)
   window._rollbookHashHandler = syncHashToView
+
+  // 학교별 출석부 시트 ID·GAS URL·드라이브 폴더를 이 학교 Supabase config 에서 로딩
+  const hasSheet = await SheetAPI.loadSchoolConfig()
+  if (hasSheet) {
+    printSheetUrl.value = SheetAPI.getPrintSheetUrl()
+  }
 
   // Rollbook App 초기화
   try {

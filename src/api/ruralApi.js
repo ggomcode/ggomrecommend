@@ -5,6 +5,7 @@ import { clearAllRuralStorage, deleteStudentRuralSignatures } from '../utils/sto
 import { isGraduatedStudent } from '../utils/ruralGraduationHelper';
 import { getAdmissionYearNumber } from '../utils/academicYear';
 import { archiveBeforeReset } from './yearArchiveApi';
+import { getRuralSheetId, extractSheetId } from './statApi';
 import { resolveStudentId, getStudentToken, studentMe, hasStaffSession } from './studentAuthApi';
 
 const API_BASE_URL = 'https://www.schoolinfo.go.kr/openApi.do';
@@ -1753,7 +1754,9 @@ export async function getRuralDefaultTerm() {
 
 export async function fetchRuralTracksFromGoogleSheetCsv() {
   try {
-    const sheetId = '1SBW1v1B02enRpDcEmIc98wOtyRgnthYkZbONS_byYaU';
+    // 학교별 Supabase config('google_sheet_rural_id')에 등록된 시트만 사용 (학교 간 시트 공유 방지)
+    const sheetId = extractSheetId(await getRuralSheetId());
+    if (!sheetId) return [];
     const url = `https://docs.google.com/spreadsheets/d/${sheetId}/export?format=csv`;
     const res = await fetch(url);
     if (!res.ok) return [];
