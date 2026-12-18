@@ -259,6 +259,14 @@ function looseRowKey(kind, row) {
     : [keyText(normalizeUnivName(cmp(row.univ_name))), keyText(row.track_name)].join('|')
 }
 
+/** 중간 키(학추): 지역 + 대학 + 전형명 — 전형유형이 없거나 달라도, 캠퍼스(지역)가 다른 같은 이름 전형은 구분 */
+const regionKey = v => keyText(v).replace(/(특별자치시|특별자치도|특별시|광역시|도)$/, '')
+function midRowKey(kind, row) {
+  return kind === 'rural'
+    ? looseRowKey(kind, row)
+    : [regionKey(row.region), keyText(normalizeUnivName(cmp(row.univ_name))), keyText(row.track_name)].join('|')
+}
+
 export function diffTrackRows(kind, incoming, existing, { keepKeys = [] } = {}) {
   const def = TRACK_KINDS[kind]
   const used = new Set()
@@ -272,6 +280,7 @@ export function diffTrackRows(kind, incoming, existing, { keepKeys = [] } = {}) 
     return m
   }
   const exact = index(trackRowKey)
+  const mid = index(midRowKey)
   const loose = index(looseRowKey)
   const take = (map, k) => {
     const list = map.get(k) || []
@@ -279,8 +288,9 @@ export function diffTrackRows(kind, incoming, existing, { keepKeys = [] } = {}) 
     if (hit) used.add(hit)
     return hit
   }
-  // 1차: 정확한 키 → 2차: 남은 것끼리 대학+전형명 (순서대로)
+  // 1차: 정확한 키 → 2차: 지역+대학+전형명 → 3차: 남은 것끼리 대학+전형명 (순서대로)
   const matches = incoming.map(o => take(exact, trackRowKey(kind, o)))
+  incoming.forEach((o, i) => { if (!matches[i]) matches[i] = take(mid, midRowKey(kind, o)) })
   incoming.forEach((o, i) => { if (!matches[i]) matches[i] = take(loose, looseRowKey(kind, o)) })
 
   const added = []
