@@ -242,6 +242,7 @@ async function onCommit() {
     if (y !== todayYear) text += `\n※ 화면(학생·교사)은 오늘 기준 ${todayYear}학년도 자료를 씁니다${(yearCounts.value || {})[todayYear] ? '' : ' (없으면 가장 가까운 이전 학년도)'}.`
     if (r.univSync) text += `\n2단계 대학 목록: 새로 등록 ${r.univSync.count} · 갱신 ${r.univSync.updatedCount}`
     if (r.univSync?.percentWarnings?.length) text += `\n※ ${r.univSync.percentWarnings.length}건은 정보공시 인원 미설정으로 % 인원제한을 무제한 처리`
+    if (r.univSync?.duplicateWarnings?.length) text += `\n※ 대학명·전형명이 같은 줄이 있어 2단계 목록에 한 번만 반영: ${r.univSync.duplicateWarnings.join(', ')} — 전형명을 구분되게 고쳐 다시 올려 주세요 (예: 학생부교과(추천형) / 학생부종합(추천형))`
     if (r.univSyncError) text += `\n※ 2단계 대학 목록 갱신 실패: ${r.univSyncError}`
     say(text, !!r.univSyncError)
     reset()

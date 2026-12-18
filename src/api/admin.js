@@ -3919,7 +3919,7 @@ export const syncRegionalToUniversities = async (customRows = null) => {
 
   const regionalRows = customRows || await getRegionalRecommendations()
   if (!regionalRows || regionalRows.length === 0) {
-    throw new Error('등록된 학교장 추천전형 모집요강 데이터가 없습니다. 먼저 상단의 [학교장 전형 DB 동기화] (구글 시트 동기화) 버튼을 클릭해 주세요.')
+    throw new Error('등록된 학교장 추천전형 모집요강 데이터가 없습니다. 먼저 관리자 환경설정 1)에서 모집요강 xlsx 를 올려 주세요.')
   }
 
   // 정보공시 재학생 수 (% 인원제한 환산용) - 루프 진입 전 1회만 조회
@@ -3934,12 +3934,20 @@ export const syncRegionalToUniversities = async (customRows = null) => {
 
   let count = 0
   let updatedCount = 0
+  // 같은 대학·전형명이 두 줄(예: 교과/종합 모두 '추천형')이면 2단계 목록에서 한 줄로 합쳐지므로 건너뛰고 알림
+  const seenKeys = new Set()
+  const duplicateWarnings = []
   for (const r of regionalRows) {
     const univName = normalizeUnivName((r.univ_name || '').trim())
     const trackName = (r.track_name || '').trim()
     if (!univName || !trackName) continue
 
     const matchKey = makeUnivMatchKey(univName, trackName)
+    if (seenKeys.has(matchKey)) {
+      duplicateWarnings.push(`${univName} (${trackName})`)
+      continue
+    }
+    seenKeys.add(matchKey)
 
     // 1단계 요강 대상/마감 조건 파싱
     const target = String(r.target_students || '').trim()
@@ -4060,7 +4068,7 @@ export const syncRegionalToUniversities = async (customRows = null) => {
     count++
   }
 
-  return { count, updatedCount, percentWarnings }
+  return { count, updatedCount, percentWarnings, duplicateWarnings }
 }
 
 export const updateRegionalRecommendation = async (id, body) => {
