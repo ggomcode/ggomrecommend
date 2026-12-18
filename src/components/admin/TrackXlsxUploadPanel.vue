@@ -149,7 +149,8 @@ const yearCounts = ref(undefined) // undefined=불러오는 중, null=열 없음
 
 const storedYears = computed(() => Object.keys(yearCounts.value || {}).map(Number).sort((a, b) => b - a))
 const yearOptions = computed(() => {
-  const set = new Set([todayYear - 1, todayYear, todayYear + 1, ...storedYears.value])
+  // 내년도 ~ 5년 전 (+ 이미 저장된 학년도, 파일에 적힌 학년도)
+  const set = new Set([...Array.from({ length: 7 }, (_, i) => todayYear + 1 - i), ...storedYears.value])
   if (prep.value?.parsed.fileYear) set.add(prep.value.parsed.fileYear)
   return [...set].sort((a, b) => b - a)
 })

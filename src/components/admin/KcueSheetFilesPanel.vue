@@ -74,13 +74,14 @@ import {
 } from '../../api/kcueSheetFilesApi'
 import { KCUE_MOCK_44_HEADERS_ROW1, KCUE_MOCK_44_HEADERS_ROW2 } from '../../stat/utils/mockExamReportParser'
 import { parseSusiXlsx } from '../../api/kcueSheetUploadApi'
+import { getCurrentAcademicYear } from '../../utils/academicYear.js'
 import {
   buildNewCutoffTemplate, cutoffMonthsOf, downloadStyledCutoff, DEFAULT_CUTOFF_MONTHS, CUTOFF_GUIDE_NEW, CUTOFF_GUIDE_OLD,
 } from '../../api/kcueCutoffTemplate'
 
-const now = new Date()
-const curYear = String(now.getMonth() >= 2 ? now.getFullYear() + 1 : now.getFullYear())   // 3월부터 다음 대입 학년도
-const yearOptions = [Number(curYear) + 1, Number(curYear), Number(curYear) - 1, Number(curYear) - 2].map(String)
+// 학년도 고르기: 내년도 ~ 5년 전 (기본: 지금 대입 학년도, 3월 1일 한국 시간 기준으로 넘어감)
+const curYear = String(getCurrentAcademicYear())
+const yearOptions = Array.from({ length: 7 }, (_, i) => String(Number(curYear) + 1 - i))
 const year = ref(curYear)
 const tabs = ref([])
 const listError = ref('')
