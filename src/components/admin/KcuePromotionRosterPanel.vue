@@ -82,6 +82,53 @@
       </table>
     </div>
     <p class="text-[10px] text-slate-400 m-0">고친 줄은 노란색으로 표시됩니다. [바뀐 줄 저장]을 눌러야 저장됩니다. 이름(구·신)이 둘 다 빈 줄은 저장하지 않습니다.</p>
+
+    <!-- 진급 실행: 재학생 명단 갱신 -->
+    <div class="mt-2 p-3 rounded-xl border-2 border-indigo-200 bg-indigo-50/40 space-y-2 text-xs">
+      <p class="m-0 text-sm font-bold text-indigo-950">🎓 진급 실행 (재학생 명단 갱신)</p>
+      <ul class="m-0 pl-4 text-[11px] text-slate-600 leading-relaxed list-disc">
+        <li><b>지금 3학년</b>은 모두 <b>졸업생</b>이 되고 학번이 <b>대입학년도 4자리 + 지금 학번</b>으로 바뀝니다. (예: 30101 → {{ gradYear || 'YYYY' }}30101)</li>
+        <li>진급명렬의 구 학년·반·번호 학생은 신 학년·반·번호와 새 학번(예: 20315 → 30207)으로 바뀝니다. 신이름·연락처가 있으면 함께 바뀝니다(학부모 연락처는 1번을 씀).</li>
+        <li>구 정보가 없는 줄(신입생·전입생)은 새 재학생으로 들어갑니다.</li>
+        <li>학번이 바뀌면 학추·농어촌·수능원서·의향조사 등 학번을 쓰는 모든 자료의 학번도 같이 바뀝니다. 마지막 실행은 [되돌리기] 할 수 있습니다.</li>
+      </ul>
+      <div class="flex flex-wrap items-center gap-2">
+        <label class="font-bold text-slate-700">졸업생 학번 앞 4자리(대입학년도)
+          <input v-model="gradYear" type="text" inputmode="numeric" maxlength="4" class="ml-1 w-20 px-2 py-1 rounded border border-slate-300 text-center font-mono" />
+        </label>
+        <button type="button" :disabled="busy || dirtyCount > 0 || !rows.length" @click="previewPromotion"
+          class="px-3 py-1.5 rounded-lg bg-indigo-600 text-white font-bold disabled:opacity-40">{{ planning ? '계산 중…' : '진급 미리보기' }}</button>
+        <span v-if="dirtyCount" class="text-amber-700 font-bold">먼저 [바뀐 줄 저장]을 누르세요.</span>
+      </div>
+
+      <div v-if="plan" class="p-2 rounded-lg bg-white border border-indigo-200 space-y-1.5">
+        <p class="m-0 font-bold text-slate-800">
+          졸업 {{ plan.graduates.length }}명 · 진급(학번 변경) {{ plan.moves.length }}명 · 새 학생 {{ plan.inserts.length }}명
+          · 그대로 남는 재학생 {{ plan.untouched.length }}명
+        </p>
+        <div v-if="plan.problems.length" class="max-h-40 overflow-auto space-y-0.5">
+          <p v-for="(p, i) in plan.problems" :key="i" class="m-0" :class="p.level === 'error' ? 'text-rose-700 font-bold' : 'text-amber-700'">
+            {{ p.level === 'error' ? '⛔' : '⚠' }} {{ p.text }}
+          </p>
+        </div>
+        <p v-else class="m-0 text-emerald-700 font-bold">문제 없음</p>
+        <details v-if="plan.untouched.length" class="text-[11px]">
+          <summary class="cursor-pointer text-slate-600">그대로 남는 재학생 {{ plan.untouched.length }}명 (진급명렬에 없는 1·2학년: 전출·자퇴 등이면 학생 관리에서 따로 정리)</summary>
+          <p class="m-0 mt-1 text-slate-500">{{ plan.untouched.map(s => s.student_code).join(', ') }}</p>
+        </details>
+        <div class="flex flex-wrap items-center gap-2 pt-1">
+          <button type="button" :disabled="busy || plan.blocking" @click="runPromotion"
+            class="px-3 py-1.5 rounded-lg bg-rose-600 text-white font-black disabled:opacity-40">{{ busy ? '실행 중…' : '진급 실행' }}</button>
+          <span v-if="plan.blocking" class="text-rose-700 font-bold">⛔ 표시된 문제를 고친 뒤 다시 미리보기 하세요.</span>
+        </div>
+      </div>
+
+      <div v-if="lastRun" class="flex flex-wrap items-center gap-2 text-[11px] text-slate-600">
+        <span>마지막 진급 실행: {{ fmt(lastRun.created_at) }} · {{ lastRun.new_year }}학년도 · 졸업 {{ lastRun.summary?.graduates }} · 진급 {{ lastRun.summary?.moves }} · 새 학생 {{ lastRun.summary?.inserts }}</span>
+        <span v-if="lastRun.undone_at" class="text-slate-400">(되돌림 {{ fmt(lastRun.undone_at) }})</span>
+        <button v-else type="button" :disabled="busy" @click="undoLast" class="underline text-slate-500 hover:text-rose-600">되돌리기</button>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -89,7 +136,9 @@
 // 관리자 > 학생 관리: 진급명렬 (구글 시트 '진급명렬' 탭 A:O 대체, 서버 phase21)
 import { ref, computed, watch, onBeforeUnmount } from 'vue'
 import * as XLSX from 'xlsx'
-import { listPromotion, savePromotion, deletePromotion } from '../../api/kcueSchoolApi'
+import {
+  listPromotion, savePromotion, deletePromotion, buildPromotionPlan, applyPromotion, lastPromotionRun, undoPromotion,
+} from '../../api/kcueSchoolApi'
 
 // 구글 시트 A:O 와 같은 순서·이름
 const COLS = [
@@ -261,6 +310,74 @@ function writeXlsx(data, name) {
   XLSX.utils.book_append_sheet(wb, ws, '진급명렬')
   XLSX.writeFile(wb, name)
 }
+// ── 진급 실행 ──
+const gradYear = ref(newYear.value)   // 지금 3학년의 대입학년도 = 신 학사학년도 (예: 2027년 3월 진급 → 2027)
+watch(newYear, (y) => { gradYear.value = y; plan.value = null })
+const plan = ref(null)
+const planning = ref(false)
+const lastRun = ref(null)
+function fmt(at) {
+  const d = new Date(at)
+  return isNaN(d.getTime()) ? '' : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+}
+async function loadLastRun() {
+  try { lastRun.value = await lastPromotionRun() } catch (e) { lastRun.value = null }
+}
+loadLastRun()
+
+async function previewPromotion() {
+  say('')
+  if (!/^\d{4}$/.test(String(gradYear.value))) { say('졸업생 학번 앞 4자리(대입학년도)를 입력하세요.', true); return }
+  planning.value = true
+  busy.value = true
+  try {
+    const roster = (await listPromotion(newYear.value)) || []
+    plan.value = await buildPromotionPlan(roster, gradYear.value)
+  } catch (e) {
+    plan.value = null
+    say(e.message, true)
+  } finally {
+    planning.value = false
+    busy.value = false
+  }
+}
+
+async function runPromotion() {
+  const p = plan.value
+  if (!p || p.blocking) return
+  const typed = window.prompt(
+    `진급을 실행합니다.\n\n· 졸업 ${p.graduates.length}명 (학번 → ${gradYear.value}xxxxx)\n· 진급 ${p.moves.length}명\n· 새 학생 ${p.inserts.length}명\n\n` +
+    `학생 로그인 학번이 바뀝니다. 계속하려면 '진급'이라고 입력하세요.`
+  )
+  if (String(typed || '').trim() !== '진급') { say('진급 실행을 취소했습니다.'); return }
+  busy.value = true
+  try {
+    const r = await applyPromotion(newYear.value, gradYear.value, p)
+    plan.value = null
+    await loadLastRun()
+    const renamed = Object.entries(r?.renamed || {}).map(([t, n]) => `${t} ${n}건`).join(', ')
+    say(`진급을 실행했습니다. 졸업 ${r.graduates}명 · 진급 ${r.moves}명 · 새 학생 ${r.inserts}명.${renamed ? ` (함께 바뀐 학번: ${renamed})` : ''}`)
+  } catch (e) {
+    say(e.message, true)
+  } finally {
+    busy.value = false
+  }
+}
+
+async function undoLast() {
+  if (!lastRun.value || !window.confirm(`${fmt(lastRun.value.created_at)}에 실행한 진급을 되돌릴까요?\n(졸업·진급 학번이 원래대로, 새로 넣은 학생은 지워집니다)`)) return
+  busy.value = true
+  try {
+    await undoPromotion(lastRun.value.run)
+    await loadLastRun()
+    say('진급 실행을 되돌렸습니다.')
+  } catch (e) {
+    say(e.message, true)
+  } finally {
+    busy.value = false
+  }
+}
+
 const downloadTemplate = () => writeXlsx([COLS.map((c) => c.label)], `진급명렬_양식_${newYear.value}.xlsx`)
 const exportRows = () => writeXlsx(
   [COLS.map((c) => c.label), ...rows.value.map((r) => COLS.map((c) => (c.key === 'new_year' ? newYear.value : r[c.key])))],
