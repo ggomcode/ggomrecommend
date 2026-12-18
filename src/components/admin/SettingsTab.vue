@@ -434,6 +434,9 @@
 
             <KcueXlsxUploadPanel />
 
+            <!-- 모의결과·가채점·등급컷·수능최저·충족률·전송자료 (구글 시트 대신 xlsx) -->
+            <KcueSheetFilesPanel />
+
             <div class="flex gap-2">
               <input
                 v-model="googleSheetKcueId"
@@ -1679,6 +1682,7 @@ import { dialog } from '../common/dialog.js'
 import { archiveBeforeReset, getDefaultArchiveYear } from '../../api/yearArchiveApi.js'
 import YearArchivePanel from '../common/YearArchivePanel.vue'
 import KcueXlsxUploadPanel from './KcueXlsxUploadPanel.vue'
+import KcueSheetFilesPanel from './KcueSheetFilesPanel.vue'
 import { useAuthStore } from '../../stores/auth'
 import { clearAllApplicationStorage, clearAllRuralStorage } from '../../utils/storageUtils'
 import {

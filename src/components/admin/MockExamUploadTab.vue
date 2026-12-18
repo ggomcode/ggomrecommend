@@ -695,25 +695,24 @@
           <div class="flex items-center gap-2">
             <span class="text-base">📋</span>
             <span class="text-xs font-black text-slate-900">
-              원본 구글 시트 [{{ targetSheetName }}] 탭에 44개 컬럼 규격(A~AR) 즉시 반영
+              [{{ targetSheetName }}] 자료(Supabase)에 44개 컬럼 규격(A~AR)으로 저장
             </span>
           </div>
           <p class="text-[11.5px] text-slate-600 m-0 leading-relaxed">
-            아래 <strong class="text-emerald-700">구글 시트에 즉시 반영</strong> 버튼을 누르면 <strong>{{ selectedExam }} 전교생 {{ allParsedStudents.length }}명의 성적이 원본 구글 시트로 직접 전송</strong>됩니다.<br class="hidden sm:inline" />
-            원본 시트의 <code class="px-1.5 py-0.2 rounded bg-emerald-100 text-emerald-900 font-mono font-bold">{{ targetSheetName }}</code> 탭 <strong>44개 컬럼 규격(A~AR)에 맞춰 회차별로 자동 적재(기존 회차 유지 및 누적)</strong>됩니다.
+            아래 <strong class="text-emerald-700">Supabase에 저장</strong> 버튼을 누르면 <strong>{{ selectedExam }} 전교생 {{ allParsedStudents.length }}명의 성적이 {{ targetSheetName }} 자료에 저장</strong>됩니다. (구글 시트는 쓰지 않습니다)<br class="hidden sm:inline" />
+            같은 회차·학년·반·번호·이름의 학생은 새 성적으로 바뀌고, 없던 학생은 뒤에 덧붙습니다(다른 회차는 그대로 유지·누적).
           </p>
         </div>
 
         <div class="flex items-center gap-2 shrink-0 flex-wrap">
           <button
             type="button"
-            @click="handleSaveToGoogleSheet"
+            @click="handleSaveToSupabase"
             :disabled="isSavingToSheet"
             class="px-4 py-2.5 text-xs font-black text-white bg-linear-to-r from-emerald-600 to-teal-700 hover:from-emerald-700 hover:to-teal-800 disabled:opacity-50 rounded-xl border-none cursor-pointer transition-all shadow-md hover:shadow-lg flex items-center gap-2"
           >
             <UploadCloud :size="15" />
-            <span>{{ isSavingToSheet ? '구글 시트 반영 중…' : `구글 시트 [${targetSheetName}]에 즉시 반영` }}</span>
-            <ExternalLink :size="13" class="opacity-80" />
+            <span>{{ isSavingToSheet ? (saveProgress || '저장 중…') : `[${targetSheetName}] Supabase에 저장` }}</span>
           </button>
 
           <button
@@ -872,6 +871,8 @@ import {
   fetchKcueSheetTabCsv
 } from '../../api/statApi'
 import { dialog } from '../common/dialog'
+import { fetchManagedSheet, uploadManagedSheet } from '../../api/kcueSheetFilesApi'
+import { KCUE_MOCK_44_HEADERS_ROW1, KCUE_MOCK_44_HEADERS_ROW2 } from '../../stat/utils/mockExamReportParser'
 
 // 현재 날짜 기준 대입/학사 학년도 자동 계산
 const now = new Date()
@@ -1691,7 +1692,76 @@ async function copyToClipboard() {
 }
 
 /**
- * 구글 시트 원본(1hkgi-W...) '2027모의결과'에 즉시 직접 반영 (Web App 원격 전송)
+ * Supabase '{학년도}모의결과' 자료에 저장 (구글 시트 대신, 서버 phase22)
+ *  · 예전 Apps Script 수신 코드와 같은 규칙: 월·학년·반·번호·이름이 같은 학생은 그 자리에서 새 성적으로 바꾸고(UPSERT),
+ *    없던 학생은 학년→반→번호 순으로 뒤에 덧붙임. 다른 회차·다른 학년 줄은 그대로 둠
+ */
+const saveProgress = ref('')
+async function handleSaveToSupabase() {
+  if (allParsedStudents.value.length === 0) {
+    dialog.alert('저장할 학생 데이터가 없습니다.')
+    return
+  }
+  const examMonth = extractMonthNum(selectedExam.value)
+  const rows = convertStudentsToSheetRows(allParsedStudents.value, { includeHeaders: false, defaultExamMonth: examMonth })
+  const name = targetSheetName.value
+
+  isSavingToSheet.value = true
+  saveProgress.value = '지금 자료 읽는 중…'
+  try {
+    // 1. 지금 자료 (없으면 표준 1·2행 머리글로 새로)
+    const cur = await fetchManagedSheet(name, { force: true })
+    let header1 = KCUE_MOCK_44_HEADERS_ROW1.slice()
+    let header2 = KCUE_MOCK_44_HEADERS_ROW2.slice()
+    let existing = []
+    if (cur?.aoa?.length) {
+      header1 = cur.aoa[0]
+      const row2 = cur.aoa[1] || []
+      const twoRow = row2.some((v) => /등급|표준점수|백분위|원점수|과목명/.test(String(v ?? '')))
+      header2 = twoRow ? row2 : null
+      existing = cur.aoa.slice(twoRow ? 2 : 1).filter((r) => (r || []).some((v) => String(v ?? '').trim() !== ''))
+    }
+
+    // 2. 학생 식별 키 (월_학년_반_번호_이름 → … → 월_학년_이름)
+    const keysOf = (r) => {
+      const m = Number(r?.[0]) || 0, g = Number(r?.[2]) || 0, c = Number(r?.[3]) || 0, n = Number(r?.[4]) || 0
+      const nm = String(r?.[5] ?? '').trim()
+      if (!m || !g) return []
+      const ks = []
+      if (c && n && nm) ks.push(`${m}_${g}_${c}_${n}_${nm}`)
+      if (c && n) ks.push(`${m}_${g}_${c}_${n}`)
+      if (c && nm) ks.push(`${m}_${g}_${c}_${nm}`)
+      if (nm) ks.push(`${m}_${g}_${nm}`)
+      return ks
+    }
+    const exMap = new Map()
+    existing.forEach((r, i) => keysOf(r).forEach((k) => { if (!exMap.has(k)) exMap.set(k, i) }))
+    const used = new Set()
+    const appended = []
+    let upserted = 0
+    for (const nr of rows) {
+      const hit = keysOf(nr).map((k) => exMap.get(k)).find((i) => i !== undefined && !used.has(i))
+      if (hit !== undefined) { existing[hit] = nr; used.add(hit); upserted++ } else appended.push(nr)
+    }
+    appended.sort((a, b) => (Number(a[2]) || 0) - (Number(b[2]) || 0) || (Number(a[3]) || 0) - (Number(b[3]) || 0) || (Number(a[4]) || 0) - (Number(b[4]) || 0))
+
+    // 3. 통째로 올리기 (직전 본은 [되돌리기]용으로 남음)
+    const aoa = [header1, ...(header2 ? [header2] : []), ...existing, ...appended]
+    await uploadManagedSheet(name, aoa, { fileName: `${selectedExam.value} 성적 등록` }, (n, t) => { saveProgress.value = `저장 중… ${n}/${t}` })
+    dialog.alert({
+      title: '저장 완료',
+      message: `${name} 자료에 ${selectedExam.value} ${rows.length}명을 저장했습니다.\n(바뀐 학생 ${upserted}명 · 새로 덧붙인 학생 ${appended.length}명)\n\n잘못 올렸다면 관리자 환경설정의 'xlsx로 관리하는 자료'에서 [되돌리기]를 누르세요.`
+    })
+  } catch (e) {
+    dialog.alert({ title: '저장 실패', message: e.message || '저장 중 오류가 발생했습니다.', level: 'error' })
+  } finally {
+    isSavingToSheet.value = false
+    saveProgress.value = ''
+  }
+}
+
+/**
+ * (예전) 구글 시트 원본(1hkgi-W...) '2027모의결과'에 즉시 직접 반영 (Web App 원격 전송) — 지금은 쓰지 않음
  */
 async function handleSaveToGoogleSheet() {
   if (allParsedStudents.value.length === 0) {

@@ -32,6 +32,9 @@
     <!-- 도움말 박스 -->
     <HelpBox class="mb-5" storage-key="classes_settings" :title="HELP.title" :intro="HELP.intro" :items="HELP.items" />
 
+    <!-- 학년도별 3학년 학급 수·학생 수 (대입 통계 기준, 구글 시트 '기본통계' 대체) -->
+    <KcueYearStatsPanel class="mb-5" />
+
     <!-- 학년 필터 & 제어 바 -->
     <div class="bg-white rounded-xl border border-slate-200/90 p-4 mb-5 shadow-2xs flex flex-wrap items-center justify-between gap-4">
       <!-- 1. 드롭다운 선택 (사용자 요청 핵심) -->
@@ -80,7 +83,7 @@
     <Transition name="fade">
       <div
         v-if="showAddForm"
-        class="mb-6 rounded-xl border border-blue-200 bg-gradient-to-b from-blue-50/40 to-white shadow-sm p-5 sm:p-6"
+        class="mb-6 rounded-xl border border-blue-200 bg-linear-to-b from-blue-50/40 to-white shadow-sm p-5 sm:p-6"
       >
         <div class="flex items-center justify-between mb-4 pb-3 border-b border-blue-100">
           <div class="flex items-center gap-2">
@@ -370,6 +373,7 @@ import { ref, computed, onMounted } from 'vue'
 import * as XLSX from 'xlsx'
 import { getClasses, upsertClass, deleteClass } from '../../api/admin.js'
 import HelpBox from '../common/HelpBox.vue'
+import KcueYearStatsPanel from './KcueYearStatsPanel.vue'
 import { dialog } from '../common/dialog.js'
 import {
   School,

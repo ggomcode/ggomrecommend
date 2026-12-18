@@ -1,5 +1,6 @@
 import { ref } from 'vue'
 import { supabase } from '../utils/supabaseClient'
+import { isManagedSheet, fetchManagedSheet, fetchSupabaseSheetNames } from './kcueSheetFilesApi'
 import * as XLSX from 'xlsx'
 import CryptoJS from 'crypto-js'
 import { isMedicalDept } from '../stat/utils/medicalDept.js'
@@ -383,6 +384,15 @@ async function fetchWithTimeout(url, options = {}, timeoutMs = 20000) {
  * - forceReload 시에만 XLSX 엔드포인트를 적정 타임아웃(15초)과 bookSheets: true 초고속 모드로 조회하여 캐시 갱신
  */
 export async function getActualGoogleSheetTabs(sheetId, forceReload = false) {
+  // 구글 시트 탭 + Supabase 로 관리하는 자료 이름 (구글 시트에서 탭을 지워도 화면이 자료를 찾도록)
+  const tabs = await getActualGoogleSheetTabsRaw(sheetId, forceReload)
+  let sbNames = []
+  try { sbNames = await fetchSupabaseSheetNames(getGuestTicketToken()) } catch (e) { sbNames = [] }
+  const extra = sbNames.filter((n) => !tabs.includes(n))
+  return extra.length ? [...tabs, ...extra] : tabs
+}
+
+async function getActualGoogleSheetTabsRaw(sheetId, forceReload = false) {
   const cleanId = extractSheetId(sheetId)
   if (!cleanId) return [...DEFAULT_KNOWN_TABS]
 
@@ -441,6 +451,19 @@ export async function getActualGoogleSheetTabs(sheetId, forceReload = false) {
  * 특정 시트 탭의 CSV 내용 비동기 가져오기
  */
 export async function fetchKcueSheetTabCsv(sheetId, tabName, range = null) {
+  // 구글 시트 대신 Supabase(xlsx 업로드)로 관리하는 자료 (22단계): 모의결과·가채점·등급컷·수능최저·충족률·전송자료
+  //  → Supabase 에서 읽어 예전과 같은 CSV 모양으로 돌려줌. 읽지 못하면(권한·서버 미설치) 아래 구글 시트로
+  if (!range && isManagedSheet(tabName)) {
+    try {
+      const sheet = await fetchManagedSheet(String(tabName).trim(), { guestToken: getGuestTicketToken() })
+      if (sheet?.aoa) {
+        if (sheet.committedAt && !latestSheetSyncedAt.value) latestSheetSyncedAt.value = formatSyncedAtKorean(sheet.committedAt)
+        return XLSX.utils.sheet_to_csv(XLSX.utils.aoa_to_sheet(sheet.aoa))
+      }
+    } catch (e) {
+      console.warn(`[statApi] Supabase '${tabName}' 읽기 실패 → 구글 시트 사용:`, e?.message || e)
+    }
+  }
   const cleanId = extractSheetId(sheetId)
   if (!cleanId) {
     throw new Error('유효한 구글 시트 ID가 설정되지 않았습니다.')
@@ -1345,6 +1368,27 @@ export async function fetchBasicSchoolStats(sheetId, forceReload = false) {
     return cachedBasicStats
   }
 
+  // 1) Supabase: 관리자 환경설정 > 학급 현황 설정의 '학년도별 3학년 학급 수·학생 수' (21단계). 값이 있으면 이것만 씀
+  if (supabase) {
+    try {
+      const { data, error } = await supabase.rpc('kcue_school_year_stats')
+      if (!error && Array.isArray(data) && data.length) {
+        const byYear = {}
+        data.forEach(s => {
+          byYear[String(s.year)] = {
+            academicYear: Number(s.year),
+            totalStudents: s.student_count ?? null,
+            classCount: s.class_count ?? null
+          }
+        })
+        cachedBasicStats = byYear
+        cachedBasicStatsTime = now
+        return cachedBasicStats
+      }
+    } catch (e) { /* 아래 구글 시트로 */ }
+  }
+
+  // 2) (예전) 구글 시트 '기본통계' 탭
   try {
     const [csvText, b31Csv] = await Promise.all([
       fetchKcueSheetTabCsv(cleanId, '기본통계'),
