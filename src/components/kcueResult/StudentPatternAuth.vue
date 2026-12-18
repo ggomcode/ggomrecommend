@@ -1,0 +1,289 @@
+<template>
+  <section class="p-5 rounded-3xl bg-white border border-slate-200 shadow-sm space-y-5">
+    <!-- 스마트폰이 아닐 때 -->
+    <div v-if="!isPhone" class="space-y-2">
+      <p class="text-lg font-black m-0">스마트폰에서 접속해 주세요</p>
+      <p class="text-sm text-slate-600 m-0 leading-relaxed">
+        합불 입력은 보안을 위해 <strong>스마트폰</strong>에서만 할 수 있습니다.
+        노트북·컴퓨터에서는 들어갈 수 없습니다.
+      </p>
+    </div>
+
+    <template v-else>
+      <!-- 1. 학번 입력 (Secret 링크 화면) -->
+      <div v-if="step === 'code'" class="space-y-4">
+        <div>
+          <p class="text-lg font-black m-0">본인 확인</p>
+          <p class="text-sm text-slate-600 m-0 mt-1.5 leading-relaxed">학번을 입력하세요.</p>
+        </div>
+        <form @submit.prevent="submitCode" class="space-y-4" autocomplete="off">
+          <div>
+            <label for="sp-code" class="block text-sm font-bold text-slate-700 mb-1.5">학번 (5자리)</label>
+            <input
+              id="sp-code" v-model="codeInput" type="text" inputmode="numeric" autocomplete="off" maxlength="5"
+              placeholder="예: 30406" :disabled="busy"
+              class="w-full px-4 py-3.5 rounded-2xl border border-slate-300 text-lg font-bold tracking-widest focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            />
+            <p class="text-xs text-slate-500 m-0 mt-1">3학년 + 반 2자리 + 번호 2자리 (3학년 4반 6번 → 30406)</p>
+          </div>
+          <p v-if="message" class="text-sm font-bold text-rose-600 m-0 p-3 rounded-2xl bg-rose-50 border border-rose-200">{{ message }}</p>
+          <button type="submit" :disabled="busy || codeDigits.length !== 5"
+            class="w-full py-4 rounded-2xl bg-indigo-600 text-white text-base font-bold disabled:bg-slate-300 cursor-pointer border-none">
+            {{ busy ? '확인 중...' : '다음' }}
+          </button>
+        </form>
+      </div>
+
+      <!-- 2. 처음 설정: 연락처 -->
+      <div v-else-if="step === 'phone'" class="space-y-4">
+        <div>
+          <p class="text-lg font-black m-0">처음 한 번만 본인 확인</p>
+          <p class="text-sm text-slate-600 m-0 mt-1.5 leading-relaxed">
+            학번 <strong>{{ code }}</strong> · 학생 본인 휴대전화 번호 <strong>전체</strong>를 입력하세요.
+            그다음 지원한 대학의 학과를 고르는 문제가 나옵니다.
+          </p>
+        </div>
+        <form @submit.prevent="submitPhone" class="space-y-4" autocomplete="off">
+          <input
+            v-model="phoneInput" type="tel" inputmode="numeric" autocomplete="off" maxlength="13"
+            placeholder="010-0000-0000" :disabled="busy"
+            class="w-full px-4 py-3.5 rounded-2xl border border-slate-300 text-lg font-bold tracking-wider focus:outline-none focus:ring-2 focus:ring-indigo-500"
+          />
+          <p v-if="message" class="text-sm font-bold text-rose-600 m-0 p-3 rounded-2xl bg-rose-50 border border-rose-200">{{ message }}</p>
+          <button type="submit" :disabled="busy || phoneDigits.length < 10"
+            class="w-full py-4 rounded-2xl bg-indigo-600 text-white text-base font-bold disabled:bg-slate-300 cursor-pointer border-none">
+            {{ busy ? '확인 중...' : '확인' }}
+          </button>
+        </form>
+        <ul class="text-xs text-slate-500 leading-relaxed m-0 pl-4 space-y-0.5">
+          <li>5번 틀리면 15분 동안 잠깁니다.</li>
+          <li>입력한 전화번호는 저장되지 않습니다.</li>
+        </ul>
+        <button v-if="!fixedCode" type="button" @click="resetToCode" class="text-xs text-slate-500 underline bg-transparent border-none cursor-pointer p-0">학번 다시 입력</button>
+      </div>
+
+      <!-- 3. 퀴즈 -->
+      <div v-else-if="step === 'quiz'" class="space-y-4">
+        <div>
+          <p class="text-lg font-black m-0">내가 지원한 학과는?</p>
+          <p class="text-sm text-slate-600 m-0 mt-1.5 leading-relaxed">
+            대학마다 <strong>내가 지원한 학과</strong>를 하나씩 고르세요. ({{ questions.length }}문제)
+          </p>
+        </div>
+        <div v-for="(q, qi) in questions" :key="qi" class="space-y-2">
+          <p class="text-sm font-black text-slate-800 m-0">{{ qi + 1 }}. {{ q.univ }}</p>
+          <label
+            v-for="opt in q.options" :key="opt"
+            class="flex items-center gap-3 px-4 py-3 rounded-2xl border text-sm font-bold cursor-pointer"
+            :class="answers[qi] === opt ? 'border-indigo-500 bg-indigo-50 text-indigo-900' : 'border-slate-200 bg-white text-slate-700'"
+          >
+            <input type="radio" :name="'q' + qi" :value="opt" v-model="answers[qi]" class="accent-indigo-600" />
+            <span>{{ opt }}</span>
+          </label>
+        </div>
+        <p v-if="message" class="text-sm font-bold text-rose-600 m-0 p-3 rounded-2xl bg-rose-50 border border-rose-200">{{ message }}</p>
+        <button type="button" :disabled="!allAnswered" @click="step = 'create'"
+          class="w-full py-4 rounded-2xl bg-indigo-600 text-white text-base font-bold disabled:bg-slate-300 cursor-pointer border-none">다음</button>
+      </div>
+
+      <!-- 4. 패턴 만들기 -->
+      <div v-else-if="step === 'create'" class="space-y-4">
+        <div>
+          <p class="text-lg font-black m-0">{{ firstPattern ? '같은 패턴을 한 번 더 그려 주세요' : '나만의 패턴을 만드세요' }}</p>
+          <p class="text-sm text-slate-600 m-0 mt-1.5 leading-relaxed">
+            점 <strong>4개 이상</strong>을 손가락으로 이어서 그립니다. 앞으로 이 패턴으로 들어옵니다.
+          </p>
+        </div>
+        <div class="p-3.5 rounded-2xl bg-amber-50 border border-amber-300 text-sm text-amber-900 leading-relaxed">
+          <p class="m-0 font-black">⚠ 패턴을 꼭 기억해 두세요!</p>
+          <p class="m-0 mt-1">잊어버리면 스스로 찾을 수 없고, <strong>담임 선생님께 초기화를 요청</strong>해야 합니다. 다른 사람이 알지 못하게 하고, 기억하기 쉬운 모양으로 정하세요.</p>
+        </div>
+        <PatternPad :disabled="busy" :error="padError" @complete="onCreate" />
+        <p v-if="message" class="text-sm font-bold text-rose-600 m-0 p-3 rounded-2xl bg-rose-50 border border-rose-200">{{ message }}</p>
+        <button v-if="firstPattern" type="button" @click="firstPattern = ''; message = ''"
+          class="text-xs text-slate-500 underline bg-transparent border-none cursor-pointer p-0">처음부터 다시 그리기</button>
+      </div>
+
+      <!-- 5. 패턴 로그인 -->
+      <div v-else-if="step === 'login'" class="space-y-4">
+        <div>
+          <p class="text-lg font-black m-0">패턴을 그려 주세요</p>
+          <p class="text-sm text-slate-600 m-0 mt-1.5 leading-relaxed">
+            학번 <strong>{{ code }}</strong>
+            <span v-if="state === 'new_device'"><br />이 브라우저는 처음입니다. 패턴이 맞으면 이 브라우저가 등록됩니다.</span>
+          </p>
+        </div>
+        <PatternPad :disabled="busy" :error="padError" @complete="onLogin" />
+        <p v-if="message" class="text-sm font-bold text-rose-600 m-0 p-3 rounded-2xl bg-rose-50 border border-rose-200">{{ message }}</p>
+        <p class="text-xs text-slate-500 m-0 leading-relaxed">
+          패턴을 잊었다면 담임 선생님께 초기화를 요청하세요. 5번 틀리면 15분 동안 잠깁니다.
+        </p>
+        <button v-if="!fixedCode" type="button" @click="resetToCode" class="text-xs text-slate-500 underline bg-transparent border-none cursor-pointer p-0">학번 다시 입력</button>
+      </div>
+    </template>
+  </section>
+</template>
+
+<script setup>
+import { ref, computed, onMounted } from 'vue'
+import PatternPad from './PatternPad.vue'
+import {
+  studentAuthState,
+  studentEnrollBegin,
+  studentEnrollFinish,
+  studentPatternLogin,
+} from '../../api/kcueResultApi'
+
+const props = defineProps({
+  fixedCode: { type: String, default: '' }   // 앱에 로그인한 학생: 학번 고정
+})
+const emit = defineEmits(['verified'])
+
+const step = ref('code')          // code | phone | quiz | create | login
+const state = ref('')             // enroll | pattern | new_device
+const codeInput = ref('')
+const phoneInput = ref('')
+const code = ref('')
+const busy = ref(false)
+const message = ref('')
+const padError = ref(false)
+
+const quizId = ref('')
+const questions = ref([])
+const answers = ref([])
+const firstPattern = ref('')
+
+const codeDigits = computed(() => String(codeInput.value || '').replace(/\D/g, ''))
+const phoneDigits = computed(() => String(phoneInput.value || '').replace(/\D/g, ''))
+const allAnswered = computed(() => questions.value.length === 0 || questions.value.every((_, i) => !!answers.value[i]))
+
+// 스마트폰(터치 화면)에서만 허용
+const isPhone = computed(() => {
+  try {
+    return (navigator.maxTouchPoints || 0) > 0 && window.matchMedia('(pointer: coarse)').matches
+  } catch (e) {
+    return false
+  }
+})
+
+function flashError() {
+  padError.value = true
+  setTimeout(() => { padError.value = false }, 700)
+}
+
+async function checkState(c) {
+  busy.value = true
+  message.value = ''
+  try {
+    const res = await studentAuthState(c)
+    if (res?.error) { message.value = res.message || '확인하지 못했습니다.'; step.value = 'code'; return }
+    code.value = c
+    state.value = res.state
+    step.value = res.state === 'enroll' ? 'phone' : 'login'
+  } catch (e) {
+    message.value = e.message || '확인 중 오류가 발생했습니다.'
+    if (!props.fixedCode) step.value = 'code'
+  } finally {
+    busy.value = false
+  }
+}
+
+function submitCode() {
+  if (codeDigits.value.length === 5) checkState(codeDigits.value)
+}
+
+function resetToCode() {
+  step.value = 'code'
+  message.value = ''
+  phoneInput.value = ''
+  firstPattern.value = ''
+}
+
+async function submitPhone() {
+  message.value = ''
+  busy.value = true
+  try {
+    const res = await studentEnrollBegin(code.value, phoneDigits.value)
+    if (res?.error) {
+      message.value = res.message || '확인하지 못했습니다.'
+      if (res.error === 'already') await checkState(code.value)
+      return
+    }
+    phoneInput.value = ''
+    quizId.value = res.quiz_id
+    questions.value = Array.isArray(res.questions) ? res.questions : []
+    answers.value = questions.value.map(() => '')
+    firstPattern.value = ''
+    step.value = questions.value.length ? 'quiz' : 'create'
+  } catch (e) {
+    message.value = e.message || '확인 중 오류가 발생했습니다.'
+  } finally {
+    busy.value = false
+  }
+}
+
+async function onCreate(seq) {
+  message.value = ''
+  if (seq.length < 4) {
+    message.value = '점을 4개 이상 이어 주세요.'
+    flashError()
+    return
+  }
+  if (!firstPattern.value) {
+    firstPattern.value = seq
+    return
+  }
+  if (firstPattern.value !== seq) {
+    message.value = '처음 그린 패턴과 다릅니다. 처음부터 다시 그려 주세요.'
+    firstPattern.value = ''
+    flashError()
+    return
+  }
+  busy.value = true
+  try {
+    const res = await studentEnrollFinish(quizId.value, answers.value, seq)
+    if (!res.ok) {
+      message.value = res.message || '저장하지 못했습니다.'
+      flashError()
+      // 퀴즈를 틀렸거나 시간이 지나면 처음(연락처 확인)부터
+      firstPattern.value = ''
+      step.value = 'phone'
+      return
+    }
+    emit('verified', code.value)
+  } catch (e) {
+    message.value = e.message || '저장 중 오류가 발생했습니다.'
+    firstPattern.value = ''
+  } finally {
+    busy.value = false
+  }
+}
+
+async function onLogin(seq) {
+  if (busy.value) return
+  message.value = ''
+  if (seq.length < 4) {
+    message.value = '점을 4개 이상 이어 주세요.'
+    flashError()
+    return
+  }
+  busy.value = true
+  try {
+    const res = await studentPatternLogin(code.value, seq)
+    if (!res.ok) {
+      message.value = res.message || '확인하지 못했습니다.'
+      flashError()
+      return
+    }
+    emit('verified', code.value)
+  } catch (e) {
+    message.value = e.message || '확인 중 오류가 발생했습니다.'
+  } finally {
+    busy.value = false
+  }
+}
+
+onMounted(() => {
+  if (props.fixedCode) checkState(String(props.fixedCode))
+})
+</script>

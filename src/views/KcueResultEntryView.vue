@@ -21,61 +21,11 @@
     </header>
 
     <main class="max-w-md mx-auto px-4 py-5 space-y-4 pb-24">
-      <!-- 본인 확인 -->
-      <section v-if="!sessionReady" class="p-5 rounded-3xl bg-white border border-slate-200 shadow-sm space-y-5">
-        <div>
-          <p class="text-lg font-black m-0">본인 확인</p>
-          <p class="text-sm text-slate-600 m-0 mt-1.5 leading-relaxed">
-            학번과 학생 본인 휴대전화 번호 <strong>전체</strong>를 입력하세요.
-          </p>
-        </div>
-
-        <form @submit.prevent="verify" class="space-y-4" autocomplete="off">
-          <div>
-            <label for="kr-code" class="block text-sm font-bold text-slate-700 mb-1.5">학번 (5자리)</label>
-            <input
-              id="kr-code"
-              v-model="codeInput"
-              type="text"
-              inputmode="numeric"
-              autocomplete="off"
-              maxlength="5"
-              placeholder="예: 30406"
-              :disabled="verifying"
-              class="w-full px-4 py-3.5 rounded-2xl border border-slate-300 text-lg font-bold tracking-widest focus:outline-none focus:ring-2 focus:ring-indigo-500"
-            />
-            <p class="text-xs text-slate-500 m-0 mt-1">3학년 + 반 2자리 + 번호 2자리 (3학년 4반 6번 → 30406)</p>
-          </div>
-          <div>
-            <label for="kr-phone" class="block text-sm font-bold text-slate-700 mb-1.5">휴대전화 번호</label>
-            <input
-              id="kr-phone"
-              v-model="phoneInput"
-              type="tel"
-              inputmode="numeric"
-              autocomplete="off"
-              maxlength="13"
-              placeholder="010-0000-0000"
-              :disabled="verifying"
-              class="w-full px-4 py-3.5 rounded-2xl border border-slate-300 text-lg font-bold tracking-wider focus:outline-none focus:ring-2 focus:ring-indigo-500"
-            />
-          </div>
-
-          <p v-if="verifyError" class="text-sm font-bold text-rose-600 m-0 p-3 rounded-2xl bg-rose-50 border border-rose-200">{{ verifyError }}</p>
-
-          <button
-            type="submit"
-            :disabled="verifying || codeDigits.length !== 5 || phoneDigits.length < 10"
-            class="w-full py-4 rounded-2xl bg-indigo-600 text-white text-base font-bold disabled:bg-slate-300 cursor-pointer border-none"
-          >{{ verifying ? '확인 중...' : '확인' }}</button>
-        </form>
-
-        <ul class="text-xs text-slate-500 leading-relaxed m-0 pl-4 space-y-0.5">
-          <li>5번 틀리면 15분 동안 잠깁니다.</li>
-          <li>졸업생의 결과는 선생님이 입력합니다.</li>
-          <li>입력한 전화번호는 저장되지 않습니다.</li>
-        </ul>
-      </section>
+      <!-- 본인 확인 (처음: 연락처 + 지원 대학 퀴즈 + 패턴 설정 / 이후: 패턴) -->
+      <template v-if="!sessionReady">
+        <p v-if="verifyError" class="text-sm font-bold text-amber-800 m-0 p-3 rounded-2xl bg-amber-50 border border-amber-200">{{ verifyError }}</p>
+        <StudentPatternAuth @verified="onVerified" />
+      </template>
 
       <!-- 로딩 -->
       <div v-else-if="loading" class="py-20 text-center text-sm text-slate-500">
@@ -115,13 +65,13 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { ref, onMounted, onUnmounted } from 'vue'
 import { schoolName, fetchSchoolName } from '../utils/schoolConfig'
 import KcueResultPanel from '../components/kcueResult/KcueResultPanel.vue'
+import StudentPatternAuth from '../components/kcueResult/StudentPatternAuth.vue'
 import {
   getStudentSession,
   clearStudentSession,
-  studentLogin,
   studentLogout,
   studentFetchApps,
   studentConfirmMatch,
@@ -130,9 +80,6 @@ import {
 } from '../api/kcueResultApi'
 import { buildMinChecksFromPayload } from '../stat/utils/minScoreCheck'
 
-const codeInput = ref('')
-const phoneInput = ref('')
-const verifying = ref(false)
 const verifyError = ref('')
 const sessionReady = ref(false)
 const studentCode = ref('')
@@ -141,28 +88,12 @@ const loadError = ref('')
 const apps = ref([])
 const minChecks = ref({})   // 지원 건별 수능최저 판정 (참고)
 
-const codeDigits = computed(() => String(codeInput.value || '').replace(/\D/g, ''))
-const phoneDigits = computed(() => String(phoneInput.value || '').replace(/\D/g, ''))
-
-async function verify() {
+async function onVerified(code) {
   verifyError.value = ''
-  verifying.value = true
-  try {
-    const res = await studentLogin(codeDigits.value, phoneDigits.value)
-    if (!res.ok) {
-      verifyError.value = res.message || '확인하지 못했습니다.'
-      return
-    }
-    phoneInput.value = ''
-    studentCode.value = codeDigits.value
-    sessionReady.value = true
-    touch()
-    await load()
-  } catch (e) {
-    verifyError.value = e.message || '확인 중 오류가 발생했습니다.'
-  } finally {
-    verifying.value = false
-  }
+  studentCode.value = code
+  sessionReady.value = true
+  touch()
+  await load()
 }
 
 async function load() {
@@ -197,8 +128,6 @@ function endSession(message = '') {
   sessionReady.value = false
   studentCode.value = ''
   apps.value = []
-  codeInput.value = ''
-  phoneInput.value = ''
   verifyError.value = message
 }
 

@@ -24,34 +24,8 @@
         졸업생의 합격 결과는 선생님이 입력합니다. 결과를 알려주실 때는 진학 담당 선생님께 연락해 주세요.
       </div>
 
-      <!-- 본인 확인 (서버 인증) -->
-      <div v-else-if="!sessionReady" class="p-5 rounded-2xl bg-white border border-slate-200 shadow-sm space-y-4">
-        <div>
-          <p class="text-base font-bold text-slate-900 m-0">본인 확인</p>
-          <p class="text-xs text-slate-600 m-0 mt-1 leading-relaxed">
-            합격 결과는 중요한 정보라서 한 번 더 확인합니다.<br />
-            학생 본인 휴대전화 번호 <strong>전체</strong>를 입력하세요.
-          </p>
-        </div>
-        <form @submit.prevent="verify" class="space-y-3">
-          <input
-            v-model="phone"
-            type="tel"
-            inputmode="numeric"
-            autocomplete="tel"
-            placeholder="010-0000-0000"
-            maxlength="13"
-            class="w-full px-3 py-3 rounded-xl border border-slate-300 text-base focus:outline-none focus:ring-2 focus:ring-indigo-500"
-            :disabled="verifying"
-          />
-          <p v-if="verifyError" class="text-xs font-bold text-rose-600 m-0 p-2.5 rounded-xl bg-rose-50 border border-rose-200">{{ verifyError }}</p>
-          <button
-            type="submit"
-            :disabled="verifying || phoneDigits.length < 10"
-            class="w-full py-3 rounded-xl bg-indigo-600 text-white text-sm font-bold disabled:bg-slate-300 cursor-pointer"
-          >{{ verifying ? '확인 중...' : '확인' }}</button>
-        </form>
-      </div>
+      <!-- 본인 확인 (처음: 연락처 + 지원 대학 퀴즈 + 패턴 설정 / 이후: 패턴) -->
+      <StudentPatternAuth v-else-if="!sessionReady" :fixed-code="String(auth.studentCode || '')" @verified="onVerified" />
 
       <!-- 로딩 -->
       <div v-else-if="loading" class="py-16 text-center text-sm text-slate-500">
@@ -91,15 +65,15 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
 import { schoolName, fetchSchoolName } from '../utils/schoolConfig'
 import KcueResultPanel from '../components/kcueResult/KcueResultPanel.vue'
+import StudentPatternAuth from '../components/kcueResult/StudentPatternAuth.vue'
 import {
   getStudentSession,
   clearStudentSession,
-  studentLogin,
   studentLogout,
   studentFetchApps,
   studentConfirmMatch,
@@ -112,33 +86,14 @@ const router = useRouter()
 const auth = useAuthStore()
 
 const sessionReady = ref(false)
-const phone = ref('')
-const verifying = ref(false)
-const verifyError = ref('')
 const loading = ref(false)
 const loadError = ref('')
 const apps = ref([])
 const minChecks = ref({})   // 지원 건별 수능최저 판정 (참고)
 
-const phoneDigits = computed(() => String(phone.value || '').replace(/\D/g, ''))
-
-async function verify() {
-  verifyError.value = ''
-  verifying.value = true
-  try {
-    const res = await studentLogin(auth.studentCode, phoneDigits.value)
-    if (!res.ok) {
-      verifyError.value = res.message || '확인하지 못했습니다.'
-      return
-    }
-    phone.value = ''
-    sessionReady.value = true
-    await load()
-  } catch (e) {
-    verifyError.value = e.message || '확인 중 오류가 발생했습니다.'
-  } finally {
-    verifying.value = false
-  }
+async function onVerified() {
+  sessionReady.value = true
+  await load()
 }
 
 async function load() {
@@ -165,7 +120,6 @@ async function onChanged(evt) {
   if (evt?.sessionExpired) {
     clearStudentSession()
     sessionReady.value = false
-    verifyError.value = '본인 확인 시간이 지났습니다. 다시 확인해 주세요.'
     return
   }
   await load()
@@ -184,22 +138,6 @@ onMounted(async () => {
     sessionReady.value = true
     await load()
     return
-  }
-  // 앱 로그인 때 전화번호 전체를 입력했다면 그대로 본인 확인 시도 (끝 4자리였다면 직접 입력 요청)
-  const saved = String(auth.studentPhone || '').replace(/\D/g, '')
-  if (saved.length >= 10) {
-    verifying.value = true
-    try {
-      const res = await studentLogin(auth.studentCode, saved)
-      if (res.ok) {
-        sessionReady.value = true
-        await load()
-      }
-    } catch (e) {
-      // 수동 입력으로 진행
-    } finally {
-      verifying.value = false
-    }
   }
 })
 </script>

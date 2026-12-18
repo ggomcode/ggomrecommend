@@ -91,6 +91,9 @@
 
     <HelpBox class="mb-4" storage-key="students" :title="HELP.title" :intro="HELP.intro" :items="HELP.items" />
 
+    <!-- 학생 합불 입력 본인 확인(패턴) 관리 -->
+    <KcueStudentAuthPanel class="mb-5" />
+
     <!-- 학생 추가 폼 -->
     <div v-if="showAddForm" class="mb-5 rounded-xl"
       style="padding: 20px 22px; background: white; box-shadow: 0 1px 4px rgba(0,0,0,0.07), 0 0 0 1px rgba(0,0,0,0.04);">
@@ -578,6 +581,7 @@ import {
 import { getDefaultArchiveYear } from '../../api/yearArchiveApi.js'
 import { supabase } from '../../utils/supabaseClient.js'
 import HelpBox from '../common/HelpBox.vue'
+import KcueStudentAuthPanel from './KcueStudentAuthPanel.vue'
 import { dialog } from '../common/dialog.js'
 
 const HELP = {

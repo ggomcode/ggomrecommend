@@ -155,14 +155,69 @@ export function clearStudentSession() {
   try { sessionStorage.removeItem(SESSION_KEY) } catch (e) {}
 }
 
-/** 성공 시 세션 저장 후 true, 실패 시 { error, message } */
-export async function studentLogin(studentCode, phone) {
-  const data = await rpc('kcue_student_login', {
+// ── 본인 확인 (처음: 연락처 + 지원 대학 퀴즈 + 점 패턴 설정 / 이후: 점 패턴) ──
+const DEVICE_KEY = 'pcm_kcue_device_key'
+
+/** 이 브라우저의 기기 키 (없으면 새로 만듦: 무작위 256비트). 서버에는 해시만 저장됨 */
+export function getDeviceKey() {
+  try {
+    let k = localStorage.getItem(DEVICE_KEY)
+    if (k && /^[0-9a-f]{64}$/.test(k)) return k
+    const bytes = new Uint8Array(32)
+    crypto.getRandomValues(bytes)
+    k = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
+    localStorage.setItem(DEVICE_KEY, k)
+    return k
+  } catch (e) {
+    // 저장소를 쓸 수 없는 브라우저(시크릿 모드 등): 이번 접속에만 쓰는 임시 키
+    const bytes = new Uint8Array(32)
+    crypto.getRandomValues(bytes)
+    return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
+  }
+}
+
+function saveSession(data) {
+  try { sessionStorage.setItem(SESSION_KEY, JSON.stringify(data)) } catch (e) {}
+}
+
+/** { state: 'enroll' | 'pattern' | 'new_device' } 또는 { error, message } */
+export async function studentAuthState(studentCode) {
+  return rpc('kcue_student_auth_state', {
+    p_student_code: String(studentCode || '').trim(),
+    p_device: getDeviceKey()
+  })
+}
+
+/** 연락처 확인 후 퀴즈 받기 → { quiz_id, questions:[{univ, options}] } 또는 { error, message } */
+export async function studentEnrollBegin(studentCode, phone) {
+  return rpc('kcue_student_enroll_begin', {
     p_student_code: String(studentCode || '').trim(),
     p_phone: String(phone || '')
   })
+}
+
+/** 퀴즈 답 + 새 패턴 저장. 성공 시 세션 저장 후 { ok: true } */
+export async function studentEnrollFinish(quizId, answers, pattern) {
+  const data = await rpc('kcue_student_enroll_finish', {
+    p_quiz_id: quizId,
+    p_answers: answers,
+    p_pattern: String(pattern || ''),
+    p_device: getDeviceKey()
+  })
   if (data?.error) return { ok: false, error: data.error, message: data.message }
-  try { sessionStorage.setItem(SESSION_KEY, JSON.stringify(data)) } catch (e) {}
+  saveSession(data)
+  return { ok: true }
+}
+
+/** 패턴으로 로그인. 성공 시 세션 저장 후 { ok: true } */
+export async function studentPatternLogin(studentCode, pattern) {
+  const data = await rpc('kcue_student_pattern_login', {
+    p_student_code: String(studentCode || '').trim(),
+    p_pattern: String(pattern || ''),
+    p_device: getDeviceKey()
+  })
+  if (data?.error) return { ok: false, error: data.error, message: data.message }
+  saveSession(data)
   return { ok: true }
 }
 
@@ -281,4 +336,25 @@ export async function staffReview() {
 
 export async function staffRebuild() {
   return rpc('kcue_staff_rebuild', {})
+}
+
+// ── 학생 패턴 관리 (교사·관리자) ──
+export async function staffStudentAuthList(query = '') {
+  return rpc('kcue_staff_student_auth_list', { p_query: String(query || '').trim() })
+}
+
+export async function staffStudentAuthReset(studentCode) {
+  return rpc('kcue_staff_student_auth_reset', { p_student_code: String(studentCode || '').trim() })
+}
+
+/** 학생 한 명의 등록 브라우저 목록: [{ device_id, created_at, last_used_at, user_agent }] */
+export async function staffStudentDevices(studentCode) {
+  return rpc('kcue_staff_student_devices', { p_student_code: String(studentCode || '').trim() })
+}
+
+export async function staffStudentDeviceRemove(studentCode, deviceId) {
+  return rpc('kcue_staff_student_device_remove', {
+    p_student_code: String(studentCode || '').trim(),
+    p_device_id: String(deviceId || '')
+  })
 }
