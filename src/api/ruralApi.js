@@ -6,6 +6,7 @@ import { isGraduatedStudent } from '../utils/ruralGraduationHelper';
 import { getAdmissionYearNumber } from '../utils/academicYear';
 import { archiveBeforeReset } from './yearArchiveApi';
 import { getRuralSheetId, extractSheetId } from './statApi';
+import { resolveTrackYear, withTrackYear, clearTrackYearCache, listTrackYears } from './trackYearApi';
 import { resolveStudentId, getStudentToken, studentMe, hasStaffSession } from './studentAuthApi';
 
 const API_BASE_URL = 'https://www.schoolinfo.go.kr/openApi.do';
@@ -1648,8 +1649,14 @@ export async function parseAndSaveRuralTracksExcel(workbook) {
     throw new Error('수시/정시 구분(A컬럼)이 유효한 전형 데이터가 존재하지 않습니다.');
   }
 
-  // 기존 전형 데이터 삭제 후 재등록
-  const { error: delErr } = await supabase.from('rural_tracks').delete().neq('id', '00000000-0000-0000-0000-000000000000');
+  // 기존 전형 데이터 삭제 후 재등록 — 학년도 열이 있으면 '지금 대입학년도' 자료만 교체 (다른 학년도 보존)
+  const hasYearCol = (await listTrackYears('rural', { force: true })) != null;
+  const curYear = getAdmissionYearNumber();
+  if (hasYearCol) tracksToInsert.forEach(t => { t.admission_year = curYear; });
+  let delQuery = supabase.from('rural_tracks').delete().neq('id', '00000000-0000-0000-0000-000000000000');
+  if (hasYearCol) delQuery = delQuery.eq('admission_year', curYear);
+  const { error: delErr } = await delQuery;
+  clearTrackYearCache();
   if (delErr) {
     console.warn('Error deleting old rural_tracks:', delErr);
   }
@@ -1818,7 +1825,8 @@ export async function fetchRuralTracksFromGoogleSheetCsv() {
 export async function getRuralTracks(termType = null) {
   let list = [];
   try {
-    let query = supabase.from('rural_tracks').select('*');
+    const year = await resolveTrackYear('rural');
+    let query = withTrackYear(supabase.from('rural_tracks').select('*'), year);
     if (termType) {
       query = query.eq('term_type', termType);
     }

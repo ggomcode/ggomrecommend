@@ -1242,6 +1242,7 @@
 <script setup>
 import { ref, computed, watch, onMounted, inject } from 'vue'
 import { supabase } from '../../utils/supabaseClient.js'
+import { resolveTrackYear, withTrackYear } from '../../api/trackYearApi.js'
 import {
   getRounds, openRound, closeRound, reopenRound, finalizeRound,
   deleteLatestRound, adminDeleteApplication,
@@ -2717,7 +2718,7 @@ async function openAdminExtraApplicationModal() {
     // 2. 대학 목록 로드 & regional_recommendations 대조하여 사관학교 등 모든 학교 보장
     const [{ data: univs, error: unErr }, { data: regRecs }] = await Promise.all([
       supabase.from('universities').select('*').order('univ_name', { ascending: true }),
-      supabase.from('regional_recommendations').select('*').order('univ_name', { ascending: true })
+      withTrackYear(supabase.from('regional_recommendations').select('*'), await resolveTrackYear('principal')).order('univ_name', { ascending: true })
     ])
 
     if (unErr) throw unErr

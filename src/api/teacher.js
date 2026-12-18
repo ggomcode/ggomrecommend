@@ -3,6 +3,7 @@ import { decryptText } from '../utils/cryptoUtils'
 import { formatScore } from '../utils/scorePreviewShared'
 import { fetchRoundSchedulesMap, computeRoundDisplayStatus, DEFAULT_SCHEDULES } from '../utils/roundSchedule'
 import { deleteApplicationStorageFiles } from '../utils/storageUtils'
+import { resolveTrackYear, withTrackYear } from './trackYearApi'
 
 // 1. 현재 활성화된 라운드 조회
 export const getCurrentRound = async () => {
@@ -185,9 +186,10 @@ grad_year: s.grad_year
 // 3. 대학 목록 (고유 대학명 리스트)
 export const teacherGetUniversities = async () => {
   if (!supabase) return []
+  const year = await resolveTrackYear('principal')
   const [{ data, error }, { data: regRecs }] = await Promise.all([
     supabase.from('universities').select('*'),
-    supabase.from('regional_recommendations').select('univ_name, track_name, target_students, remarks')
+    withTrackYear(supabase.from('regional_recommendations').select('univ_name, track_name, target_students, remarks'), year)
   ])
 
   if (error) throw error
@@ -215,9 +217,10 @@ export const teacherGetUniversities = async () => {
 // 4. 특정 대학의 모집단위(트랙) 목록
 export const teacherGetUnivTracks = async (univName) => {
   if (!supabase) return []
+  const year = await resolveTrackYear('principal')
   const [{ data, error }, { data: regRecs }] = await Promise.all([
     supabase.from('universities').select('*').eq('univ_name', univName).order('track_name', { ascending: true }),
-    supabase.from('regional_recommendations').select('univ_name, track_name, target_students, remarks')
+    withTrackYear(supabase.from('regional_recommendations').select('univ_name, track_name, target_students, remarks'), year)
   ])
 
   if (error) throw error

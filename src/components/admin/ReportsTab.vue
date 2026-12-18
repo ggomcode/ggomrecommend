@@ -748,6 +748,7 @@ import { printAbandonmentForm } from '../../utils/printTemplates.js'
 import { schoolName } from '../../utils/schoolConfig.js'
 import { dialog } from '../common/dialog.js'
 import { supabase } from '../../utils/supabaseClient.js'
+import { resolveTrackYear, withTrackYear } from '../../api/trackYearApi.js'
 import { decryptText } from '../../utils/cryptoUtils.js'
 import { formatScore } from '../../utils/scorePreviewShared.js'
 import { fetchRoundSchedulesMap, DEFAULT_SCHEDULES, parseKstDate, isRoundAnnouncedOrDone } from '../../utils/roundSchedule.js'
@@ -1329,7 +1330,7 @@ async function loadData() {
         supabase.from('applications').select('*, universities:univ_id(*)'),
         supabase.from('enrolled_students').select('id, name, student_code, gpa_overall, grad_year, grade, class_no, seq_no, is_enrolled'),
         supabase.from('profiles').select('id, name, student_code, grad_year, grade, class_no, seq_no, is_enrolled'),
-        supabase.from('regional_recommendations').select('univ_name, track_name, grad_condition'),
+        withTrackYear(supabase.from('regional_recommendations').select('univ_name, track_name, grad_condition'), await resolveTrackYear('principal')),
         supabase.from('timeline_rounds').select('*').order('id'),
         fetchRoundSchedulesMap()
       ])

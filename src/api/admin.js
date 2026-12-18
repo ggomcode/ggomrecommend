@@ -7,10 +7,11 @@ import { deleteApplicationStorageFiles } from '../utils/storageUtils'
 import { buildOverviewFromKcue, loadKcueArchiveApps } from '../utils/recommendationKcueAdapter'
 import { cleanUnivName, lookupMasterData, lookupMasterQuota, lookupMasterRawQuota, lookupMasterGradCondition } from '../utils/recommendationMasterData'
 import { checkIsGraduate } from '../utils/ruralGraduationHelper'
-import { isArchive2027Year } from '../utils/academicYear'
+import { isArchive2027Year, getAdmissionYearNumber } from '../utils/academicYear'
 import { archiveBeforeReset } from './yearArchiveApi'
 import { normalizeQuotaLimitRaw, sortRegionalRows, normalizeUnivName } from '../utils/admissionTrackRules'
 export { normalizeQuotaLimitRaw, sortRegionalRows, normalizeUnivName }
+import { resolveTrackYear, withTrackYear, listTrackYears, clearTrackYearCache } from './trackYearApi'
 
 // Helper for error parsing
 export async function blobErrMsg(e) {
@@ -2774,9 +2775,9 @@ export const getQuotaStats = async () => {
   // regional_recommendations에서 원본 인원제한 텍스트 조회
   // Map1: univ_name__track_name (정확 매칭)
   // Map2: univ_name 만 (단일 전형 대학 fallback)
-  const { data: regRecs } = await supabase
+  const { data: regRecs } = await withTrackYear(supabase
     .from('regional_recommendations')
-    .select('univ_name, track_name, quota_limit, grad_condition')
+    .select('univ_name, track_name, quota_limit, grad_condition'), await resolveTrackYear('principal'))
   const regRecMap = new Map()      // key: norm(univ)__norm(track)
   const regRecByUniv = new Map()   // key: norm(univ) (% 타입인 것만)
   const regGradCondMap = new Map() // key: norm(univ)__norm(track) 또는 norm(univ)
@@ -3668,30 +3669,36 @@ export const exportAuditLogs = () => { }
 export const adminAreaScorePreview = async () => ({ score: 0 })
 
 
-export const getRegionalRecommendations = async () => {
+/** 학추 모집요강 — year 를 주지 않으면 화면용 학년도(trackYearApi.resolveTrackYear) */
+export const getRegionalRecommendations = async (year) => {
   if (!supabase) return []
-  const { data, error } = await supabase
+  const y = year === undefined ? await resolveTrackYear('principal') : year
+  const { data, error } = await withTrackYear(supabase
     .from('regional_recommendations')
-    .select('*')
+    .select('*'), y)
 
   if (error) throw error
   return sortRegionalRows(data || [])
 }
 
+/** 학추 모집요강 삭제 — 학년도 열이 있으면 '지금 대입학년도' 자료만 (다른 학년도 보존) */
 export const deleteRegionalRecommendations = async () => {
   if (!supabase) return
-  const { error } = await supabase
+  const hasYearCol = (await listTrackYears('principal', { force: true })) != null
+  const scope = q => (hasYearCol ? q.eq('admission_year', getAdmissionYearNumber()) : q)
+  const { error } = await scope(supabase
     .from('regional_recommendations')
     .delete()
-    .gt('seq_no', -1)
+    .gt('seq_no', -1))
 
   if (error) {
-    const { error: error2 } = await supabase
+    const { error: error2 } = await scope(supabase
       .from('regional_recommendations')
       .delete()
-      .not('id', 'is', null)
+      .not('id', 'is', null))
     if (error2) throw error2
   }
+  clearTrackYearCache()
 }
 
 
@@ -3874,6 +3881,10 @@ export const importRegionalRecommendations = async (file) => {
 
   // 기존 데이터 삭제 후 새 데이터 일괄 삽입
   await deleteRegionalRecommendations()
+  if ((await listTrackYears('principal', { force: true })) != null) {
+    const curYear = getAdmissionYearNumber()
+    sortedRows.forEach(r => { r.admission_year = curYear })
+  }
 
   const chunkSize = 100
   for (let i = 0; i < sortedRows.length; i += chunkSize) {

@@ -999,6 +999,7 @@ const baseUrl = import.meta.env.BASE_URL || '/'
 import RuralMyPageTab from '../components/rural/RuralMyPageTab.vue'
 const showMyPageModal = ref(false)
 import { supabase } from '../utils/supabaseClient'
+import { resolveTrackYear, withTrackYear } from '../api/trackYearApi'
 import { schoolName, fetchSchoolName } from '../utils/schoolConfig'
 import { printApplicationForm } from '../utils/printTemplates'
 import { getDisclosureCount } from '../api/admin.js'
@@ -1245,9 +1246,9 @@ async function loadData() {
     }
 
     // 2. 수도권 학교장추천전형 (regional_recommendations) 목록 우선 로드
-    const { data: regRecs } = await supabase
+    const { data: regRecs } = await withTrackYear(supabase
       .from('regional_recommendations')
-      .select('*')
+      .select('*'), await resolveTrackYear('principal'))
       .order('seq_no', { ascending: true })
 
     regionalRecs.value = regRecs || []

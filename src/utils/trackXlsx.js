@@ -57,7 +57,21 @@ export const TRACK_KINDS = {
   }
 }
 
+/** 선택 열: 대입학년도 (있으면 파일의 학년도로 씀, 없으면 화면에서 고른 학년도) */
+export const YEAR_HEADER = '대입학년도'
+const YEAR_HEADERS = ['대입학년도', '학년도', '대입년도']
+const MIN_YEAR = 2020
+const MAX_YEAR = 2100
+
 const normHeader = v => String(v ?? '').replace(/\([^)]*\)/g, '').replace(/\s+/g, '').trim()
+
+/** '2027', 2027, '2027학년도' → 2027 (범위 밖이면 null) */
+export function toAdmissionYear(v) {
+  const m = String(v ?? '').match(/(20\d{2})/)
+  if (!m) return null
+  const y = Number(m[1])
+  return y >= MIN_YEAR && y <= MAX_YEAR ? y : null
+}
 
 /** 셀 값 → 글자. 숫자는 그대로 문자열로 (2025, 0.03 …) */
 function cellText(v) {
@@ -110,6 +124,25 @@ export function parseTrackWorkbook(kind, workbook) {
   const warnings = []
   const rows = []
 
+  // 학년도: ① '대입학년도' 열  ② 머리글 위 제목 줄의 '2027학년도'
+  const yearCol = (matrix[rowIdx] || []).findIndex(c => YEAR_HEADERS.includes(normHeader(c)))
+  const rowYears = new Map() // 엑셀 행 번호 → 학년도
+  let titleYear = null
+  for (let r = 0; r < rowIdx && titleYear == null; r++) {
+    for (const c of matrix[r] || []) {
+      const m = String(c ?? '').match(/(20\d{2})\s*학년도/)
+      if (m && toAdmissionYear(m[1])) { titleYear = Number(m[1]); break }
+    }
+  }
+  const readYear = (row, line) => {
+    if (yearCol < 0) return
+    const raw = cellText(row[yearCol])
+    if (!raw) return
+    const y = toAdmissionYear(raw)
+    if (y == null) errors.push(`${line}행: 대입학년도 '${raw}'를 읽을 수 없습니다 (예: 2027)`)
+    else rowYears.set(line, y)
+  }
+
   if (kind === 'rural') {
     for (let r = rowIdx + 1; r < matrix.length; r++) {
       const row = matrix[r] || []
@@ -117,6 +150,7 @@ export function parseTrackWorkbook(kind, workbook) {
       def.columns.forEach(c => { o[c.key] = get(row, c.key) })
       if (def.columns.every(c => !o[c.key])) continue // 빈 줄
       const line = r + 1
+      readYear(row, line)
       if (o.term_type !== '수시' && o.term_type !== '정시') {
         errors.push(`${line}행: 구분은 '수시' 또는 '정시'여야 합니다 (지금: '${o.term_type || '빈칸'}')`)
         continue
@@ -140,6 +174,7 @@ export function parseTrackWorkbook(kind, workbook) {
       def.columns.forEach(c => { o[c.key] = get(row, c.key) })
       if (def.columns.every(c => !o[c.key])) continue
       const line = r + 1
+      readYear(row, line)
       let univ = normalizeUnivName(o.univ_name)
       // 병합 셀처럼 비운 대학명/지역/전형은 위 행을 이어받음 (기존 구글시트 동기화와 같은 규칙)
       if (univ) {
@@ -175,8 +210,17 @@ export function parseTrackWorkbook(kind, workbook) {
     else seen.set(k, o._line)
   }
 
+  // 한 파일 = 한 학년도
+  const colYears = [...new Set(rowYears.values())].sort()
+  if (colYears.length > 1) errors.push(`한 파일에는 한 대입학년도만 넣을 수 있습니다 (지금: ${colYears.join(', ')})`)
+  if (colYears.length === 1 && rowYears.size < rows.length) {
+    warnings.push(`대입학년도가 비어 있는 행이 ${rows.length - rowYears.size}건 있습니다 → ${colYears[0]}학년도로 저장`)
+  }
+  const fileYear = colYears.length === 1 ? colYears[0] : (colYears.length === 0 ? titleYear : null)
+  const fileYearSource = colYears.length === 1 ? '대입학년도 열' : (fileYear ? '제목 줄' : '')
+
   const finalRows = kind === 'principal' ? sortRegionalRows(rows) : rows
-  return { sheetName: picked.name, headerRow: rowIdx + 1, rows: finalRows, errors, warnings, missingOptional }
+  return { sheetName: picked.name, headerRow: rowIdx + 1, rows: finalRows, errors, warnings, missingOptional, fileYear, fileYearSource }
 }
 
 export function trackRowKey(kind, row) {
@@ -227,23 +271,28 @@ export function columnLabel(kind, key) {
   return c ? c.header : key
 }
 
-/** 빈 양식(또는 현재 DB 자료) 워크북 */
-export function buildTrackWorkbook(kind, rows = []) {
+/**
+ * 빈 양식(rows 없음) 또는 기존 자료 워크북. 첫 열 '대입학년도'
+ *  year: 기존 자료의 학년도(모든 행에 채움). 빈 양식은 빈칸 — 올릴 때 화면에서 고른 학년도로 저장
+ */
+export function buildTrackWorkbook(kind, rows = [], year = null) {
   const def = TRACK_KINDS[kind]
-  const header = def.columns.map(c => c.header)
-  const body = rows.map(r => def.columns.map(c => {
+  const header = [YEAR_HEADER, ...def.columns.map(c => c.header)]
+  const body = rows.map(r => [year ?? r.admission_year ?? '', ...def.columns.map(c => {
     const v = r[c.key]
     if (kind === 'rural' && c.key === 'medical_type' && (v === '없음' || v == null)) return ''
     return v == null ? '' : v
-  }))
+  })])
   const ws = XLSX.utils.aoa_to_sheet([header, ...body])
-  ws['!cols'] = def.columns.map(c => ({ wch: c.width }))
+  ws['!cols'] = [{ wch: 10 }, ...def.columns.map(c => ({ wch: c.width }))]
   const guide = XLSX.utils.aoa_to_sheet([
     ['열 이름', '필수', '적는 법'],
+    [YEAR_HEADER, '', '예: 2027. 비우면 올릴 때 화면에서 고른 학년도(오늘 날짜 기준 자동, 바꿀 수 있음)로 저장. 한 파일에는 한 학년도만'],
     ...def.columns.map(c => [c.header, c.required ? '필수' : '', c.note]),
     [],
     ['※ 첫 시트의 1행 열 이름은 바꾸지 마세요. 열 순서는 바뀌어도 됩니다.'],
-    ['※ 올리면 이 파일 내용으로 전체가 바뀝니다. 파일에 없는 전형은 지워집니다.'],
+    ['※ 올리면 그 대입학년도 자료만 이 파일 내용으로 바뀝니다. 다른 학년도 자료는 그대로입니다.'],
+    ['※ 그 학년도에서 파일에 없는 전형은 지워집니다.'],
     ['※ 반영 전 미리보기에서 추가·변경·삭제 건수를 확인할 수 있고, 반영 후에도 직전 상태로 되돌릴 수 있습니다.']
   ])
   guide['!cols'] = [{ wch: 18 }, { wch: 6 }, { wch: 60 }]
