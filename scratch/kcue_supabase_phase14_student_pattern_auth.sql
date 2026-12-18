@@ -14,12 +14,12 @@
 --     관리자가 기존 브라우저를 삭제하면 새로 등록 가능
 --   · 패턴·기기는 학년도(apps:year)별로 구분: 학년도가 바뀌면 지난 학년도 것은 자동 폐기
 --     (학번은 해마다 다른 학생이 쓰므로 이월되면 안 됨)
---   · 이 SQL 을 실행하면 기존 로그인 세션은 모두 끊기고, 모든 학생이 패턴을 새로 정해야 함
+--   · 처음 실행하면 연락처로 로그인해 있던 세션(패턴 없는 학생)은 끊기고, 모든 학생이 패턴을 새로 정해야 함
 --
 --  실행: ggomrecommend, pogokrecommend 두 곳 모두 (한 번에 전체 실행)
 --  선행: 2단계(phase2) 이상, kcue_private.require_staff() 가 있어야 함
 --  ※ 이전 버전의 14단계를 이미 실행한 DB 에서 다시 실행해도 안전함
---     (테이블·패턴·기기는 유지되고 함수만 교체됨. 단 기존 로그인 세션은 다시 끊김)
+--     (테이블·패턴·기기·패턴으로 로그인한 세션은 유지되고 함수만 교체됨 → 학생 사용 중에 실행해도 됨)
 -- =====================================================================
 begin;
 
@@ -225,10 +225,12 @@ $$;
 update kcue_private.student_devices set ua_kind = kcue_private.ua_kind(user_agent) where ua_kind is null;
 
 -- ---------------------------------------------------------------------
--- 3. 기존 연락처 로그인은 없앰 + 기존 세션 모두 종료
+-- 3. 기존 연락처 로그인은 없앰 + 연락처로 로그인한 세션만 종료
+--    (패턴을 아직 안 정한 학생의 세션 = 예전 연락처 로그인. 패턴으로 로그인한 세션은 그대로 둠)
 -- ---------------------------------------------------------------------
 drop function if exists public.kcue_student_login(text, text);
-delete from kcue_private.student_sessions;
+delete from kcue_private.student_sessions s
+where not exists (select 1 from kcue_private.student_auth a where a.student_code = s.student_code);
 
 -- ---------------------------------------------------------------------
 -- 4. 학생용 RPC

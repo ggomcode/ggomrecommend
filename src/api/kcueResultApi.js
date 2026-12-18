@@ -325,6 +325,11 @@ export async function staffClearResult(appKey) {
   return rpc('kcue_staff_clear_result', { p_app_key: appKey })
 }
 
+/** 대입 통계(학급별) '*' 표시용: 지원 건별 대교협 시트 값 + 화면 입력 여부 (서버 phase18) */
+export async function staffResultMarks(year) {
+  return rpc('kcue_staff_result_marks', { p_year: String(year) })
+}
+
 /** 수능최저 참고 자료 (교사용) — 서버 phase8 이 없으면 null */
 export async function staffMinCheck(student) {
   try {

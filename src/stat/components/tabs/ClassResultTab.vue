@@ -104,7 +104,8 @@
               <!-- 결과: 편집 가능하면 표 안에서 바로 고름 -->
               <template v-if="editableApp(row.app)">
                 <!-- 결과: 고르면 바로 저장 (예비는 번호까지 넣어야 저장). 방향키·Enter로 칸 이동 -->
-                <td class="px-1 py-1 border border-slate-200" :class="STATUS[draftOf(row.app).status].cell">
+                <td class="relative px-1 py-1 border border-slate-200" :class="STATUS[draftOf(row.app).status].cell">
+                  <sup v-if="isEditedSinceSheet(row.app)" class="absolute top-0 right-0.5 text-[11px] font-black text-indigo-700 leading-none pointer-events-none" :title="EDITED_TITLE">*</sup>
                   <select :value="draftOf(row.app).status" :data-r="ri" data-c="0"
                     @change="onStatusChange(row, ri, $event.target.value)" @keydown="onGridKey($event, row, ri, 0)"
                     class="w-full px-1.5 py-1 rounded-lg border border-slate-300 bg-white text-xs font-bold focus:outline-none focus:ring-2 focus:ring-indigo-400">
@@ -137,7 +138,7 @@
               </template>
               <template v-else>
                 <td class="px-2 py-1.5 border border-slate-200 text-center" :class="STATUS[statusOf(row.app)].cell" :title="cellTitle(row.app)">
-                  <span class="px-1.5 py-0.5 rounded-md text-[10px] font-black whitespace-nowrap" :class="STATUS[statusOf(row.app)].badge">{{ STATUS[statusOf(row.app)].label }}</span>
+                  <span class="px-1.5 py-0.5 rounded-md text-[10px] font-black whitespace-nowrap" :class="STATUS[statusOf(row.app)].badge">{{ STATUS[statusOf(row.app)].label }}</span><sup v-if="isEditedSinceSheet(row.app)" class="ml-0.5 text-[11px] font-black text-indigo-700" :title="EDITED_TITLE">*</sup>
                   <p v-if="PASS.has(statusOf(row.app)) && minWarnOnPass(minOf(row.st, row.app))" class="m-0 mt-0.5 text-[10px] font-black text-rose-600">⚠ 최저 미충족인데 합격</p>
                 </td>
                 <td class="px-2 py-1.5 border border-slate-200 text-center text-slate-700">{{ ['wait', 'chuga', 'fail'].includes(statusOf(row.app)) ? rankOf(row.app) : '' }}</td>
@@ -151,6 +152,7 @@
       </div>
       <div class="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3 border-t border-slate-100 text-[11px] text-slate-500">
         <span v-for="(s, k) in STATUS" :key="k"><span class="px-1.5 py-0.5 rounded-md font-black" :class="s.badge">{{ s.label }}</span></span>
+        <span v-if="resultMarks.size" :title="EDITED_TITLE"><sup class="text-[11px] font-black text-indigo-700">*</sup> 대교협 xlsx 업로드 뒤 학생·교사가 입력·수정·삭제함</span>
         <span class="ml-auto">수능최저는 6장 카드와 같은 시스템 판단(참고용)입니다.</span>
       </div>
     </div>
@@ -248,7 +250,7 @@ import { ref, computed, onMounted, watch, nextTick } from 'vue'
 import { Doughnut, Bar } from 'vue-chartjs'
 import { Chart as ChartJS, BarController, LineController } from 'chart.js'
 import { useData } from '../../composables/useStatData'
-import { staffIsAllowed, staffSubmitResult, staffClearResult, staffManualAdd, staffManualDelete } from '../../../api/kcueResultApi'
+import { staffIsAllowed, staffSubmitResult, staffClearResult, staffManualAdd, staffManualDelete, staffResultMarks } from '../../../api/kcueResultApi'
 import { judgeMinScore, minWarnOnPass, MIN_CHECK_STYLE } from '../../utils/minScoreCheck'
 
 ChartJS.register(BarController, LineController)   // 막대 그래프 안에 합격률 선을 함께 그림
@@ -500,6 +502,42 @@ watch(isStaffUser, async (v) => {
   }
 }, { immediate: true })
 const editableApp = (a) => canEdit.value && !!appKeyOf(a)
+
+// ── '*' 표시: 학생·교사가 화면에서 입력·수정·삭제했고, 지금 결과가 마지막 대교협 xlsx 값과 다른 지원 ──
+//  다음 xlsx 가 같은 결과로 들어오면 자연히 사라지고, 여전히 다르면 남음
+const resultMarks = ref(new Map())   // app_key → { s: 대교협 시트 값, t: 화면 입력 있음 }
+async function loadResultMarks() {
+  if (!staffOk.value || !hasLinkedRows.value || !selectedAcademicYear.value) return
+  try {
+    const list = await staffResultMarks(selectedAcademicYear.value)
+    resultMarks.value = new Map((list || []).map((x) => [x.k, { s: x.s || {}, t: !!x.t }]))
+  } catch {
+    resultMarks.value = new Map()   // 서버에 18단계가 없으면 표시 없이 그대로
+  }
+}
+watch([staffOk, hasLinkedRows, selectedAcademicYear], loadResultMarks, { immediate: true })
+const sheetAsApp = (s) => ({
+  stage1: s.stage1 || '', finalStage: s.final || '', failReason: s.fail_reason || '',
+  candidateRank: s.wait_type || '', registerStatus: s.register || '', rawRow: { col_25: s.wait_rank || '' },
+})
+// 화면에 보이는 뜻(결과 / 예비번호 / 등록)으로 비교 — 시트 표기 차이는 무시
+const shownOf = (a) => {
+  const c = currentOf(a)
+  return `${c.status}|${['wait', 'chuga', 'fail'].includes(c.status) ? c.rank : ''}|${PASS.has(c.status) && c.register ? 'Y' : ''}`
+}
+function isEditedSinceSheet(a) {
+  const m = resultMarks.value.get(appKeyOf(a))
+  return !!m && m.t && shownOf(a) !== shownOf(sheetAsApp(m.s))
+}
+// 이 화면에서 저장·삭제한 건도 바로 '화면 입력 있음'으로
+function markTouched(a) {
+  const k = appKeyOf(a)
+  if (!k) return
+  const next = new Map(resultMarks.value)
+  next.set(k, { s: next.get(k)?.s || {}, t: true })
+  resultMarks.value = next
+}
+const EDITED_TITLE = '대교협 xlsx를 올린 뒤 학생·교사가 입력·수정·삭제한 결과입니다 (지금 대교협 자료와 다름).\n다음 대교협 xlsx에 같은 결과로 들어오면 * 가 사라집니다.'
 function cellTitle(a) {
   if (!isStaffUser.value || appKeyOf(a)) return ''
   return '합불 입력 시스템과 연결되지 않은 지원이라 여기서 수정할 수 없습니다.'
@@ -593,6 +631,7 @@ async function saveRow(row) {
     const res = await staffSubmitResult(appKeyOf(app), vals, true)
     if (res?.status !== 'saved') throw new Error('저장하지 못했습니다. 잠시 후 다시 시도하세요.')
     applyLocally(app, vals)
+    markTouched(app)
     drafts.value.delete(app)
     savedKey.value = row.id
     clearTimeout(savedTimer)
@@ -655,6 +694,7 @@ async function clearRow(row) {
     const res = await staffClearResult(appKeyOf(app))
     if (res?.status !== 'saved') throw new Error('지우지 못했습니다.')
     applyLocally(app, { stage1: '', final: '', fail_reason: '', wait_type: '', wait_rank: '', register: '' })
+    markTouched(app)
     drafts.value.delete(app)
   } catch (e) {
     const msg = String(e.message || '')
