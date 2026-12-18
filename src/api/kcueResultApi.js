@@ -196,7 +196,12 @@ export async function studentEnrollBegin(studentCode, phone) {
   })
 }
 
-/** 퀴즈 답 + 새 패턴 저장. 성공 시 세션 저장 후 { ok: true } */
+/** 퀴즈 정답 확인: 맞으면 { ok: true }, 틀리면 { error, message } (그 시도는 서버에서 끝남) */
+export async function studentQuizCheck(quizId, answers) {
+  return rpc('kcue_student_quiz_check', { p_quiz_id: quizId, p_answers: answers })
+}
+
+/** 퀴즈를 통과한 뒤 새 패턴 저장. 성공 시 세션 저장 후 { ok: true } */
 export async function studentEnrollFinish(quizId, answers, pattern) {
   const data = await rpc('kcue_student_enroll_finish', {
     p_quiz_id: quizId,

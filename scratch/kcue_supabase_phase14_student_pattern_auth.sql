@@ -62,6 +62,7 @@ create table if not exists kcue_private.student_quiz (
   created_at   timestamptz not null default now(),
   expires_at   timestamptz not null
 );
+alter table kcue_private.student_quiz add column if not exists verified boolean not null default false;  -- 정답을 모두 맞혔는지 (맞혀야 패턴 설정으로 넘어감)
 create index if not exists idx_kcue_student_quiz_code on kcue_private.student_quiz (student_code);
 
 alter table kcue_private.student_auth    enable row level security;
@@ -341,21 +342,56 @@ begin
   end loop;
 
   delete from kcue_private.student_quiz where student_code = v_code;
-  insert into kcue_private.student_quiz (student_code, answers, expires_at)
-  values (v_code, v_ans, now() + interval '10 minutes')
+  insert into kcue_private.student_quiz (student_code, answers, expires_at, verified)
+  values (v_code, v_ans, now() + interval '10 minutes', jsonb_array_length(v_ans) = 0)   -- 문제가 없으면 바로 통과
   returning id into v_id;
 
   return jsonb_build_object('quiz_id', v_id, 'questions', v_quiz, 'expires_in', 600);
 end;
 $$;
 
--- 4-3. 처음 설정 2단계: 퀴즈 정답 확인 + 패턴 저장 + 이 브라우저 등록 + 세션
+-- 4-3a. 퀴즈 정답 확인: 틀리면 그 자리에서 이번 시도를 끝냄 (퀴즈 삭제, 실패 기록)
+create or replace function public.kcue_student_quiz_check(p_quiz_id uuid, p_answers jsonb)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  v_quiz record;
+  v_code text;
+  v_left integer;
+begin
+  select * into v_quiz from kcue_private.student_quiz where id = p_quiz_id and expires_at > now();
+  if not found then
+    return jsonb_build_object('error', 'expired', 'message', '시간이 지났습니다. 처음부터 다시 시작해 주세요');
+  end if;
+  v_code := v_quiz.student_code;
+
+  perform pg_advisory_xact_lock(hashtext('kcue_login:' || v_code));
+
+  if kcue_private.ip_locked() or kcue_private.recent_fails(v_code, 'quiz', 60) >= 3 then
+    delete from kcue_private.student_quiz where id = v_quiz.id;
+    return jsonb_build_object('error', 'locked', 'message', '본인 확인 실패가 많아 1시간 동안 잠겼습니다');
+  end if;
+
+  if jsonb_typeof(coalesce(p_answers, '[]'::jsonb)) <> 'array' or coalesce(p_answers, '[]'::jsonb) <> v_quiz.answers then
+    perform kcue_private.log_attempt(v_code, false, 'quiz');
+    delete from kcue_private.student_quiz where id = v_quiz.id;
+    v_left := greatest(0, 3 - kcue_private.recent_fails(v_code, 'quiz', 60));
+    return jsonb_build_object('error', 'quiz_failed',
+      'message', case when v_left > 0
+        then '선택한 항목이 맞지 않아 본인 확인을 중단했습니다. 처음부터 다시 해 주세요 (남은 기회 ' || v_left || '번)'
+        else '선택한 항목이 맞지 않습니다. 실패가 많아 1시간 동안 잠겼습니다' end);
+  end if;
+
+  update kcue_private.student_quiz set verified = true, expires_at = now() + interval '10 minutes' where id = v_quiz.id;
+  return jsonb_build_object('ok', true);
+end;
+$$;
+
+-- 4-3b. 처음 설정 2단계: 퀴즈 통과 확인 + 패턴 저장 + 이 브라우저 등록 + 세션
 create or replace function public.kcue_student_enroll_finish(p_quiz_id uuid, p_answers jsonb, p_pattern text, p_device text)
 returns jsonb language plpgsql security definer set search_path = '' as $$
 declare
   v_quiz  record;
   v_code  text;
-  v_left  integer;
 begin
   perform kcue_private.purge_stale_auth();
   if p_device is null or p_device !~ '^[0-9a-f]{64}$' then
@@ -381,12 +417,9 @@ begin
     return jsonb_build_object('error', 'already', 'message', '이미 패턴이 설정되어 있습니다');
   end if;
 
-  if jsonb_typeof(coalesce(p_answers, '[]'::jsonb)) <> 'array' or coalesce(p_answers, '[]'::jsonb) <> v_quiz.answers then
-    perform kcue_private.log_attempt(v_code, false, 'quiz');
-    delete from kcue_private.student_quiz where id = v_quiz.id;
-    v_left := greatest(0, 3 - kcue_private.recent_fails(v_code, 'quiz', 60));
-    return jsonb_build_object('error', 'quiz_failed',
-      'message', '선택한 항목이 맞지 않습니다. 처음부터 다시 해 주세요 (남은 기회 ' || v_left || '번)');
+  -- 퀴즈 정답 확인(kcue_student_quiz_check)을 통과한 퀴즈만 인정 (p_answers 는 호환용으로 받기만 함)
+  if not v_quiz.verified then
+    return jsonb_build_object('error', 'quiz_failed', 'message', '본인 확인 문제를 먼저 풀어 주세요');
   end if;
 
   insert into kcue_private.student_auth (student_code, pattern_hash, year)
@@ -522,10 +555,12 @@ revoke execute on function kcue_private.touch_device(text, text)                
 
 revoke execute on function public.kcue_student_auth_state(text, text)                 from public, anon, authenticated;
 revoke execute on function public.kcue_student_enroll_begin(text, text)               from public, anon, authenticated;
+revoke execute on function public.kcue_student_quiz_check(uuid, jsonb)                from public, anon, authenticated;
 revoke execute on function public.kcue_student_enroll_finish(uuid, jsonb, text, text) from public, anon, authenticated;
 revoke execute on function public.kcue_student_pattern_login(text, text, text)        from public, anon, authenticated;
 grant  execute on function public.kcue_student_auth_state(text, text)                 to anon, authenticated;
 grant  execute on function public.kcue_student_enroll_begin(text, text)               to anon, authenticated;
+grant  execute on function public.kcue_student_quiz_check(uuid, jsonb)                to anon, authenticated;
 grant  execute on function public.kcue_student_enroll_finish(uuid, jsonb, text, text) to anon, authenticated;
 grant  execute on function public.kcue_student_pattern_login(text, text, text)        to anon, authenticated;
 

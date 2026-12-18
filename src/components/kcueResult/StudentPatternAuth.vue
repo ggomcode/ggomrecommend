@@ -26,10 +26,10 @@
             <label for="sp-code" class="block text-sm font-bold text-slate-700 mb-1.5">학번 (5자리)</label>
             <input
               id="sp-code" v-model="codeInput" type="text" inputmode="numeric" autocomplete="off" maxlength="5"
-              placeholder="예: 30406" :disabled="busy"
+              placeholder="예: 31301" :disabled="busy"
               class="w-full px-4 py-3.5 rounded-2xl border border-slate-300 text-lg font-bold tracking-widest focus:outline-none focus:ring-2 focus:ring-indigo-500"
             />
-            <p class="text-xs text-slate-500 m-0 mt-1">3학년 + 반 2자리 + 번호 2자리 (3학년 4반 6번 → 30406)</p>
+            <p class="text-xs text-slate-500 m-0 mt-1">3학년 + 반 2자리 + 번호 2자리 (3학년 13반 1번 → 31301)</p>
           </div>
           <p v-if="message" class="text-sm font-bold text-rose-600 m-0 p-3 rounded-2xl bg-rose-50 border border-rose-200">{{ message }}</p>
           <button type="submit" :disabled="busy || codeDigits.length !== 5"
@@ -51,7 +51,7 @@
         <form @submit.prevent="submitPhone" class="space-y-4" autocomplete="off">
           <input
             v-model="phoneInput" type="tel" inputmode="numeric" autocomplete="off" maxlength="13"
-            placeholder="010-0000-0000" :disabled="busy"
+            placeholder="01012345678" :disabled="busy"
             class="w-full px-4 py-3.5 rounded-2xl border border-slate-300 text-lg font-bold tracking-wider focus:outline-none focus:ring-2 focus:ring-indigo-500"
           />
           <p v-if="message" class="text-sm font-bold text-rose-600 m-0 p-3 rounded-2xl bg-rose-50 border border-rose-200">{{ message }}</p>
@@ -87,8 +87,8 @@
           </label>
         </div>
         <p v-if="message" class="text-sm font-bold text-rose-600 m-0 p-3 rounded-2xl bg-rose-50 border border-rose-200">{{ message }}</p>
-        <button type="button" :disabled="!allAnswered" @click="step = 'create'"
-          class="w-full py-4 rounded-2xl bg-indigo-600 text-white text-base font-bold disabled:bg-slate-300 cursor-pointer border-none">다음</button>
+        <button type="button" :disabled="!allAnswered || busy" @click="submitQuiz"
+          class="w-full py-4 rounded-2xl bg-indigo-600 text-white text-base font-bold disabled:bg-slate-300 cursor-pointer border-none">{{ busy ? '확인 중...' : '다음' }}</button>
       </div>
 
       <!-- 4. 패턴 만들기 -->
@@ -135,6 +135,7 @@ import PatternPad from './PatternPad.vue'
 import {
   studentAuthState,
   studentEnrollBegin,
+  studentQuizCheck,
   studentEnrollFinish,
   studentPatternLogin,
 } from '../../api/kcueResultApi'
@@ -220,6 +221,28 @@ async function submitPhone() {
     answers.value = questions.value.map(() => '')
     firstPattern.value = ''
     step.value = questions.value.length ? 'quiz' : 'create'
+  } catch (e) {
+    message.value = e.message || '확인 중 오류가 발생했습니다.'
+  } finally {
+    busy.value = false
+  }
+}
+
+// 퀴즈 답을 바로 서버에서 확인: 틀리면 그 자리에서 본인 확인을 멈추고 처음 화면으로
+async function submitQuiz() {
+  message.value = ''
+  busy.value = true
+  try {
+    const res = await studentQuizCheck(quizId.value, answers.value)
+    if (res?.error) {
+      message.value = res.message || '본인 확인에 실패했습니다.'
+      quizId.value = ''
+      questions.value = []
+      answers.value = []
+      step.value = props.fixedCode ? 'phone' : 'code'
+      return
+    }
+    step.value = 'create'
   } catch (e) {
     message.value = e.message || '확인 중 오류가 발생했습니다.'
   } finally {
