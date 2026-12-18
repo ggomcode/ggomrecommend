@@ -10,7 +10,10 @@
     </div>
 
     <template v-else>
-      <p class="text-xs font-bold text-indigo-700 m-0 px-3 py-2 rounded-xl bg-indigo-50 border border-indigo-100">📱 이 화면은 스마트폰에서만 이용할 수 있습니다. (노트북·컴퓨터 접속 불가)</p>
+      <div class="mb-6 px-3 py-2.5 rounded-xl bg-indigo-50 border border-indigo-100 text-xs text-indigo-800 leading-relaxed">
+        <p class="font-bold m-0">📱 이 화면은 <strong>본인의 스마트폰</strong>에서만 이용할 수 있습니다. (노트북·컴퓨터 접속 불가)</p>
+        <p class="m-0 mt-1">다른 학생의 스마트폰에서 사용하면 <strong>본인 스마트폰에서의 사용이 제한</strong>됩니다.</p>
+      </div>
 
       <!-- 1. 학번 입력 (Secret 링크 화면) -->
       <div v-if="step === 'code'" class="space-y-4">
@@ -67,7 +70,7 @@
       <!-- 3. 퀴즈 -->
       <div v-else-if="step === 'quiz'" class="space-y-4">
         <div>
-          <p class="text-lg font-black m-0">내가 지원한 학과는?</p>
+          <p class="text-lg font-black m-0">내가 지원한 학과(학부)는?</p>
           <p class="text-sm text-slate-600 m-0 mt-1.5 leading-relaxed">
             대학마다 <strong>내가 지원한 학과</strong>를 하나씩 고르세요. ({{ questions.length }}문제)
           </p>
