@@ -1778,7 +1778,9 @@ export function useStatData() {
     const worksheet = XLSX.utils.json_to_sheet(exportData)
     const workbook = XLSX.utils.book_new()
     XLSX.utils.book_append_sheet(workbook, worksheet, '수시지원현황')
-    XLSX.writeFile(workbook, `${filename}_${new Date().toISOString().slice(0, 10)}.xlsx`)
+    // 날짜는 한국 시간 기준 (toISOString 은 UTC 라 오전 9시 전엔 전날로 나옴)
+    const kstDate = new Date(Date.now() + 9 * 60 * 60 * 1000).toISOString().slice(0, 10)
+    XLSX.writeFile(workbook, `${actualFilename}_${kstDate}.xlsx`)
   }
 
   // File upload parser
