@@ -347,6 +347,9 @@
 
             <!-- 모의결과·가채점·등급컷·수능최저·충족률·전송자료 (구글 시트 대신 xlsx) -->
             <KcueSheetFilesPanel />
+
+            <!-- 대입 경쟁률 (학년도별, 구글 스프레드시트 동기화 대신 xlsx) -->
+            <KcueCompPanel />
           </div>
 
           <!-- 4. 2027 대입 일정 구글 스프레드시트 ID (로그인 화면 캘린더 연동) -->
@@ -1520,6 +1523,7 @@ import { archiveBeforeReset, getDefaultArchiveYear } from '../../api/yearArchive
 import YearArchivePanel from '../common/YearArchivePanel.vue'
 import KcueXlsxUploadPanel from './KcueXlsxUploadPanel.vue'
 import KcueSheetFilesPanel from './KcueSheetFilesPanel.vue'
+import KcueCompPanel from './KcueCompPanel.vue'
 import { useAuthStore } from '../../stores/auth'
 import { clearAllApplicationStorage, clearAllRuralStorage } from '../../utils/storageUtils'
 import {
