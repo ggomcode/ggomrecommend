@@ -286,6 +286,7 @@ begin
     select x.univ_name, x.depts
     from (
       select a.univ_name,
+             bool_and(a.is_college) as is_col,   -- 전문대 여부 (4년제를 먼저 출제하려고)
              array_agg(distinct coalesce(nullif(btrim(a.eval_unit), ''), nullif(btrim(a.dept), ''), nullif(btrim(a.label_dept), '')))
                filter (where coalesce(nullif(btrim(a.eval_unit), ''), nullif(btrim(a.dept), ''), nullif(btrim(a.label_dept), '')) is not null) as depts
       from kcue_private.applications a
@@ -293,7 +294,7 @@ begin
       group by a.univ_name
     ) x
     where x.depts is not null
-    order by random()
+    order by x.is_col, random()   -- 4년제 우선(false 가 먼저), 4년제가 모자랄 때만 전문대로 채움
     limit v_want
   loop
     v_correct := r.depts[1 + floor(random() * array_length(r.depts, 1))::integer];
