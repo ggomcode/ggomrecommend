@@ -693,12 +693,15 @@
                 <span class="text-[10px] text-slate-400">폴더 ID 또는 폴더 주소를 붙여넣으세요 (GAS 실행 계정이 쓰기 가능한 폴더)</span>
               </div>
               <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                <input v-model="rollbookDriveFolders.folder" type="text" placeholder="결석계 PDF 폴더"
-                  class="text-xs font-mono bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg p-2 focus:outline-none focus:ring-2 focus:ring-indigo-400 text-slate-800 dark:text-white" />
-                <input v-model="rollbookDriveFolders.parent" type="text" placeholder="학부모 서명 폴더"
-                  class="text-xs font-mono bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg p-2 focus:outline-none focus:ring-2 focus:ring-indigo-400 text-slate-800 dark:text-white" />
-                <input v-model="rollbookDriveFolders.student" type="text" placeholder="학생 서명 폴더"
-                  class="text-xs font-mono bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg p-2 focus:outline-none focus:ring-2 focus:ring-indigo-400 text-slate-800 dark:text-white" />
+                <label v-for="f in [
+                    { key: 'folder', title: '결석계 PDF 저장 폴더' },
+                    { key: 'parent', title: '학부모 서명 이미지 폴더' },
+                    { key: 'student', title: '학생 서명 이미지 폴더' }
+                  ]" :key="f.key" class="flex flex-col gap-1 min-w-0">
+                  <span class="text-[11px] font-semibold text-slate-600 dark:text-slate-400">{{ f.title }}</span>
+                  <input v-model="rollbookDriveFolders[f.key]" type="text" :placeholder="`${f.title} ID 또는 주소`"
+                    class="text-xs font-mono bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg p-2 focus:outline-none focus:ring-2 focus:ring-indigo-400 text-slate-800 dark:text-white" />
+                </label>
               </div>
               <div class="flex justify-end">
                 <button
