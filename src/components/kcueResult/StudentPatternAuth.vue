@@ -10,6 +10,8 @@
     </div>
 
     <template v-else>
+      <p class="text-xs font-bold text-indigo-700 m-0 px-3 py-2 rounded-xl bg-indigo-50 border border-indigo-100">📱 이 화면은 스마트폰에서만 이용할 수 있습니다. (노트북·컴퓨터 접속 불가)</p>
+
       <!-- 1. 학번 입력 (Secret 링크 화면) -->
       <div v-if="step === 'code'" class="space-y-4">
         <div>
