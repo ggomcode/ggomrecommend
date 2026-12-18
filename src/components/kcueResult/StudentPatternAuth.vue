@@ -12,7 +12,7 @@
     <template v-else>
       <div class="mb-6 px-3 py-2.5 rounded-xl bg-indigo-50 border border-indigo-100 text-xs text-indigo-800 leading-relaxed">
         <p class="font-bold m-0">📱 이 화면은 <strong>본인의 스마트폰</strong>에서만 이용할 수 있습니다. (노트북·컴퓨터 접속 불가)</p>
-        <p class="m-0 mt-1">브라우저는 <strong>2개까지만</strong> 등록됩니다. 다른 학생의 스마트폰에서 사용하면 <strong>본인 스마트폰에서의 사용이 제한</strong>됩니다.</p>
+        <p class="m-0 mt-1">브라우저는 <strong>종류마다 1개씩, 모두 2개까지만</strong> 등록됩니다. (예: 카카오톡 1개 + 크롬 1개) 다른 학생의 스마트폰에서 사용하면 <strong>본인 스마트폰에서의 사용이 제한</strong>됩니다.</p>
       </div>
 
       <!-- 1. 학번 입력 (Secret 링크 화면) -->
@@ -103,21 +103,49 @@
           <p class="m-0 font-black">⚠ 패턴을 꼭 기억해 두세요!</p>
           <p class="m-0 mt-1">잊어버리면 스스로 찾을 수 없고, <strong>담임 선생님께 초기화를 요청</strong>해야 합니다. 다른 사람이 알지 못하게 하고, 기억하기 쉬운 모양으로 정하세요.</p>
         </div>
+        <div class="p-3.5 rounded-2xl bg-rose-50 border border-rose-300 text-sm text-rose-900 leading-relaxed">
+          <p class="m-0 font-black">⚠ 지금 쓰는 이 브라우저({{ browserLabel }})가 등록됩니다</p>
+          <p class="m-0 mt-1">앞으로 <strong>이 브라우저로만</strong> 접속하세요. 브라우저는 종류마다 1개씩, 모두 2개까지만 등록되고 <strong>3번째부터는 등록할 수 없습니다.</strong> 다른 브라우저로는 들어가지 못할 수 있으니 처음 등록한 브라우저를 계속 사용하세요.</p>
+        </div>
         <PatternPad :disabled="busy" :error="padError" @complete="onCreate" />
         <p v-if="message" class="text-sm font-bold text-rose-600 m-0 p-3 rounded-2xl bg-rose-50 border border-rose-200">{{ message }}</p>
         <button v-if="firstPattern" type="button" @click="firstPattern = ''; message = ''"
           class="text-xs text-slate-500 underline bg-transparent border-none cursor-pointer p-0">처음부터 다시 그리기</button>
       </div>
 
-      <!-- 5. 패턴 로그인 -->
+      <!-- 5-a. 로그인: 전화번호 -->
+      <div v-else-if="step === 'login_phone'" class="space-y-4">
+        <div>
+          <p class="text-lg font-black m-0">본인 확인</p>
+          <p class="text-sm text-slate-600 m-0 mt-1.5 leading-relaxed">
+            학번 <strong>{{ code }}</strong> · 학생 본인 휴대전화 번호 <strong>전체</strong>를 입력하세요. 다음 화면에서 패턴을 그립니다.
+          </p>
+        </div>
+        <form @submit.prevent="submitLoginPhone" class="space-y-4" autocomplete="off">
+          <input
+            v-model="phoneInput" type="tel" inputmode="numeric" autocomplete="off" maxlength="13"
+            placeholder="01012345678" :disabled="busy"
+            class="w-full px-4 py-3.5 rounded-2xl border border-slate-300 text-lg font-bold tracking-wider focus:outline-none focus:ring-2 focus:ring-indigo-500"
+          />
+          <p v-if="message" class="text-sm font-bold text-rose-600 m-0 p-3 rounded-2xl bg-rose-50 border border-rose-200">{{ message }}</p>
+          <button type="submit" :disabled="busy || phoneDigits.length < 10"
+            class="w-full py-4 rounded-2xl bg-indigo-600 text-white text-base font-bold disabled:bg-slate-300 cursor-pointer border-none">다음</button>
+        </form>
+        <button v-if="!fixedCode" type="button" @click="resetToCode" class="text-xs text-slate-500 underline bg-transparent border-none cursor-pointer p-0">학번 다시 입력</button>
+      </div>
+
+      <!-- 5-b. 로그인: 패턴 -->
       <div v-else-if="step === 'login'" class="space-y-4">
         <div>
           <p class="text-lg font-black m-0">패턴을 그려 주세요</p>
           <p class="text-sm text-slate-600 m-0 mt-1.5 leading-relaxed">
             학번 <strong>{{ code }}</strong>
-            <span v-if="state === 'new_device'"><br />이 브라우저는 처음입니다. 패턴이 맞으면 등록됩니다. (한 학생당 브라우저 2개까지)</span>
+            <span v-if="state === 'new_device'"><br />이 브라우저는 처음입니다. 정보가 맞으면 등록됩니다. (브라우저 종류마다 1개, 모두 2개까지)</span>
           </p>
         </div>
+        <p v-if="state === 'new_device'" class="text-xs font-bold text-amber-900 m-0 p-3 rounded-2xl bg-amber-50 border border-amber-300 leading-relaxed">
+          ⚠ 지금 쓰는 브라우저({{ browserLabel }})는 아직 등록되지 않았습니다. <strong>처음 등록할 때 사용한 브라우저로 접속</strong>해 주세요. 이미 2개가 등록되었거나 같은 종류가 등록되어 있으면 이 브라우저로는 들어갈 수 없습니다.
+        </p>
         <PatternPad :disabled="busy" :error="padError" @complete="onLogin" />
         <p v-if="message" class="text-sm font-bold text-rose-600 m-0 p-3 rounded-2xl bg-rose-50 border border-rose-200">{{ message }}</p>
         <p class="text-xs text-slate-500 m-0 leading-relaxed">
@@ -163,6 +191,21 @@ const codeDigits = computed(() => String(codeInput.value || '').replace(/\D/g, '
 const phoneDigits = computed(() => String(phoneInput.value || '').replace(/\D/g, ''))
 const allAnswered = computed(() => questions.value.length === 0 || questions.value.every((_, i) => !!answers.value[i]))
 
+// 지금 쓰는 브라우저 종류 (학생에게 보여 주는 안내용. 서버의 종류 구분과 같은 기준)
+const browserLabel = computed(() => {
+  const u = (typeof navigator !== 'undefined' && navigator.userAgent) || ''
+  if (/KAKAOTALK/i.test(u)) return '카카오톡'
+  if (/NAVER(|NAVER/|NaverApp/i.test(u)) return '네이버앱'
+  if (/Instagram|FBAN|FBAV|FB_IAB|Line/|DaumApps/i.test(u)) return '기타 앱'
+  if (/SamsungBrowser/i.test(u)) return '삼성인터넷'
+  if (/Whale//i.test(u)) return '웨일'
+  if (/EdgA|EdgiOS|Edg//i.test(u)) return '엣지'
+  if (/CriOS|Chrome//i.test(u)) return '크롬'
+  if (/FxiOS|Firefox/i.test(u)) return '파이어폭스'
+  if (/Safari//i.test(u)) return '사파리'
+  return '이 브라우저'
+})
+
 // 스마트폰(터치 화면)에서만 허용
 const isPhone = computed(() => {
   try {
@@ -185,7 +228,7 @@ async function checkState(c) {
     if (res?.error) { message.value = res.message || '확인하지 못했습니다.'; step.value = 'code'; return }
     code.value = c
     state.value = res.state
-    step.value = res.state === 'enroll' ? 'phone' : 'login'
+    step.value = res.state === 'enroll' ? 'phone' : 'login_phone'
   } catch (e) {
     message.value = e.message || '확인 중 오류가 발생했습니다.'
     if (!props.fixedCode) step.value = 'code'
@@ -250,6 +293,13 @@ async function submitQuiz() {
   }
 }
 
+// 로그인 1단계: 전화번호를 받아 두고 패턴 화면으로 (전화번호와 패턴은 마지막에 서버가 한꺼번에 확인)
+function submitLoginPhone() {
+  if (phoneDigits.value.length < 10) return
+  message.value = ''
+  step.value = 'login'
+}
+
 async function onCreate(seq) {
   message.value = ''
   if (seq.length < 4) {
@@ -297,12 +347,16 @@ async function onLogin(seq) {
   }
   busy.value = true
   try {
-    const res = await studentPatternLogin(code.value, seq)
+    const res = await studentPatternLogin(code.value, seq, phoneDigits.value)
     if (!res.ok) {
+      // 틀리면 이번 시도를 끝내고 전화번호 입력부터 다시 (어느 쪽이 틀렸는지는 알려 주지 않음)
       message.value = res.message || '확인하지 못했습니다.'
       flashError()
+      phoneInput.value = ''
+      step.value = 'login_phone'
       return
     }
+    phoneInput.value = ''
     emit('verified', code.value)
   } catch (e) {
     message.value = e.message || '확인 중 오류가 발생했습니다.'

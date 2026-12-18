@@ -214,12 +214,13 @@ export async function studentEnrollFinish(quizId, answers, pattern) {
   return { ok: true }
 }
 
-/** 패턴으로 로그인. 성공 시 세션 저장 후 { ok: true } */
-export async function studentPatternLogin(studentCode, pattern) {
+/** 학번 + 전화번호 + 패턴으로 로그인. 성공 시 세션 저장 후 { ok: true } */
+export async function studentPatternLogin(studentCode, pattern, phone) {
   const data = await rpc('kcue_student_pattern_login', {
     p_student_code: String(studentCode || '').trim(),
     p_pattern: String(pattern || ''),
-    p_device: getDeviceKey()
+    p_device: getDeviceKey(),
+    p_phone: String(phone || '')
   })
   if (data?.error) return { ok: false, error: data.error, message: data.message }
   saveSession(data)

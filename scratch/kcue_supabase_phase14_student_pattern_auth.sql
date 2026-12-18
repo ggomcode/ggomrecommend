@@ -8,9 +8,10 @@
 --       - 지원 대학이 그보다 적으면 그 수만큼, 지원이 0건이면 퀴즈 없이 패턴 설정
 --       - 퀴즈 보기 글자 = 전송 자료 J열 '평가단위명'(eval_unit),
 --         비어 있으면 '2027수시' 시트 M열 '모집단위'(dept), 그것도 없으면 label_dept
---   · 그 뒤 : 학번 + 패턴으로만 로그인 (휴대전화 번호로는 더 이상 로그인 불가)
---   · 브라우저마다 기기 키를 따로 발급 (한 학생당 2개까지. 3번째 브라우저는 패턴이 맞아도 거절하고,
---     기존 2개 브라우저의 로그인은 유지. 관리자가 낡은 브라우저를 삭제하면 새로 등록 가능)
+--   · 그 뒤 : 학번 + 휴대전화 번호 + 패턴 (셋 모두 맞아야 로그인. 퀴즈는 처음 한 번만)
+--   · 브라우저마다 기기 키를 따로 발급. 브라우저 종류(카카오톡·크롬·사파리 …)마다 1개만, 전체 2개까지.
+--     이미 등록된 종류나 3번째 브라우저는 패턴이 맞아도 거절하고, 기존 브라우저의 로그인은 유지.
+--     관리자가 기존 브라우저를 삭제하면 새로 등록 가능
 --   · 패턴·기기는 학년도(apps:year)별로 구분: 학년도가 바뀌면 지난 학년도 것은 자동 폐기
 --     (학번은 해마다 다른 학생이 쓰므로 이월되면 안 됨)
 --   · 이 SQL 을 실행하면 기존 로그인 세션은 모두 끊기고, 모든 학생이 패턴을 새로 정해야 함
@@ -44,14 +45,16 @@ create table if not exists kcue_private.student_devices (
   created_at   timestamptz not null default now(),
   last_used_at timestamptz not null default now(),
   user_agent   text,
-  year         text
+  year         text,
+  ua_kind      text                       -- 브라우저 종류(카카오톡/크롬/사파리 …). 종류마다 1개만 등록 가능
 );
 create index if not exists idx_kcue_student_devices_code on kcue_private.student_devices (student_code);
 
 -- 이전 버전 14단계로 이미 만들어진 테이블에 학년도 열 추가 + 기존 행은 지금 학년도 것으로 표시
 alter table kcue_private.student_auth    add column if not exists year text;
 alter table kcue_private.student_devices add column if not exists year text;
-update kcue_private.student_auth    set year = (select value from kcue_private.settings where key = 'apps:year') where year is null;
+alter table kcue_private.student_devices add column if not exists ua_kind text;
+update kcue_private.student_auth   set year = (select value from kcue_private.settings where key = 'apps:year') where year is null;
 update kcue_private.student_devices set year = (select value from kcue_private.settings where key = 'apps:year') where year is null;
 
 -- 본인 확인 퀴즈 (연락처 확인을 통과한 뒤 만들어짐 → 이 행이 있으면 연락처 확인 완료)
@@ -115,6 +118,34 @@ returns boolean language sql immutable set search_path = '' as $$
      and (select count(distinct c) from regexp_split_to_table(p, '') c) = char_length(p);
 $$;
 
+-- 지금 요청의 접속 환경(user-agent)
+create or replace function kcue_private.client_ua()
+returns text language plpgsql stable set search_path = '' as $$
+begin
+  return left(current_setting('request.headers', true)::json ->> 'user-agent', 200);
+exception when others then
+  return null;
+end;
+$$;
+
+-- 접속 환경 → 브라우저 종류 (앞에서부터 먼저 맞는 것)
+create or replace function kcue_private.ua_kind(p_ua text)
+returns text language sql immutable set search_path = '' as $$
+  select case
+    when p_ua is null or btrim(p_ua) = ''                    then '기타'
+    when p_ua ~* 'KAKAOTALK'                                 then '카카오톡'
+    when p_ua ~* 'NAVER\(|NAVER/|NaverApp'                   then '네이버앱'
+    when p_ua ~* 'Instagram|FBAN|FBAV|FB_IAB|Line/|DaumApps' then '기타 앱'
+    when p_ua ~* 'SamsungBrowser'                            then '삼성인터넷'
+    when p_ua ~* 'Whale/'                                    then '웨일'
+    when p_ua ~* 'EdgA|EdgiOS|Edg/'                          then '엣지'
+    when p_ua ~* 'CriOS|Chrome/'                             then '크롬'
+    when p_ua ~* 'FxiOS|Firefox'                             then '파이어폭스'
+    when p_ua ~* 'Safari/'                                   then '사파리'
+    else '기타'
+  end;
+$$;
+
 -- 현재 학년도
 create or replace function kcue_private.cur_year()
 returns text language sql stable set search_path = '' as $$
@@ -174,11 +205,11 @@ begin
   where device_hash = v_hash and student_code = p_code;
   if found then return; end if;
 
-  insert into kcue_private.student_devices (device_hash, student_code, user_agent, year)
-  values (v_hash, p_code, v_ua, kcue_private.cur_year())
+  insert into kcue_private.student_devices (device_hash, student_code, user_agent, year, ua_kind)
+  values (v_hash, p_code, v_ua, kcue_private.cur_year(), kcue_private.ua_kind(v_ua))
   on conflict (device_hash) do update
     set student_code = excluded.student_code, last_used_at = now(),
-        user_agent = excluded.user_agent, year = excluded.year;
+        user_agent = excluded.user_agent, year = excluded.year, ua_kind = excluded.ua_kind;
 
   delete from kcue_private.student_devices d
   where d.student_code = p_code
@@ -189,6 +220,9 @@ begin
     );
 end;
 $$;
+
+-- 이전 버전으로 등록된 기기에 브라우저 종류 채우기
+update kcue_private.student_devices set ua_kind = kcue_private.ua_kind(user_agent) where ua_kind is null;
 
 -- ---------------------------------------------------------------------
 -- 3. 기존 연락처 로그인은 없앰 + 기존 세션 모두 종료
@@ -433,23 +467,32 @@ begin
 end;
 $$;
 
--- 4-4. 패턴 로그인 (등록된 브라우저는 기기 키 갱신, 새 브라우저는 패턴이 맞으면 새 키 등록)
-create or replace function public.kcue_student_pattern_login(p_student_code text, p_pattern text, p_device text)
+-- 4-4. 로그인: 학번 + 휴대전화 번호 + 패턴 (셋 모두 맞아야 함)
+--      등록된 브라우저는 기기 키 갱신, 새 브라우저는(2개 미만일 때만) 새 키 등록
+--      틀렸을 때 어느 것이 틀렸는지는 알려 주지 않음
+drop function if exists public.kcue_student_pattern_login(text, text, text);
+create or replace function public.kcue_student_pattern_login(p_student_code text, p_pattern text, p_device text, p_phone text)
 returns jsonb language plpgsql security definer set search_path = '' as $$
 declare
-  v_code text := btrim(coalesce(p_student_code, ''));
-  v_hash text;
-  v_left integer;
+  v_code  text := btrim(coalesce(p_student_code, ''));
+  v_phone text := regexp_replace(coalesce(p_phone, ''), '[^0-9]', '', 'g');
+  v_hash  text;
+  v_row   jsonb;
+  v_pok   boolean;
+  v_left  integer;
+  v_kind  text;
 begin
+  if char_length(v_phone) = 10 and v_phone like '10%' then v_phone := '0' || v_phone; end if;
   perform kcue_private.purge_stale_auth();
-  if v_code !~ '^[0-9]{5}$' or p_device is null or p_device !~ '^[0-9a-f]{64}$' or not kcue_private.valid_pattern(p_pattern) then
-    return jsonb_build_object('error', 'invalid', 'message', '학번 또는 패턴이 올바르지 않습니다');
+  if v_code !~ '^[0-9]{5}$' or p_device is null or p_device !~ '^[0-9a-f]{64}$'
+     or not kcue_private.valid_pattern(p_pattern) or char_length(v_phone) < 10 then
+    return jsonb_build_object('error', 'invalid', 'message', '학번, 전화번호 또는 패턴이 올바르지 않습니다');
   end if;
 
   perform pg_advisory_xact_lock(hashtext('kcue_login:' || v_code));
 
   if kcue_private.ip_locked() or kcue_private.recent_fails(v_code, 'pattern', 15) >= 5 then
-    return jsonb_build_object('error', 'locked', 'message', '패턴을 여러 번 틀려 15분 동안 잠겼습니다');
+    return jsonb_build_object('error', 'locked', 'message', '여러 번 틀려 15분 동안 잠겼습니다');
   end if;
 
   select pattern_hash into v_hash from kcue_private.student_auth where student_code = v_code;
@@ -457,26 +500,41 @@ begin
     return jsonb_build_object('error', 'not_enrolled', 'message', '패턴이 아직 없습니다. 처음 설정을 해 주세요');
   end if;
 
-  if extensions.crypt(v_code || ':' || p_pattern, v_hash) <> v_hash then
+  -- 재학 중인 학생의 원장 (전화번호 해시 확인용)
+  select to_jsonb(es) into v_row
+  from public.enrolled_students es
+  where es.student_code = v_code and es.is_enrolled = true and es.status = 'approved'
+  limit 1;
+
+  -- 패턴과 전화번호를 모두 확인한 뒤 한꺼번에 판정 (어느 쪽이 틀렸는지 구분하지 않음)
+  v_pok := extensions.crypt(v_code || ':' || p_pattern, v_hash) = v_hash;
+  if not v_pok or v_row is null
+     or not (coalesce(v_row ->> 'student_phone_hash', '') = encode(extensions.digest(v_phone, 'sha256'), 'hex')
+          or coalesce(v_row ->> 'phone_hash', '') = encode(extensions.digest(v_phone, 'sha256'), 'hex')) then
     perform kcue_private.log_attempt(v_code, false, 'pattern');
     v_left := greatest(0, 5 - kcue_private.recent_fails(v_code, 'pattern', 15));
-    return jsonb_build_object('error', 'invalid', 'message', '학번 또는 패턴이 올바르지 않습니다 (남은 기회 ' || v_left || '번)');
+    return jsonb_build_object('error', 'invalid',
+      'message', '학번, 전화번호 또는 패턴이 올바르지 않습니다 (남은 기회 ' || v_left || '번)');
   end if;
 
-  -- 재학 중인 학생만
-  if not exists (select 1 from public.enrolled_students es
-                 where es.student_code = v_code and es.is_enrolled = true and es.status = 'approved') then
-    return jsonb_build_object('error', 'invalid', 'message', '학번 또는 패턴이 올바르지 않습니다');
-  end if;
-
-  -- 등록된 브라우저가 이미 2개이고 이 브라우저가 그중 하나가 아니면 거절 (기존 2개 브라우저의 로그인은 유지)
-  --  → 패턴을 알아도 새 브라우저로는 들어올 수 없음. 관리자가 낡은 브라우저를 삭제해야 새로 등록 가능
+  -- 처음 보는 브라우저라면 등록 가능한지 확인 (이미 등록된 브라우저의 로그인은 항상 유지)
+  --  · 브라우저 종류(카카오톡·크롬·사파리 …)마다 1개만 등록 가능
+  --  · 전체 2개까지
+  --  → 패턴·전화번호를 알아도 같은 종류의 다른 브라우저(다른 사람의 카톡 등)로는 들어올 수 없음.
+  --    관리자가 기존 브라우저를 삭제해야 새로 등록 가능
   if not exists (select 1 from kcue_private.student_devices
-                 where student_code = v_code and device_hash = encode(extensions.digest(p_device, 'sha256'), 'hex'))
-     and (select count(*) from kcue_private.student_devices where student_code = v_code) >= 2 then
-    perform kcue_private.log_attempt(v_code, false, 'device');
-    return jsonb_build_object('error', 'device_limit',
-      'message', '등록할 수 있는 브라우저 2개를 모두 사용했습니다. 이 브라우저로는 들어갈 수 없습니다. 쓰던 브라우저로 접속하거나, 담임 선생님께 브라우저 삭제를 요청하세요');
+                 where student_code = v_code and device_hash = encode(extensions.digest(p_device, 'sha256'), 'hex')) then
+    v_kind := kcue_private.ua_kind(kcue_private.client_ua());
+    if exists (select 1 from kcue_private.student_devices where student_code = v_code and ua_kind = v_kind) then
+      perform kcue_private.log_attempt(v_code, false, 'device');
+      return jsonb_build_object('error', 'device_limit',
+        'message', '이미 ' || v_kind || ' 브라우저가 등록되어 있습니다. 같은 종류의 브라우저는 1개만 등록할 수 있어 이 브라우저로는 들어갈 수 없습니다. 쓰던 브라우저로 접속하거나, 담임 선생님께 브라우저 삭제를 요청하세요');
+    end if;
+    if (select count(*) from kcue_private.student_devices where student_code = v_code) >= 2 then
+      perform kcue_private.log_attempt(v_code, false, 'device');
+      return jsonb_build_object('error', 'device_limit',
+        'message', '등록할 수 있는 브라우저 2개를 모두 사용했습니다. 이 브라우저로는 들어갈 수 없습니다. 쓰던 브라우저로 접속하거나, 담임 선생님께 브라우저 삭제를 요청하세요');
+    end if;
   end if;
 
   perform kcue_private.log_attempt(v_code, true, 'pattern');
@@ -549,6 +607,8 @@ revoke execute on function kcue_private.log_attempt(text, boolean, text)        
 revoke execute on function kcue_private.recent_fails(text, text, integer)             from public, anon, authenticated;
 revoke execute on function kcue_private.ip_locked()                                   from public, anon, authenticated;
 revoke execute on function kcue_private.valid_pattern(text)                           from public, anon, authenticated;
+revoke execute on function kcue_private.client_ua()                                   from public, anon, authenticated;
+revoke execute on function kcue_private.ua_kind(text)                                 from public, anon, authenticated;
 revoke execute on function kcue_private.cur_year()                                    from public, anon, authenticated;
 revoke execute on function kcue_private.purge_stale_auth()                            from public, anon, authenticated;
 revoke execute on function kcue_private.start_student_session(text)                   from public, anon, authenticated;
@@ -558,12 +618,12 @@ revoke execute on function public.kcue_student_auth_state(text, text)           
 revoke execute on function public.kcue_student_enroll_begin(text, text)               from public, anon, authenticated;
 revoke execute on function public.kcue_student_quiz_check(uuid, jsonb)                from public, anon, authenticated;
 revoke execute on function public.kcue_student_enroll_finish(uuid, jsonb, text, text) from public, anon, authenticated;
-revoke execute on function public.kcue_student_pattern_login(text, text, text)        from public, anon, authenticated;
+revoke execute on function public.kcue_student_pattern_login(text, text, text, text)  from public, anon, authenticated;
 grant  execute on function public.kcue_student_auth_state(text, text)                 to anon, authenticated;
 grant  execute on function public.kcue_student_enroll_begin(text, text)               to anon, authenticated;
 grant  execute on function public.kcue_student_quiz_check(uuid, jsonb)                to anon, authenticated;
 grant  execute on function public.kcue_student_enroll_finish(uuid, jsonb, text, text) to anon, authenticated;
-grant  execute on function public.kcue_student_pattern_login(text, text, text)        to anon, authenticated;
+grant  execute on function public.kcue_student_pattern_login(text, text, text, text)  to anon, authenticated;
 
 revoke execute on function public.kcue_staff_student_auth_list(text)                  from public, anon, authenticated;
 revoke execute on function public.kcue_staff_student_auth_reset(text)                 from public, anon, authenticated;
