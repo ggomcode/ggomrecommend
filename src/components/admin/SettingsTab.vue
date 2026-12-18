@@ -357,6 +357,9 @@
                 <span>{{ syncPrincipalLoading ? '동기화 중…' : '학교장 전형 DB 동기화' }}</span>
               </button>
             </div>
+            <div class="pt-2 border-t border-slate-200/60 dark:border-slate-800">
+              <TrackXlsxUploadPanel kind="principal" />
+            </div>
           </div>
 
           <!-- 2. 농어촌 및 기회균형 구글 시트 ID -->
@@ -394,6 +397,9 @@
                 <span>🔄</span>
                 <span>{{ syncRuralLoading ? '동기화 중…' : '농어촌 전형 DB 동기화' }}</span>
               </button>
+            </div>
+            <div class="pt-2 border-t border-slate-200/60 dark:border-slate-800">
+              <TrackXlsxUploadPanel kind="rural" />
             </div>
           </div>
 
@@ -1695,6 +1701,7 @@ import { supabase } from '../../utils/supabaseClient'
 import { fetchSchoolName, setSchoolNameConfig } from '../../utils/schoolConfig'
 import { getDisclosureCount, setDisclosureCount, syncRegionalToUniversities, syncPrincipalUnivsFromGoogleSheet } from '../../api/admin.js'
 import { syncRuralTracksFromGoogleSheet } from '../../api/ruralApi.js'
+import TrackXlsxUploadPanel from './TrackXlsxUploadPanel.vue'
 import { 
   getGeminiApiKey, 
   saveGeminiApiKey, 

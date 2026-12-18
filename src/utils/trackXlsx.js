@@ -1,0 +1,254 @@
+/**
+ * 학교장추천(학추)·농어촌 전형 모집요강 xlsx — 양식·읽기·비교 (순수 함수, DB 의존 없음)
+ *
+ *  · 머리글(열 이름)로 열을 찾으므로 열 순서가 바뀌거나 위에 제목 줄이 있어도 읽습니다.
+ *  · 예전 구글시트 내보내기 파일(농어촌: 4행 머리글, 학추: 1행 머리글)과 빈 양식 모두 같은 방식으로 읽습니다.
+ *  · 행 식별 키
+ *      농어촌: 구분 + 메디컬 + 대학 + 전형유형 + 전형명
+ *      학추  : 지역 + 대학명 + 전형 + 전형명   (중앙대 지역균형처럼 서울/경기 캠퍼스가 따로 있음)
+ *    키가 같은 기존 행은 id 를 그대로 이어받아 '수정'으로 처리 → 학생 신청(rural_applications.track_id) 연결 유지
+ */
+import * as XLSX from 'xlsx'
+import { normalizeQuotaLimitRaw, normalizeUnivName, sortRegionalRows } from './admissionTrackRules.js'
+
+const RURAL_COLUMNS = [
+  { key: 'term_type', header: '구분', required: true, width: 8, note: '수시 또는 정시' },
+  { key: 'medical_type', header: '메디컬', width: 8, note: '의/치/한/약/수 (해당 없으면 빈칸)' },
+  { key: 'region', header: '지역', width: 8, note: '서울, 경기, 인천 …' },
+  { key: 'univ_name', header: '대학', required: true, width: 22, note: '예: 가천대 (성남)' },
+  { key: 'track_type', header: '전형유형', required: true, width: 10, note: '교과/종합/실기, 정시는 가/나/다' },
+  { key: 'track_name', header: '전형명', required: true, width: 22, note: '예: 농어촌학생' },
+  { key: 'recruitment_quota', header: '모집인원', width: 10, note: '숫자 또는 글' },
+  { key: 'eval_method', header: '전형방법', width: 26, note: '예: 학생부100' },
+  { key: 'suneung_minimum', header: '수능최저', width: 18, note: '' },
+  { key: 'remarks', header: '비고', width: 40, note: '기회균형 구분, 수능최저 등' }
+]
+
+const PRINCIPAL_COLUMNS = [
+  { key: 'region', header: '지역', width: 8, note: '서울, 경기, 인천 … (빈칸이면 위 행을 이어받음)' },
+  { key: 'univ_name', header: '대학명', required: true, width: 22, note: '빈칸이면 위 행을 이어받음. ○○대 → ○○대학교 자동 변환' },
+  { key: 'recruitment_quota', header: '전형', required: true, width: 8, note: '교과 / 종합 (빈칸이면 위 행을 이어받음)' },
+  { key: 'track_name', header: '전형명', required: true, width: 20, note: '예: 지역균형' },
+  { key: 'quota_limit', header: '인원제한', width: 10, note: '숫자, 3% 또는 0.03 (비율)' },
+  { key: 'grad_condition', header: '졸업년도조건', width: 12, note: '예: 2025 (졸업 연도 이후 지원 가능), × = 졸업생 불가' },
+  { key: 'csat_min', header: '수능최저학력기준', width: 14, note: '○ / × 등' },
+  { key: 'target_students', header: '본교지원가능여부', width: 14, note: '× = 본교 지원 불가' },
+  { key: 'remarks', header: '사전마감여부', width: 12, note: '마감 등' }
+]
+
+export const TRACK_KINDS = {
+  rural: {
+    label: '농어촌 및 기회균형(농어촌) 전형',
+    table: 'rural_tracks',
+    sheetName: '농어촌',
+    fileName: '농어촌전형_모집요강',
+    columns: RURAL_COLUMNS,
+    keyFields: ['term_type', 'medical_type', 'univ_name', 'track_type', 'track_name'],
+    compareFields: RURAL_COLUMNS.map(c => c.key)
+  },
+  principal: {
+    label: '학교장추천 전형',
+    table: 'regional_recommendations',
+    sheetName: '학추',
+    fileName: '학교장추천전형_모집요강',
+    columns: PRINCIPAL_COLUMNS,
+    keyFields: ['region', 'univ_name', 'recruitment_quota', 'track_name'],
+    compareFields: ['seq_no', ...PRINCIPAL_COLUMNS.map(c => c.key)]
+  }
+}
+
+const normHeader = v => String(v ?? '').replace(/\([^)]*\)/g, '').replace(/\s+/g, '').trim()
+
+/** 셀 값 → 글자. 숫자는 그대로 문자열로 (2025, 0.03 …) */
+function cellText(v) {
+  if (v == null) return ''
+  if (v instanceof Date) return v.toISOString().slice(0, 10)
+  return String(v).trim()
+}
+
+/** 값 비교용 정규화 (null 과 빈칸을 같게) */
+const cmp = v => (v == null ? '' : String(v).trim())
+
+function findHeader(matrix, columns) {
+  const required = columns.filter(c => c.required)
+  for (let r = 0; r < Math.min(matrix.length, 20); r++) {
+    const row = matrix[r] || []
+    const map = {}
+    row.forEach((cell, ci) => {
+      const h = normHeader(cell)
+      const col = columns.find(c => normHeader(c.header) === h)
+      if (col && map[col.key] == null) map[col.key] = ci
+    })
+    if (required.every(c => map[c.key] != null)) return { rowIdx: r, map }
+  }
+  return null
+}
+
+/**
+ * 워크북 읽기 → { sheetName, headerRow, rows, errors, warnings, missingOptional }
+ *  rows: DB 열 이름으로 된 객체 (학추는 seq_no 포함, 정렬 완료)
+ */
+export function parseTrackWorkbook(kind, workbook) {
+  const def = TRACK_KINDS[kind]
+  if (!def) throw new Error('알 수 없는 종류: ' + kind)
+
+  let picked = null
+  for (const name of workbook.SheetNames || []) {
+    const matrix = XLSX.utils.sheet_to_json(workbook.Sheets[name], { header: 1, defval: '' })
+    const h = findHeader(matrix, def.columns)
+    if (h) { picked = { name, matrix, ...h }; break }
+  }
+  if (!picked) {
+    const need = def.columns.filter(c => c.required).map(c => c.header).join(', ')
+    throw new Error(`머리글(${need})이 있는 시트를 찾지 못했습니다. 빈 양식의 열 이름을 그대로 쓰세요.`)
+  }
+
+  const { matrix, rowIdx, map } = picked
+  const missingOptional = def.columns.filter(c => !c.required && map[c.key] == null).map(c => c.header)
+  const get = (row, key) => (map[key] == null ? '' : cellText(row[map[key]]))
+  const errors = []
+  const warnings = []
+  const rows = []
+
+  if (kind === 'rural') {
+    for (let r = rowIdx + 1; r < matrix.length; r++) {
+      const row = matrix[r] || []
+      const o = {}
+      def.columns.forEach(c => { o[c.key] = get(row, c.key) })
+      if (def.columns.every(c => !o[c.key])) continue // 빈 줄
+      const line = r + 1
+      if (o.term_type !== '수시' && o.term_type !== '정시') {
+        errors.push(`${line}행: 구분은 '수시' 또는 '정시'여야 합니다 (지금: '${o.term_type || '빈칸'}')`)
+        continue
+      }
+      if (!o.univ_name || !o.track_name) {
+        errors.push(`${line}행: 대학과 전형명은 비울 수 없습니다`)
+        continue
+      }
+      if (!o.track_type) warnings.push(`${line}행: 전형유형이 비어 있습니다 (${o.univ_name} ${o.track_name})`)
+      o.medical_type = o.medical_type || '없음'
+      o._line = line
+      rows.push(o)
+    }
+  } else {
+    let lastRegion = ''
+    let lastUniv = ''
+    let lastCat = ''
+    for (let r = rowIdx + 1; r < matrix.length; r++) {
+      const row = matrix[r] || []
+      const o = {}
+      def.columns.forEach(c => { o[c.key] = get(row, c.key) })
+      if (def.columns.every(c => !o[c.key])) continue
+      const line = r + 1
+      let univ = normalizeUnivName(o.univ_name)
+      // 병합 셀처럼 비운 대학명/지역/전형은 위 행을 이어받음 (기존 구글시트 동기화와 같은 규칙)
+      if (univ) {
+        lastUniv = univ
+        if (o.region) lastRegion = o.region; else o.region = lastRegion
+        if (o.recruitment_quota) lastCat = o.recruitment_quota; else o.recruitment_quota = lastCat
+      } else if (o.track_name && lastUniv) {
+        univ = lastUniv
+        o.region = o.region || lastRegion
+        o.recruitment_quota = o.recruitment_quota || lastCat
+      }
+      if (!univ || !o.track_name) {
+        errors.push(`${line}행: 대학명과 전형명은 비울 수 없습니다`)
+        continue
+      }
+      o.univ_name = univ
+      o.quota_limit = normalizeQuotaLimitRaw(o.quota_limit)
+      // 표에 있는데 화면에서 쓰지 않는 칸은 기존 동기화처럼 빈칸으로
+      Object.assign(o, {
+        evaluation_method: '', reflected_subjects: '', reflected_indicators: '', course_unit_reflection: '',
+        grade_ratio: '', grad_semesters: '', career_elective_method: ''
+      })
+      o._line = line
+      rows.push(o)
+    }
+  }
+
+  // 같은 키 중복 검사
+  const seen = new Map()
+  for (const o of rows) {
+    const k = trackRowKey(kind, o)
+    if (seen.has(k)) errors.push(`${o._line}행: ${seen.get(k)}행과 같은 전형이 두 번 들어 있습니다 (${describeRow(kind, o)})`)
+    else seen.set(k, o._line)
+  }
+
+  const finalRows = kind === 'principal' ? sortRegionalRows(rows) : rows
+  return { sheetName: picked.name, headerRow: rowIdx + 1, rows: finalRows, errors, warnings, missingOptional }
+}
+
+export function trackRowKey(kind, row) {
+  return TRACK_KINDS[kind].keyFields.map(f => cmp(row[f]).replace(/\s+/g, '')).join('|')
+}
+
+export function describeRow(kind, row) {
+  return kind === 'rural'
+    ? `${row.term_type} ${row.univ_name} ${row.track_type} ${row.track_name}${row.medical_type && row.medical_type !== '없음' ? ` [${row.medical_type}]` : ''}`
+    : `${row.region} ${row.univ_name} ${row.recruitment_quota} ${row.track_name}`
+}
+
+/**
+ * 새 행 ↔ 현재 DB 행 비교. 같은 키의 기존 id 를 새 행에 붙여 줌.
+ *  → { rows(id 포함, DB 저장용), added, changed:[{row, fields}], removed, unchanged }
+ */
+export function diffTrackRows(kind, incoming, existing) {
+  const def = TRACK_KINDS[kind]
+  const pool = new Map()
+  for (const e of existing || []) {
+    const k = trackRowKey(kind, e)
+    if (!pool.has(k)) pool.set(k, [])
+    pool.get(k).push(e)
+  }
+  const added = []
+  const changed = []
+  let unchanged = 0
+  const rows = incoming.map(o => {
+    const clean = { ...o }
+    delete clean._line
+    const cands = pool.get(trackRowKey(kind, o))
+    const match = cands && cands.shift()
+    if (!match) { added.push(clean); return clean }
+    clean.id = match.id
+    const fields = def.compareFields.filter(f => cmp(match[f]) !== cmp(clean[f]))
+      .map(f => ({ field: f, before: cmp(match[f]), after: cmp(clean[f]) }))
+    if (fields.length) changed.push({ row: clean, fields })
+    else unchanged++
+    return clean
+  })
+  const removed = [...pool.values()].flat()
+  return { rows, added, changed, removed, unchanged }
+}
+
+export function columnLabel(kind, key) {
+  if (key === 'seq_no') return '순번'
+  const c = TRACK_KINDS[kind].columns.find(x => x.key === key)
+  return c ? c.header : key
+}
+
+/** 빈 양식(또는 현재 DB 자료) 워크북 */
+export function buildTrackWorkbook(kind, rows = []) {
+  const def = TRACK_KINDS[kind]
+  const header = def.columns.map(c => c.header)
+  const body = rows.map(r => def.columns.map(c => {
+    const v = r[c.key]
+    if (kind === 'rural' && c.key === 'medical_type' && (v === '없음' || v == null)) return ''
+    return v == null ? '' : v
+  }))
+  const ws = XLSX.utils.aoa_to_sheet([header, ...body])
+  ws['!cols'] = def.columns.map(c => ({ wch: c.width }))
+  const guide = XLSX.utils.aoa_to_sheet([
+    ['열 이름', '필수', '적는 법'],
+    ...def.columns.map(c => [c.header, c.required ? '필수' : '', c.note]),
+    [],
+    ['※ 첫 시트의 1행 열 이름은 바꾸지 마세요. 열 순서는 바뀌어도 됩니다.'],
+    ['※ 올리면 이 파일 내용으로 전체가 바뀝니다. 파일에 없는 전형은 지워집니다.'],
+    ['※ 반영 전 미리보기에서 추가·변경·삭제 건수를 확인할 수 있고, 반영 후에도 직전 상태로 되돌릴 수 있습니다.']
+  ])
+  guide['!cols'] = [{ wch: 18 }, { wch: 6 }, { wch: 60 }]
+  const wb = XLSX.utils.book_new()
+  XLSX.utils.book_append_sheet(wb, ws, def.sheetName)
+  XLSX.utils.book_append_sheet(wb, guide, '작성 안내')
+  return wb
+}
