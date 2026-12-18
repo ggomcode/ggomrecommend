@@ -195,14 +195,14 @@ const allAnswered = computed(() => questions.value.length === 0 || questions.val
 const browserLabel = computed(() => {
   const u = (typeof navigator !== 'undefined' && navigator.userAgent) || ''
   if (/KAKAOTALK/i.test(u)) return '카카오톡'
-  if (/NAVER(|NAVER/|NaverApp/i.test(u)) return '네이버앱'
-  if (/Instagram|FBAN|FBAV|FB_IAB|Line/|DaumApps/i.test(u)) return '기타 앱'
+  if (u.includes('NAVER(') || u.includes('NAVER/') || u.includes('NaverApp')) return '네이버앱'
+  if (/Instagram|FBAN|FBAV|FB_IAB|DaumApps/i.test(u) || u.includes('Line/')) return '기타 앱'
   if (/SamsungBrowser/i.test(u)) return '삼성인터넷'
-  if (/Whale//i.test(u)) return '웨일'
-  if (/EdgA|EdgiOS|Edg//i.test(u)) return '엣지'
-  if (/CriOS|Chrome//i.test(u)) return '크롬'
+  if (u.includes('Whale/')) return '웨일'
+  if (/EdgA|EdgiOS/i.test(u) || u.includes('Edg/')) return '엣지'
+  if (/CriOS/i.test(u) || u.includes('Chrome/')) return '크롬'
   if (/FxiOS|Firefox/i.test(u)) return '파이어폭스'
-  if (/Safari//i.test(u)) return '사파리'
+  if (u.includes('Safari/')) return '사파리'
   return '이 브라우저'
 })
 
