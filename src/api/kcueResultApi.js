@@ -214,6 +214,14 @@ export async function studentEnrollFinish(quizId, answers, pattern) {
   return { ok: true }
 }
 
+/** 로그인 1단계: 전화번호 확인. 맞으면 { ok: true }, 틀리면 { error, message } */
+export async function studentPhoneCheck(studentCode, phone) {
+  return rpc('kcue_student_phone_check', {
+    p_student_code: String(studentCode || '').trim(),
+    p_phone: String(phone || '')
+  })
+}
+
 /** 학번 + 전화번호 + 패턴으로 로그인. 성공 시 세션 저장 후 { ok: true } */
 export async function studentPatternLogin(studentCode, pattern, phone) {
   const data = await rpc('kcue_student_pattern_login', {

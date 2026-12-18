@@ -48,8 +48,14 @@
       <!-- 입력 -->
       <template v-else>
         <div class="p-3.5 rounded-2xl bg-indigo-50 border border-indigo-100 text-sm text-indigo-900 leading-relaxed">
-          발표가 나면 결과를 입력해 주세요. 잘못 입력했으면 같은 지원을 다시 골라 고칠 수 있고,
-          <strong>가장 나중에 입력한 내용</strong>이 반영됩니다.
+          발표가 나면 결과를 입력해 주세요.
+          <p class="m-0 mt-2 font-bold">✏️ 입력한 뒤에도 <u>언제든지 고칠 수 있습니다.</u></p>
+          <ul class="m-0 mt-1 pl-4 space-y-0.5">
+            <li>예비 합격이 <strong>최종 합격</strong>으로 바뀌었을 때</li>
+            <li>실수로 합격을 불합격으로(또는 반대로) 잘못 입력했을 때</li>
+            <li>등록 여부나 예비 번호가 바뀌었을 때</li>
+          </ul>
+          <p class="m-0 mt-1">고치려면 아래에서 <strong>같은 지원을 다시 골라</strong> 새로 입력하세요. <strong>가장 나중에 입력한 내용</strong>이 반영됩니다.</p>
         </div>
         <KcueResultPanel
           :apps="apps"

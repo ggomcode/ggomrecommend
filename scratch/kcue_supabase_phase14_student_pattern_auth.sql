@@ -467,6 +467,46 @@ begin
 end;
 $$;
 
+-- 4-3c. 로그인 1단계: 휴대전화 번호 확인 (틀리면 패턴 화면으로 넘어가지 못함)
+--       마지막 로그인 단계에서 번호를 한 번 더 확인하므로 이 단계를 건너뛰어도 로그인은 안 됨
+create or replace function public.kcue_student_phone_check(p_student_code text, p_phone text)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  v_code  text := btrim(coalesce(p_student_code, ''));
+  v_phone text := regexp_replace(coalesce(p_phone, ''), '[^0-9]', '', 'g');
+  v_row   jsonb;
+  v_hash  text;
+  v_left  integer;
+begin
+  perform kcue_private.purge_stale_auth();
+  if char_length(v_phone) = 10 and v_phone like '10%' then v_phone := '0' || v_phone; end if;
+  if v_code !~ '^[0-9]{5}$' or char_length(v_phone) < 10 then
+    return jsonb_build_object('error', 'invalid', 'message', '학번 또는 전화번호가 올바르지 않습니다');
+  end if;
+
+  perform pg_advisory_xact_lock(hashtext('kcue_login:' || v_code));
+
+  if kcue_private.ip_locked() or kcue_private.recent_fails(v_code, 'phone', 15) >= 5 then
+    return jsonb_build_object('error', 'locked', 'message', '확인 실패가 많아 15분 동안 잠겼습니다');
+  end if;
+
+  select to_jsonb(es) into v_row
+  from public.enrolled_students es
+  where es.student_code = v_code and es.is_enrolled = true and es.status = 'approved'
+  limit 1;
+
+  v_hash := encode(extensions.digest(v_phone, 'sha256'), 'hex');
+  if v_row is null
+     or not (coalesce(v_row ->> 'student_phone_hash', '') = v_hash or coalesce(v_row ->> 'phone_hash', '') = v_hash) then
+    perform kcue_private.log_attempt(v_code, false, 'phone');
+    v_left := greatest(0, 5 - kcue_private.recent_fails(v_code, 'phone', 15));
+    return jsonb_build_object('error', 'invalid', 'message', '학번 또는 전화번호가 올바르지 않습니다 (남은 기회 ' || v_left || '번)');
+  end if;
+
+  return jsonb_build_object('ok', true);
+end;
+$$;
+
 -- 4-4. 로그인: 학번 + 휴대전화 번호 + 패턴 (셋 모두 맞아야 함)
 --      등록된 브라우저는 기기 키 갱신, 새 브라우저는(2개 미만일 때만) 새 키 등록
 --      틀렸을 때 어느 것이 틀렸는지는 알려 주지 않음
@@ -618,11 +658,13 @@ revoke execute on function public.kcue_student_auth_state(text, text)           
 revoke execute on function public.kcue_student_enroll_begin(text, text)               from public, anon, authenticated;
 revoke execute on function public.kcue_student_quiz_check(uuid, jsonb)                from public, anon, authenticated;
 revoke execute on function public.kcue_student_enroll_finish(uuid, jsonb, text, text) from public, anon, authenticated;
+revoke execute on function public.kcue_student_phone_check(text, text)                from public, anon, authenticated;
 revoke execute on function public.kcue_student_pattern_login(text, text, text, text)  from public, anon, authenticated;
 grant  execute on function public.kcue_student_auth_state(text, text)                 to anon, authenticated;
 grant  execute on function public.kcue_student_enroll_begin(text, text)               to anon, authenticated;
 grant  execute on function public.kcue_student_quiz_check(uuid, jsonb)                to anon, authenticated;
 grant  execute on function public.kcue_student_enroll_finish(uuid, jsonb, text, text) to anon, authenticated;
+grant  execute on function public.kcue_student_phone_check(text, text)                to anon, authenticated;
 grant  execute on function public.kcue_student_pattern_login(text, text, text, text)  to anon, authenticated;
 
 revoke execute on function public.kcue_staff_student_auth_list(text)                  from public, anon, authenticated;

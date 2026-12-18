@@ -164,6 +164,7 @@ import {
   studentAuthState,
   studentEnrollBegin,
   studentQuizCheck,
+  studentPhoneCheck,
   studentEnrollFinish,
   studentPatternLogin,
 } from '../../api/kcueResultApi'
@@ -293,11 +294,25 @@ async function submitQuiz() {
   }
 }
 
-// 로그인 1단계: 전화번호를 받아 두고 패턴 화면으로 (전화번호와 패턴은 마지막에 서버가 한꺼번에 확인)
-function submitLoginPhone() {
-  if (phoneDigits.value.length < 10) return
+// 로그인 1단계: 전화번호를 서버에서 바로 확인 (맞아야 패턴 화면으로). 마지막 로그인 때 전화번호와 패턴을 서버가 다시 한꺼번에 확인함
+async function submitLoginPhone() {
+  if (phoneDigits.value.length < 10 || busy.value) return
   message.value = ''
-  step.value = 'login'
+  busy.value = true
+  try {
+    // 전화번호가 틀리면 패턴 화면으로 넘어가지 않음
+    const res = await studentPhoneCheck(code.value, phoneDigits.value)
+    if (res?.error) {
+      message.value = res.message || '전화번호가 올바르지 않습니다.'
+      phoneInput.value = ''
+      return
+    }
+    step.value = 'login'
+  } catch (e) {
+    message.value = e.message || '확인 중 오류가 발생했습니다.'
+  } finally {
+    busy.value = false
+  }
 }
 
 async function onCreate(seq) {
