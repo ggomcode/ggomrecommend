@@ -751,7 +751,7 @@ import { supabase } from '../../utils/supabaseClient.js'
 import { decryptText } from '../../utils/cryptoUtils.js'
 import { formatScore } from '../../utils/scorePreviewShared.js'
 import { fetchRoundSchedulesMap, DEFAULT_SCHEDULES, parseKstDate, isRoundAnnouncedOrDone } from '../../utils/roundSchedule.js'
-import { getKcueRecommendationApps, buildReportsDataFromKcue, exportKcueQuotaStatsExcel } from '../../utils/recommendationKcueAdapter.js'
+import { getKcueRecommendationApps, buildReportsDataFromKcue, exportKcueQuotaStatsExcel, loadKcueArchiveApps } from '../../utils/recommendationKcueAdapter.js'
 import { lookupMasterData, lookupMasterQuota, lookupMasterRawQuota, lookupMasterGradCondition, cleanUnivName } from '../../utils/recommendationMasterData.js'
 import { checkIsGraduate } from '../../utils/ruralGraduationHelper.js'
 
@@ -1310,6 +1310,8 @@ function applyKcueArchiveFallback(gMap = null, existingStats = null, regRecs = n
 async function loadData() {
   loading.value = true
   try {
+    // 2027 원장(보관 자료)은 필요할 때 서버에서 읽음 (앱 안에 학생 실명 자료를 묶어 두지 않음)
+    if (isArchive2027Year()) await loadKcueArchiveApps()
     try {
       await repairCorruptedAbandonSignatures()
     } catch (err) {

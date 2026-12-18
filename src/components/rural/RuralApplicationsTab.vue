@@ -831,7 +831,7 @@ import { printRuralClassRoster, printRuralConfirmationDocument } from '../../uti
 import { isGraduatedStudent } from '../../utils/ruralGraduationHelper';
 import { dialog } from '../common/dialog';
 import { useAuthStore } from '../../stores/auth';
-import officialApplicationsData from '../../stat/data/applications.json';
+import { loadKcueArchiveApps } from '../../utils/recommendationKcueAdapter.js';
 
 const auth = useAuthStore();
 
@@ -1045,7 +1045,7 @@ async function loadData() {
       // 이번 2027 대입 학년도가 종료될 때까지(2027년 2월 28일까지) 교사 및 관리자가
       // 상시 검색, 학급별 조회, 대장 인쇄 및 학생 확인서 인쇄를 이용할 수 있도록
       // 2027학년도 대입 수시 원서접수 원장 데이터(137건, 85명) 자동 연동
-      const kcueRuralApps = buildRuralAppsFromKcue(officialApplicationsData);
+      const kcueRuralApps = buildRuralAppsFromKcue(await loadKcueArchiveApps());
       rawApps.value = kcueRuralApps;
       isUsingKcueArchive.value = true;
       enrichStudentListWithKcue(kcueRuralApps);
@@ -1054,7 +1054,7 @@ async function loadData() {
     console.error('Failed to load rural applications data:', e);
     // 에러 발생 시: 2027 대입 학년도에는 원장 데이터로 연동, 이후 학년도에는 빈 목록
     if (isArchive2027Year()) {
-      const kcueRuralApps = buildRuralAppsFromKcue(officialApplicationsData);
+      const kcueRuralApps = buildRuralAppsFromKcue(await loadKcueArchiveApps());
       rawApps.value = kcueRuralApps;
       isUsingKcueArchive.value = true;
       enrichStudentListWithKcue(kcueRuralApps);

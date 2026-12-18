@@ -407,7 +407,7 @@ import {
 import ApplicationDetailModal from './ApplicationDetailModal.vue'
 import { dialog } from '../common/dialog.js'
 import { isUndecidedDepartment } from '../../utils/departmentValidation.js'
-import { getKcueRecommendationApps, buildTeacherApplicationsFromKcue } from '../../utils/recommendationKcueAdapter.js'
+import { getKcueRecommendationApps, buildTeacherApplicationsFromKcue, loadKcueArchiveApps } from '../../utils/recommendationKcueAdapter.js'
 
 import { supabase } from '../../utils/supabaseClient.js'
 
@@ -529,6 +529,8 @@ function getStudentAppCount(sid) {
 
 async function loadAll() {
   loadError.value = ''
+  // 2027 원장(보관 자료)은 필요할 때 서버에서 읽음 (앱 안에 학생 실명 자료를 묶어 두지 않음)
+  if (isArchive2027Year()) await loadKcueArchiveApps()
   try {
     const round = await getCurrentRound()
     currentRound.value = round

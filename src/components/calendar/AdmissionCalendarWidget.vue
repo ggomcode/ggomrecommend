@@ -1328,7 +1328,8 @@ import defaultCalendarData from '../../data/admissionCalendarDefault.json'
 import { useAuthStore } from '../../stores/auth.js'
 import { supabase } from '../../utils/supabaseClient.js'
 import { decryptText } from '../../utils/cryptoUtils.js'
-import rawAppsData from '../../stat/data/applications.json'
+// (예전) 학생 실명이 든 2027 원장 JSON 을 로그인 화면에 묶어 두었으나 뺐음 (누구나 내려받을 수 있었음)
+const rawAppsData = []
 import { 
   getApplicationsForAcademicYear, 
   maskName, 
@@ -1514,8 +1515,8 @@ async function loadStudentsAndApplications() {
 
     // 2. stat applications.json 보강 (동적 import)
     try {
-      const statModule = await import('../../stat/data/applications.json')
-      const rawApps = statModule.default || []
+      // (예전 학생 실명 JSON 보강은 뺐음 — 학생 명단은 교사·관리자로 로그인했을 때만 위 1에서 읽힘)
+      const rawApps = []
       
       if (list.length === 0 && rawApps.length > 0) {
         const seen = new Set()

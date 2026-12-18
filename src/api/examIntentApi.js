@@ -6,6 +6,7 @@
 
 import { supabase } from '../utils/supabaseClient'
 import { encryptText, decryptText, hashText } from '../utils/cryptoUtils'
+import { resolveStudentId } from './studentAuthApi'
 
 // ==========================================
 // 시스템 활성화 여부 확인 (기본값: true - 명시적 'false'일 때만 비활성화)
@@ -638,10 +639,6 @@ export async function toggleFormSubmitted(studentCode, isSubmitted, formType = '
  */
 export async function getStudentIdByCode(studentCode) {
   if (!supabase || !studentCode) return null
-  const { data } = await supabase
-    .from('enrolled_students')
-    .select('id')
-    .eq('student_code', studentCode)
-    .maybeSingle()
-  return data?.id || null
+  // 학생 명단은 교사·관리자만 직접 읽으므로 서버 함수로 (24단계)
+  return resolveStudentId(studentCode)
 }

@@ -73,6 +73,7 @@ import {
   readXlsxFile, downloadAoa, applyTentativeGrades,
 } from '../../api/kcueSheetFilesApi'
 import { KCUE_MOCK_44_HEADERS_ROW1, KCUE_MOCK_44_HEADERS_ROW2 } from '../../stat/utils/mockExamReportParser'
+import { parseSusiXlsx } from '../../api/kcueSheetUploadApi'
 import {
   buildNewCutoffTemplate, cutoffMonthsOf, downloadStyledCutoff, DEFAULT_CUTOFF_MONTHS, CUTOFF_GUIDE_NEW, CUTOFF_GUIDE_OLD,
 } from '../../api/kcueCutoffTemplate'
@@ -185,6 +186,7 @@ async function onFile(ev, k) {
   active.value = null
   try {
     const name = nameOf(k)
+    if (k.key === '정시') { await prepareJungsi(k, f, name); return }
     const { aoa: rawAoa, display } = await readXlsxFile(f, name)
     // 끝쪽 빈 줄 정리
     let aoa = rawAoa
@@ -241,6 +243,37 @@ async function onFile(ev, k) {
     }
   } catch (e) {
     say(e.message, true)
+  }
+}
+
+// 정시: 대교협 정시진학관리 파일 → 수시와 같은 규칙으로 열 이름을 맞춤(2줄 머리글 합치기·이름 바뀐 열 짝짓기) → 1줄 머리글 표로 저장
+//  · 수시 전용 필수 열(1단계 등)은 정시에 없을 수 있어 반·번호·이름·대학명만 꼭 필요
+async function prepareJungsi(k, f, name) {
+  const parsed = await parseSusiXlsx(f)
+  const need = ['반', '번호', '이름', '대학명'].filter((h) => !parsed.header.includes(h))
+  if (need.length) throw new Error(`정시 파일에서 꼭 필요한 열을 찾지 못했습니다: ${need.join(', ')}`)
+  const keys = parsed.header.map((h, j) => h || `col_${j}`)
+  const aoa = [parsed.header, ...parsed.rows.map((r) => r.c)]
+  const info = infoOf(k)
+  let headerSame = false, missing = [], added = []
+  if (info) {
+    const cur = await fetchManagedSheet(name, { force: true })
+    const a = (cur?.aoa?.[0] || []).map(label).filter(Boolean)
+    const b = keys.map(label).filter((x) => x && !x.startsWith('col_'))
+    headerSame = a.length && a.every((x) => b.includes(x)) && b.every((x) => a.includes(x))
+    missing = a.filter((x) => !b.includes(x))
+    added = b.filter((x) => !a.includes(x))
+  }
+  const warn = [...parsed.warnings, ...parsed.errors.filter((e) => !/꼭 필요한 열/.test(e))]
+  active.value = {
+    kind: k, name, fileName: f.name, aoa, display: null,
+    dataRows: parsed.dataRows, width: parsed.header.length, twoRow: false, current: info, headerSame, missing, added,
+    gradeNote: [
+      parsed.report.twoRowHeader ? '2줄 머리글을 1줄로 합쳤습니다.' : '',
+      parsed.report.renamed.length ? `이름이 바뀐 열 ${parsed.report.renamed.length}개를 자동으로 맞췄습니다.` : '',
+      ...warn.slice(0, 4),
+    ].filter(Boolean).join(' '),
+    gradeWarn: warn.length > 0,
   }
 }
 

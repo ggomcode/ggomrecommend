@@ -4,7 +4,7 @@ import { formatPhoneLast4, hashPhone, cleanFullPhone } from '../utils/phoneUtils
 import { encryptText, decryptText, hashText } from '../utils/cryptoUtils'
 import { fetchRoundSchedulesMap, computeRoundDisplayStatus, isRoundAnnouncedOrDone } from '../utils/roundSchedule'
 import { deleteApplicationStorageFiles } from '../utils/storageUtils'
-import { buildOverviewFromKcue } from '../utils/recommendationKcueAdapter'
+import { buildOverviewFromKcue, loadKcueArchiveApps } from '../utils/recommendationKcueAdapter'
 import { cleanUnivName, lookupMasterData, lookupMasterQuota, lookupMasterRawQuota, lookupMasterGradCondition } from '../utils/recommendationMasterData'
 import { checkIsGraduate } from '../utils/ruralGraduationHelper'
 import { isArchive2027Year } from '../utils/academicYear'
@@ -352,6 +352,7 @@ export const getOverview = async (targetRoundId = null) => {
   //  (2027 대입 학년도(2027.02.28까지)에만. 3월 1일 이후 새 학년도에는 DB 그대로)
   if (applicantStudentsCount === 0 && confirmedCasesCount === 0 && isArchive2027Year()) {
     try {
+      await loadKcueArchiveApps()
       const kcueOverview = buildOverviewFromKcue(teachers)
       if (kcueOverview && kcueOverview.all_time.confirmed_cases > 0) {
         // 반별 지원자 수를 KCUE 데이터로 보강

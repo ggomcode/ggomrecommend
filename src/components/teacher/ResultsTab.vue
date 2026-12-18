@@ -230,7 +230,7 @@ import { dialog } from '../common/dialog.js'
 import HelpBox from '../common/HelpBox.vue'
 import { formatScore } from '../../utils/scorePreviewShared.js'
 import { formatKoreanDateTimePeriod } from '../../utils/roundSchedule.js'
-import { getKcueRecommendationApps, buildTeacherResultsFromKcue } from '../../utils/recommendationKcueAdapter.js'
+import { getKcueRecommendationApps, buildTeacherResultsFromKcue, loadKcueArchiveApps } from '../../utils/recommendationKcueAdapter.js'
 
 const auth = useAuthStore()
 
@@ -342,6 +342,8 @@ const studentsByRound = computed(() => {
 async function load() {
   loading.value = true
   loadError.value = ''
+  // 2027 원장(보관 자료)은 필요할 때 서버에서 읽음 (앱 안에 학생 실명 자료를 묶어 두지 않음)
+  if (isArchive2027Year()) await loadKcueArchiveApps()
   try {
     const data = await teacherGetResults()
     rounds.value  = data.rounds

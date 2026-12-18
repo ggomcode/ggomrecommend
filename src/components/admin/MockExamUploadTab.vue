@@ -53,7 +53,7 @@
                 필독 가이드
               </span>
               <span class="text-xs sm:text-sm font-black text-slate-900">
-                모의고사 성적 등록 매뉴얼: PDF 저장 ➔ 대교협 등록 ➔ 엑셀 추출 ➔ 시트 반영
+                모의고사 성적 등록 매뉴얼: PDF 저장 ➔ 대교협 등록 ➔ 엑셀 추출 ➔ Supabase 저장
               </span>
             </div>
             <p class="text-xs text-slate-500 mt-1 m-0 hidden sm:block">
@@ -152,14 +152,14 @@
                 <span class="w-6 h-6 rounded-full bg-indigo-600 text-white text-xs font-black flex items-center justify-center">4</span>
                 <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800">원클릭 반영</span>
               </div>
-              <h4 class="text-xs sm:text-sm font-black text-indigo-950 m-0">회차 선택 및 시트 반영</h4>
+              <h4 class="text-xs sm:text-sm font-black text-indigo-950 m-0">회차 선택 및 저장</h4>
               <p class="text-[11.5px] text-indigo-950/80 m-0 leading-relaxed">
                 상단에서 <strong>[학년]</strong>과 <strong>[시험 회차]</strong>를 선택하고 대교협 엑셀(.xlsx)을 드롭 영역에 올립니다.
               </p>
               <div class="p-2.5 rounded-lg bg-white border border-indigo-300 text-[11px] text-indigo-950 leading-snug shadow-2xs space-y-1">
-                <strong>👉 [구글 시트에 즉시 반영] 클릭:</strong>
+                <strong>👉 [Supabase에 저장] 클릭:</strong>
                 <div class="text-[10.5px] text-slate-700 leading-normal">
-                  • <strong>첫 회차:</strong> 원본 시트 <code class="bg-indigo-50 px-1 font-bold text-indigo-800">{{ targetSheetName }}</code> 탭 3행부터 44개 컬럼 규격으로 전교생 적재<br />
+                  • <strong>첫 회차:</strong> <code class="bg-indigo-50 px-1 font-bold text-indigo-800">{{ targetSheetName }}</code> 자료에 44개 컬럼 규격으로 전교생 저장<br />
                   • <strong>추가 회차(5월·6월·9월 등):</strong> 기존 성적을 덮어쓰지 않고 <strong>다음 행으로 자동 누적</strong> 및 회차별 자동 정렬!
                 </div>
               </div>
@@ -267,8 +267,8 @@
           </div>
         </div>
 
-        <!-- [관리자 전용] 구글 시트 원클릭 자동 저장을 위한 최초 1회 연동 매뉴얼 -->
-        <div class="rounded-2xl border-2 border-indigo-300 bg-linear-to-b from-indigo-50/70 via-white to-white p-5 sm:p-6 space-y-5 shadow-xs">
+        <!-- [관리자 전용] (예전) 구글 시트 원클릭 자동 저장을 위한 최초 1회 연동 매뉴얼 — 지금은 Supabase 에 저장하므로 숨김 -->
+        <div v-if="false" class="rounded-2xl border-2 border-indigo-300 bg-linear-to-b from-indigo-50/70 via-white to-white p-5 sm:p-6 space-y-5 shadow-xs">
           <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-indigo-200/80">
             <div class="flex items-center gap-2.5">
               <span class="px-2.5 py-1 rounded-lg bg-indigo-600 text-white text-xs font-black shadow-xs">

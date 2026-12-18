@@ -3,6 +3,7 @@ import { defineStore } from 'pinia'
 import { supabase } from '../utils/supabaseClient'
 import { hashPhone } from '../utils/phoneUtils'
 import { encryptText, decryptText, hashText } from '../utils/cryptoUtils'
+import { studentLogin, studentMe, studentLogout, studentSignup } from '../api/studentAuthApi'
 
 let _router = null
 
@@ -172,31 +173,23 @@ export const useAuthStore = defineStore('auth', () => {
     }
 
     // 2. 학생 프로필 검사 (enrolled_students 마스터 원장 100% 통합)
-    let meta = {}
-    try {
-      const { data: { user: authUser } } = await supabase.auth.getUser()
-      meta = authUser?.user_metadata || {}
-    } catch (e) {}
-
-    const sCode = meta.student_code || (adminTeacherData ? adminTeacherData.student_code : null) || studentCode.value
-
+    // 학생 정보는 서버 확인을 거친 세션 토큰으로만 읽음 (학생 명단은 교사·관리자만 직접 읽을 수 있음, 24단계)
     let studentData = null
-    if (uId) {
-      const { data: byUser } = await supabase
-        .from('enrolled_students')
-        .select('*')
-        .eq('user_id', uId)
-        .maybeSingle()
-      studentData = byUser
-    }
-
-    if (!studentData && sCode) {
-      const { data: byCode } = await supabase
-        .from('enrolled_students')
-        .select('*')
-        .eq('student_code', sCode)
-        .maybeSingle()
-      studentData = byCode
+    if (role.value === 'student' && token.value && /^[0-9a-f]{64}$/.test(String(token.value))) {
+      try {
+        studentData = await studentMe(token.value)
+      } catch (e) {
+        console.warn('student session check failed:', e)
+        throw e   // 네트워크 오류 등은 로그아웃시키지 않음 (호출부에서 경고만)
+      }
+      if (!studentData) {
+        // 세션이 만료·무효 (또는 예전 방식으로 로그인한 상태) → 다시 로그인
+        clearAuthStates()
+        return
+      }
+    } else if (role.value === 'student') {
+      clearAuthStates()
+      return
     }
 
     if (studentData) {
@@ -222,10 +215,6 @@ export const useAuthStore = defineStore('auth', () => {
       grade.value = pGrade
       classNo.value = pClass
       seqNo.value = pSeq
-
-      if (uId && !studentData.user_id) {
-        await supabase.from('enrolled_students').update({ user_id: uId }).eq('id', studentData.id)
-      }
       _persist()
       return
     }
@@ -463,47 +452,16 @@ export const useAuthStore = defineStore('auth', () => {
     if (!cleanPasswordDigits) {
       throw new Error('비밀번호(전화번호)를 입력해 주세요.')
     }
-    const inputHash = await hashPhone(cleanPasswordDigits)
-
-    // 1. enrolled_students 원장 테이블에서 학번으로 학생 프로필 검색
-    const { data: matchedRows, error: searchErr } = await supabase
-      .from('enrolled_students')
-      .select('*')
-      .eq('student_code', cleanCode)
-
-    if (searchErr) throw searchErr
-
-    let targetRow = null
-    if (matchedRows && matchedRows.length > 0) {
-      if (isEnrolledParam !== null) {
-        targetRow = matchedRows.find(r => Boolean(r.is_enrolled) === Boolean(isEnrolledParam))
-      }
-      if (!targetRow) targetRow = matchedRows[0]
+    // 1·2. 학번·전화번호 확인은 서버가 함 (24단계). 성공하면 세션 토큰과 내 정보(연락처 해시 제외)를 받음
+    let res
+    try {
+      res = await studentLogin(cleanCode, cleanPasswordDigits, isEnrolledParam)
+    } catch (e) {
+      if (e.isRejected) e.studentCode = cleanCode
+      throw e
     }
-
-    if (!targetRow) {
-      throw new Error('등록된 학생 정보를 찾을 수 없습니다. 학번을 확인해 주세요.')
-    }
-
-    if (targetRow.status === 'pending') {
-      throw new Error('관리자의 회원가입 승인을 대기 중입니다.')
-    } else if (targetRow.status === 'rejected') {
-      const reasonStr = targetRow.rejection_reason ? ` (반려 사유: ${targetRow.rejection_reason})` : ''
-      const err = new Error(`회원가입 신청이 반려되었습니다.${reasonStr}\n'학생 회원가입 신청'에서 가입 정보를 수정하여 다시 제출해 주세요.`)
-      err.isRejected = true
-      err.rejectionReason = targetRow.rejection_reason || ''
-      err.studentCode = cleanCode
-      throw err
-    }
-
-    // 2. 비밀번호(전화번호 해시) 검증
-    const isHashMatched = (targetRow.student_phone_hash && targetRow.student_phone_hash === inputHash) ||
-                          (targetRow.phone_hash && targetRow.phone_hash === inputHash)
-    const isLast4Matched = targetRow.student_phone_last4 && cleanPasswordDigits.endsWith(targetRow.student_phone_last4)
-
-    if (!isHashMatched && !isLast4Matched) {
-      throw new Error('학번 또는 비밀번호(전화번호)가 올바르지 않습니다.')
-    }
+    const targetRow = res?.student
+    if (!res?.token || !targetRow) throw new Error('로그인에 실패했습니다. 잠시 후 다시 시도해 주세요.')
 
     // 3. 인증 성공 시 세션 생성
     const sCodeStr = String(cleanCode || '')
@@ -516,7 +474,7 @@ export const useAuthStore = defineStore('auth', () => {
       pSeq = parseInt(sCodeStr.substring(3, 5))
     }
 
-    token.value = `student_${targetRow.id}_${Date.now()}`
+    token.value = res.token
     role.value = 'student'
     status.value = targetRow.status
     grade.value = pGrade
@@ -541,154 +499,23 @@ export const useAuthStore = defineStore('auth', () => {
     if (cleanPhone.length < 10) {
       throw new Error('전화번호(010...) 10~11자리를 정확히 입력해 주세요.')
     }
-    const pLast4 = cleanPhone.slice(-4)
-    const pHash = await hashPhone(cleanPhone)
-
-    const cleanParentPhone = String(parentPhone || '').replace(/\D/g, '')
-    const pPhoneHash = cleanParentPhone ? await hashPhone(cleanParentPhone) : null
-
-    // 1. 가입코드 검증
-    const { data: configRow } = await supabase
-      .from('config')
-      .select('value')
-      .eq('key', 'registration_code')
-      .maybeSingle()
-
-    const targetCode = configRow && configRow.value ? configRow.value : '17835'
-    if (String(registrationCode).trim() !== String(targetCode).trim()) {
-      throw new Error('가입코드가 올바르지 않습니다. 다시 확인해 주세요.')
-    }
-
-    let parsedGrade = null
-    let parsedClass = null
-    let parsedSeq = null
-
-    if (enrolled) {
-      const codeStr = String(sCode)
-      if (codeStr.length !== 5 || !codeStr.startsWith('3')) {
-        throw new Error('학번은 3학년 5자리 숫자여야 합니다 (예: 30105).')
-      }
-
-      parsedGrade = parseInt(codeStr.substring(0, 1))
-      parsedClass = parseInt(codeStr.substring(1, 3))
-      parsedSeq = parseInt(codeStr.substring(3, 5))
-
-      let maxClass = 11
-      try {
-        const { data: classConfig } = await supabase
-          .from('config')
-          .select('value')
-          .eq('key', 'class_count')
-          .maybeSingle()
-        if (classConfig && classConfig.value) {
-          maxClass = Number(classConfig.value) || 11
-        }
-      } catch (e) {}
-
-      if (parsedClass !== 99 && (isNaN(parsedClass) || parsedClass < 1 || parsedClass > maxClass)) {
-        throw new Error(`학번의 반 번호(${parsedClass}반)가 존재하지 않습니다. (1반 ~ ${maxClass}반 범위로 입력해 주세요)`)
-      }
-
-      if (isNaN(parsedSeq) || parsedSeq < 1 || parsedSeq > 50) {
-        throw new Error(`학번의 출석 번호(${parsedSeq}번)가 올바르지 않습니다.`)
-      }
-    }
-
-    let studentCodeStr = String(sCode).trim()
-    if (!enrolled && gYear) {
-      const gYearStr = String(gYear)
-      studentCodeStr = sCode 
-        ? (studentCodeStr.startsWith(gYearStr) ? studentCodeStr : `${gYearStr}${studentCodeStr}`)
-        : `grad_${gYear}_${cleanPhone.slice(-4)}`
-    }
-
+    // 가입코드·학번·이름 확인과 저장은 서버가 함 (24단계). 이름은 여기서 암호화해서 보냄
     const encName = await encryptText(name.trim())
     const nameHash = await hashText(name.trim())
-
-    // 2. enrolled_students 원장 테이블에서 기존 가입 검사
-    const { data: matchedStudent } = await supabase
-      .from('enrolled_students')
-      .select('id, name, name_hash, student_code, is_enrolled, status, user_id')
-      .eq('student_code', studentCodeStr)
-      .maybeSingle()
-
-    let isAutoApproved = false
-    let targetId = matchedStudent?.id
-
-    if (matchedStudent) {
-      // 1) 기존 명렬표/원장에 등록된 학생이 있는 경우 -> 이름이 100% 완전히 일치해야만 허용!
-      const existingName = await decryptText(matchedStudent.name)
-      const cleanExistingName = String(existingName || '').trim().replace(/\s+/g, '')
-      const cleanInputName = String(name || '').trim().replace(/\s+/g, '')
-
-      const hashMatches = matchedStudent.name_hash && (matchedStudent.name_hash === nameHash)
-      const textMatches = cleanExistingName && cleanInputName && (cleanExistingName === cleanInputName)
-
-      // 이름이 100% 완전히 일치하지 않으면 수정 차단 (기존 등록 성명은 개인정보 보호를 위해 노출 금지)
-      if (!hashMatches && !textMatches) {
-        throw new Error(`입력하신 학번(${studentCodeStr})과 성명('${name.trim()}')이 기존 등록된 학생 정보와 일치하지 않습니다.\n학번과 성명을 오타 없이 정확하게 입력해 주세요.`)
-      }
-
-      isAutoApproved = matchedStudent.status === 'approved'
-      const updatePayload = {
-        name: encName,
-        name_hash: nameHash,
-        student_phone_hash: pHash,
-        parent_phone_hash: pPhoneHash,
-        status: matchedStudent.status === 'approved' ? 'approved' : 'pending',
-        rejection_reason: null,
-        is_enrolled: Boolean(enrolled),
-        grade: enrolled ? parsedGrade : (matchedStudent.grade || null),
-        class_no: enrolled ? parsedClass : (matchedStudent.class_no || null),
-        student_no: enrolled ? parsedSeq : (matchedStudent.student_no || null),
-        seq_no: enrolled ? parsedSeq : (matchedStudent.seq_no || null),
-        grad_year: !enrolled && gYear ? Number(gYear) : (matchedStudent.grad_year || null)
-      }
-      const { error: updErr } = await supabase.from('enrolled_students').update(updatePayload).eq('id', matchedStudent.id)
-      if (updErr) throw updErr
-    } else {
-      // 2) 명렬표에 학번이 없는 경우: 재학생(99반 제외)은 명렬표에 학번이 있어야 수정/신청 가능
-      if (enrolled && parsedClass !== 99) {
-        throw new Error(`학번(${studentCodeStr})은 등록된 재학생 명렬표 데이터에 존재하지 않습니다.\n학번을 정확히 확인해 주세요.`)
-      }
-
-      // 99반 테스트 학생 또는 졸업생 신규 신청
-      isAutoApproved = false
-      const insertPayload = {
-        student_code: studentCodeStr,
-        name: encName,
-        name_hash: nameHash,
-        student_phone_hash: pHash,
-        parent_phone_hash: pPhoneHash,
-        is_enrolled: Boolean(enrolled),
-        grade: enrolled ? parsedGrade : null,
-        class_no: enrolled ? parsedClass : null,
-        student_no: enrolled ? parsedSeq : null,
-        seq_no: enrolled ? parsedSeq : null,
-        grad_year: !enrolled && gYear ? Number(gYear) : null,
-        status: 'pending' // 승인 절차 필요
-      }
-      const { data: inserted, error: insErr } = await supabase.from('enrolled_students').insert(insertPayload).select('id').maybeSingle()
-      if (insErr) throw insErr
-      if (inserted) targetId = inserted.id
-    }
-
-    // 3. 농어촌 지원 및 본인 확인 체크 시 student_rural_eligibility 테이블에 즉시 등록/업데이트
-    if (applyRural && ruralSelfCheck && targetId) {
-      try {
-        const ruralTypeVal = (ruralType === '유형II' || ruralType === 'TYPE_2') ? 'TYPE_2' : 'TYPE_1'
-        await supabase.from('student_rural_eligibility').upsert({
-          student_id: targetId,
-          is_eligible: true,
-          is_manual_approved: true,
-          rural_type: ruralTypeVal,
-          manual_reason: '본인 자격 요건 직접 확인 및 신청',
-          updated_at: new Date().toISOString()
-        }, { onConflict: 'student_id' })
-      } catch (e) {
-        console.warn('Auto rural eligibility creation error:', e)
-      }
-    }
+    const res = await studentSignup({
+      student_code: String(sCode || '').trim(),
+      is_enrolled: Boolean(enrolled),
+      grad_year: !enrolled && gYear ? Number(gYear) : null,
+      registration_code: String(registrationCode || '').trim(),
+      name_enc: encName,
+      name_hash: nameHash,
+      phone: cleanPhone,
+      parent_phone: String(parentPhone || '').replace(/[^0-9]/g, ''),
+      apply_rural: !!applyRural,
+      rural_type: ruralType,
+      rural_self_check: !!ruralSelfCheck
+    })
+    const isAutoApproved = !!res?.isAutoApproved
 
     clearAuthStates()
     return { isAutoApproved }
@@ -696,6 +523,10 @@ export const useAuthStore = defineStore('auth', () => {
 
   // 로그아웃
   async function logout() {
+    // 학생: 서버 세션도 끝냄
+    if (role.value === 'student' && token.value) {
+      await studentLogout(token.value)
+    }
     if (supabase) {
       await supabase.auth.signOut()
     }

@@ -1,6 +1,7 @@
 import { ref, computed, reactive, shallowReactive, markRaw } from 'vue'
 import { useAuthStore } from '../../stores/auth'
-import rawAppsData from '../data/applications.json'
+// (예전) 2027 원장을 앱 안에 학생 실명 JSON 으로 묶어 두었으나, 누구나 내려받을 수 있어 뺐음. 지금은 Supabase 에서 읽음
+const rawAppsData = []
 export { rawAppsData }
 import { SENIOR_BENCHMARK_APPLICATIONS } from '../data/seniorBenchmarkApplications.js'
 import { MULTI_YEAR_STATS, computeYearMultiYearStats } from '../data/multiYearStats.js'
@@ -569,7 +570,7 @@ const SUPABASE_MULTI_YEAR_CONFIG_KEY = 'multi_year_custom_stats_v3'
 
 // 5개년 추이: 연도별 수시 원자료(행) 보관 → 상단 드롭다운 필터(학급·계열·전형·세부전형·지역)로 즉석 재집계
 //  (저장된 요약 통계는 필터를 모르므로, 원자료가 있는 연도는 원자료로 다시 계산한다)
-const multiYearRawRows = shallowReactive({ '2027': markRaw(rawAppsData) })
+const multiYearRawRows = shallowReactive({})
 
 function applyMultiYearMerge(parsed) {
   if (!parsed || typeof parsed !== 'object') return
@@ -826,11 +827,6 @@ export async function getApplicationsForAcademicYear(targetYear = '2027', forceR
     }
   } catch (e) {
     console.warn(`[getApplicationsForAcademicYear] Failed for ${strYear}:`, e)
-  }
-
-  // 비로그인(캘린더 등) 환경에서 2027 기본 참고용만 메모리 캐시 오염 없이 반환
-  if (strYear === '2027' && !getStatSessionPassword()) {
-    return rawAppsData
   }
 
   return []

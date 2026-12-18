@@ -5,6 +5,7 @@ import { clearAllRuralStorage, deleteStudentRuralSignatures } from '../utils/sto
 import { isGraduatedStudent } from '../utils/ruralGraduationHelper';
 import { getAdmissionYearNumber } from '../utils/academicYear';
 import { archiveBeforeReset } from './yearArchiveApi';
+import { resolveStudentId, getStudentToken, studentMe, hasStaffSession } from './studentAuthApi';
 
 const API_BASE_URL = 'https://www.schoolinfo.go.kr/openApi.do';
 
@@ -500,26 +501,34 @@ export async function saveAndEvaluateRuralData(parsedAddressData, parsedAcademic
 /**
  * 농어촌 전형 서명 정보(student_signature, parent_signature, parent_name) 조회
  */
+/**
+ * 학생 id·학번·(예전)로그인 id → 학생 명단 id
+ *  · 교사·관리자: 학생 명단을 직접 조회 (id 또는 user_id 또는 학번)
+ *  · 학생: 학생 명단을 직접 읽을 수 없으므로(24단계) 학번이면 서버 함수로, id 면 그대로
+ */
+async function lookupEnrolledId(studentId) {
+  const v = String(studentId || '').trim();
+  if (!v) return studentId;
+  const isUuid = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(v);
+  try {
+    let query = supabase.from('enrolled_students').select('id');
+    query = isUuid ? query.or(`id.eq.${v},user_id.eq.${v}`) : query.eq('student_code', v);
+    const { data: st } = await query.maybeSingle();
+    if (st?.id) return st.id;
+  } catch (e) {
+    // 학생 화면: 직접 조회 권한 없음 → 아래로
+  }
+  if (!isUuid) {
+    const id = await resolveStudentId(v);
+    if (id) return id;
+  }
+  return studentId;
+}
+
 export async function getRuralSignatures(studentId) {
   if (!studentId) return null;
 
-  let targetStudentId = studentId;
-  const isUuid = typeof studentId === 'string' && /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(studentId);
-
-  try {
-    let query = supabase.from('enrolled_students').select('id, user_id, student_code');
-    if (isUuid) {
-      query = query.or(`id.eq.${studentId},user_id.eq.${studentId}`);
-    } else {
-      query = query.eq('student_code', String(studentId).trim());
-    }
-    const { data: st } = await query.maybeSingle();
-    if (st?.id) {
-      targetStudentId = st.id;
-    }
-  } catch (e) {
-    console.warn('Student lookup failed in getRuralSignatures:', e);
-  }
+  const targetStudentId = await lookupEnrolledId(studentId);
 
   const { data, error } = await supabase
     .from('rural_signatures')
@@ -540,23 +549,7 @@ export async function getRuralSignatures(studentId) {
 export async function saveRuralSignatures(studentId, studentSignature, parentSignature, parentName) {
   if (!studentId) throw new Error('학생 식별 ID가 필요합니다.');
 
-  let targetStudentId = studentId;
-  const isUuid = typeof studentId === 'string' && /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(studentId);
-
-  try {
-    let query = supabase.from('enrolled_students').select('id, user_id, student_code');
-    if (isUuid) {
-      query = query.or(`id.eq.${studentId},user_id.eq.${studentId}`);
-    } else {
-      query = query.eq('student_code', String(studentId).trim());
-    }
-    const { data: st } = await query.maybeSingle();
-    if (st?.id) {
-      targetStudentId = st.id;
-    }
-  } catch (e) {
-    console.warn('Student lookup failed in saveRuralSignatures:', e);
-  }
+  const targetStudentId = await lookupEnrolledId(studentId);
 
   const payload = {
     student_id: targetStudentId,
@@ -1028,9 +1021,22 @@ export async function evaluateStudentRuralEligibility(studentId, profileId = nul
  * 전체 3학년 농어촌 추천 현황 목록 조회 (enrolled_students 통합 DB 연동)
  */
 export async function getRuralEligibilityList() {
-  const { data: enrolledStudents } = await supabase
-    .from('enrolled_students')
-    .select('*');
+  // 교사·관리자: 전체 학생 명단 / 학생: 학생 명단을 직접 읽을 수 없으므로(24단계) 내 정보 한 줄만
+  let enrolledStudents = [];
+  if (await hasStaffSession()) {
+    const { data } = await supabase.from('enrolled_students').select('*');
+    enrolledStudents = data || [];
+  } else {
+    const token = getStudentToken();
+    if (token) {
+      try {
+        const me = await studentMe(token);
+        if (me) enrolledStudents = [me];
+      } catch (e) {
+        console.warn('getRuralEligibilityList: 내 정보 조회 실패', e);
+      }
+    }
+  }
 
   const { data: allProfs } = await supabase
     .from('profiles')
@@ -1853,38 +1859,8 @@ export async function getStudentRuralApplications(studentId) {
 export async function saveStudentRuralApplications(studentId, applications) {
   if (!studentId) throw new Error('학생 식별 ID가 필요합니다.');
 
-  let targetStudentId = studentId;
-  const isUuid = typeof studentId === 'string' && /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(studentId);
-
-  // 1. enrolled_students에서 유효한 UUID ID 검색
-  try {
-    let query = supabase.from('enrolled_students').select('id, user_id, student_code');
-    if (isUuid) {
-      query = query.or(`id.eq.${studentId},user_id.eq.${studentId}`);
-    } else {
-      query = query.eq('student_code', String(studentId).trim());
-    }
-    const { data: st } = await query.maybeSingle();
-    if (st?.id) {
-      targetStudentId = st.id;
-    }
-  } catch (e) {
-    console.warn('Student lookup failed in saveStudentRuralApplications:', e);
-  }
-
-  // 2. 만약 여전히 targetStudentId가 UUID가 아니면 학번 전체 검색 시도
-  const isTargetUuid = typeof targetStudentId === 'string' && /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(targetStudentId);
-  if (!isTargetUuid) {
-    try {
-      const { data: stList } = await supabase.from('enrolled_students').select('id, student_code');
-      const found = (stList || []).find(s => String(s.student_code).trim() === String(studentId).trim());
-      if (found?.id) {
-        targetStudentId = found.id;
-      }
-    } catch (e) {
-      console.warn('Fallback student lookup failed:', e);
-    }
-  }
+  // 학생 명단 id 찾기 (교사: 직접 조회 / 학생: 서버 함수, 24단계)
+  const targetStudentId = await lookupEnrolledId(studentId);
 
   const nowIso = new Date().toISOString();
 

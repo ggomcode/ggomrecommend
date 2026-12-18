@@ -1,5 +1,5 @@
-import officialApplicationsData from '../stat/data/applications.json' with { type: 'json' };
 import * as XLSX from 'xlsx';
+import { getKcueSheetId, fetchAndParseKcueYearData } from '../api/statApi.js';
 import {
   lookupMasterData,
   lookupMasterQuota,
@@ -8,12 +8,35 @@ import {
   cleanUnivName
 } from './recommendationMasterData.js';
 
+// 2027 대교협 수시 원서접수 원장 (예전에는 앱 안에 학생 실명이 든 JSON 으로 묶여 있어 누구나 내려받을 수 있었음)
+//  → 이제는 필요할 때 대입통계 자료(Supabase, 교사·관리자 권한)에서 읽어 메모리에만 둠
+let _archive2027 = null
+let _archiveLoading = null
+/** 2027 원장 불러오기 (화면에서 아래 함수들을 쓰기 전에 한 번 await) */
+export async function loadKcueArchiveApps() {
+  if (_archive2027) return _archive2027
+  if (!_archiveLoading) {
+    _archiveLoading = (async () => {
+      try {
+        const sheetId = await getKcueSheetId()
+        _archive2027 = (await fetchAndParseKcueYearData(sheetId, '2027', '수시')) || []
+      } catch (e) {
+        console.warn('[recommendationKcueAdapter] 2027 원장 불러오기 실패:', e)
+        _archive2027 = []
+      }
+      return _archive2027
+    })()
+  }
+  return _archiveLoading
+}
+
 /**
- * 대교협 수시 원서접수 원장(applications.json)에서 학교장추천 전형(isRecommendation=true) 지원 내역 추출
+ * 대교협 수시 원서접수 원장(2027)에서 학교장추천 전형(isRecommendation=true) 지원 내역 추출
  * - 학생별 복수 추천 지원 건수에 따라 1지망(1차), 2지망(2차), 3지망(3차) 순차 배정
+ * - loadKcueArchiveApps() 를 먼저 await 해야 자료가 있음 (안 했으면 빈 목록)
  */
 export function getKcueRecommendationApps() {
-  const recApps = (officialApplicationsData || []).filter(
+  const recApps = (_archive2027 || []).filter(
     a => a.isRecommendation === true || a.isRecommendation === 'true' || a.is_recommendation === true
   );
 

@@ -1,7 +1,6 @@
 import { supabase } from './supabase'
 // ggomsuite 와 완전히 같은 복호화/해시 함수를 그대로 사용 (암호화 키·해시 규칙 불일치 방지)
 import { decryptText } from '../../../src/utils/cryptoUtils.js'
-import { hashPhone } from '../../../src/utils/phoneUtils.js'
 
 // ────────────────────────────────────────────────────────────────
 // ggomsuite 재학생 명단(public.enrolled_students) 연동
@@ -82,16 +81,11 @@ export async function verifyStudentPhone(studentId, phone) {
   const code = cleanCode(studentId)
   if (!code) return { checked: false, ok: true }
 
+  // 학생 명단은 교사·관리자만 직접 읽을 수 있으므로(24단계), 서버가 대조하고 결과만 돌려줌 (해시는 밖으로 안 나감)
   const { data, error } = await supabase
     .schema('public')
-    .from('enrolled_students')
-    .select('student_phone_hash')
-    .eq('student_code', code)
-    .eq('is_enrolled', true)
-    .maybeSingle()
+    .rpc('app_verify_student_phone', { p_code: code, p_phone: String(phone ?? '') })
 
-  if (error || !data?.student_phone_hash) return { checked: false, ok: true }
-
-  const inputHash = await hashPhone(phone)
-  return { checked: true, ok: inputHash === data.student_phone_hash }
+  if (error || !data) return { checked: false, ok: true }
+  return { checked: !!data.checked, ok: !!data.ok }
 }

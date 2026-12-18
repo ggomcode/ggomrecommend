@@ -140,6 +140,7 @@ import { useRouter } from 'vue-router';
 import { useAuthStore } from '../../stores/auth';
 import { supabase } from '../../utils/supabaseClient';
 import { getRuralEligibilityList, updateStudentApplicationPreference } from '../../api/ruralApi';
+import { resolveStudentId as studentIdFromCode } from '../../api/studentAuthApi';
 import { CheckCircle2, AlertTriangle } from 'lucide-vue-next';
 
 const router = useRouter();
@@ -177,17 +178,10 @@ async function resolveStudentId() {
     }
   }
 
-  if (auth.studentCode && supabase) {
-    try {
-      const { data: s } = await supabase
-        .from('enrolled_students')
-        .select('id')
-        .eq('student_code', auth.studentCode)
-        .maybeSingle();
-      if (s?.id) return s.id;
-    } catch (e) {
-      // ignore
-    }
+  if (auth.studentCode) {
+    // 학생 명단은 직접 읽을 수 없으므로 서버 함수로 학번 → id (24단계)
+    const id = await studentIdFromCode(auth.studentCode);
+    if (id) return id;
   }
   return null;
 }

@@ -5,7 +5,7 @@
 import * as XLSX from 'xlsx'
 import { supabase } from '../utils/supabaseClient'
 
-export const MANAGED_SHEET_RE = /^(\d{4}(대입전형자료전송|모의결과|모의가채점|모의등급컷|수능최저)|수능최저충족률)$/
+export const MANAGED_SHEET_RE = /^(\d{4}(대입전형자료전송|모의결과|모의가채점|모의등급컷|수능최저|정시)|수능최저충족률)$/
 export const isManagedSheet = (name) => MANAGED_SHEET_RE.test(String(name || '').trim())
 /** 행 객체(o)를 함께 보관하는 시트 (서버 mode = object) */
 export const isObjectSheet = (name) => /(모의결과|모의가채점)/.test(String(name || ''))
@@ -19,6 +19,7 @@ export const SHEET_KINDS = [
   { key: '모의등급컷', label: '모의등급컷', yearly: true, desc: '가채점 등급 계산 기준표 (달마다 한 묶음, 노란 칸에 입력). 2028학년도~ 양식은 국어·수학 선택과목 없음, 탐구 통합사회·통합과학. 영어·한국사는 절대평가 기준 내장' },
   { key: '수능최저', label: '수능최저', yearly: true, desc: '대학·전형별 수능최저학력기준 목록' },
   { key: '수능최저충족률', label: '수능최저충족률', yearly: false, desc: '대학 발표 수능최저 충족률 (학년도 구분 없는 공용 자료)' },
+  { key: '정시', label: '정시', yearly: true, desc: '대교협에서 내려받은 정시진학관리 xlsx 를 그대로 올림 (수시처럼 열 이름을 자동으로 맞춤). 대입 통계의 정시 범위에 쓰임' },
 ]
 export const sheetNameOf = (kind, year) => (SHEET_KINDS.find((k) => k.key === kind)?.yearly ? `${year}${kind}` : kind)
 

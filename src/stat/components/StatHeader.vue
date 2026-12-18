@@ -30,7 +30,7 @@
             :disabled="isLoadingYearData || lockedYearInfo.isLocked"
             @change="e => handleYearChange(e.target.value)"
             :class="[
-              'appearance-none pl-2.5 pr-6 py-1 rounded-md text-xs font-black shadow-2xs focus:outline-none transition-colors max-w-[260px] truncate',
+              'appearance-none pl-2.5 pr-6 py-1 rounded-md text-xs font-black shadow-2xs focus:outline-none transition-colors max-w-65 truncate',
               lockedYearInfo.isLocked
                 ? 'bg-amber-50 text-amber-950 border border-amber-300/80 cursor-not-allowed select-none font-bold'
                 : 'bg-white text-amber-950 border border-amber-200/80 hover:border-amber-400 cursor-pointer disabled:opacity-60'
@@ -256,7 +256,6 @@ const props = defineProps({
   }
 })
 import KcueYearSheetModal from './KcueYearSheetModal.vue'
-import PromotionProcessModal from './modals/PromotionProcessModal.vue'
 import { useRouter } from 'vue-router'
 import { useStatData, getGradeAdmissionYear, getCurrentAcademicYear } from '../composables/useStatData'
 import { schoolName } from '../../utils/schoolConfig'
@@ -285,7 +284,6 @@ const {
 
 const isYearSheetModalOpen = ref(false)
 
-const isPromotionModalOpen = ref(false)
 
 const targetGradeNumber = computed(() => {
   const tabId = props.currentTabItem?.id
@@ -338,12 +336,6 @@ const isLowerGradeMode = computed(() => lockedYearInfo.value.isLocked)
 const displayedAdmissionYear = computed(() => lockedYearInfo.value.admissionYear)
 const lowerGradeDropdownTitle = computed(() => lockedYearInfo.value.title)
 
-async function handlePromotionApplied(promotedRecords) {
-  isPromotionModalOpen.value = false
-  // 모의고사 성적 재로드 및 알림
-  await loadMockExamData(true)
-  alert(`신학년도 진급 처리가 성공적으로 반영되었습니다.\n총 ${promotedRecords?.length || 0}건의 모의고사 성적이 승격 매핑되었습니다.`)
-}
 
 
 const currentScopeLabel = computed(() => {
