@@ -12,7 +12,7 @@
     <template v-else>
       <div class="mb-6 px-3 py-2.5 rounded-xl bg-indigo-50 border border-indigo-100 text-xs text-indigo-800 leading-relaxed">
         <p class="font-bold m-0">📱 이 화면은 <strong>본인의 스마트폰</strong>에서만 이용할 수 있습니다. (노트북·컴퓨터 접속 불가)</p>
-        <p class="m-0 mt-1">다른 학생의 스마트폰에서 사용하면 <strong>본인 스마트폰에서의 사용이 제한</strong>됩니다.</p>
+        <p class="m-0 mt-1">브라우저는 <strong>2개까지만</strong> 등록됩니다. 다른 학생의 스마트폰에서 사용하면 <strong>본인 스마트폰에서의 사용이 제한</strong>됩니다.</p>
       </div>
 
       <!-- 1. 학번 입력 (Secret 링크 화면) -->
@@ -115,7 +115,7 @@
           <p class="text-lg font-black m-0">패턴을 그려 주세요</p>
           <p class="text-sm text-slate-600 m-0 mt-1.5 leading-relaxed">
             학번 <strong>{{ code }}</strong>
-            <span v-if="state === 'new_device'"><br />이 브라우저는 처음입니다. 패턴이 맞으면 이 브라우저가 등록됩니다.</span>
+            <span v-if="state === 'new_device'"><br />이 브라우저는 처음입니다. 패턴이 맞으면 등록됩니다. (한 학생당 브라우저 2개까지)</span>
           </p>
         </div>
         <PatternPad :disabled="busy" :error="padError" @complete="onLogin" />

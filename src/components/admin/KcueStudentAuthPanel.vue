@@ -44,6 +44,7 @@
                 <button type="button" @click="toggle(s)" class="px-2 py-0.5 rounded-lg border border-slate-200 bg-white text-[11px] font-bold text-indigo-700 cursor-pointer hover:bg-indigo-50">
                   {{ s.devices }}개 {{ openCode === s.student_code ? '▲' : '▼' }}
                 </button>
+                <span v-if="s.blocked > 0" class="ml-1 px-1.5 py-0.5 rounded-md bg-amber-100 border border-amber-300 text-[10px] font-bold text-amber-800" title="최근 7일 동안 등록 가능한 2개를 넘어 새 브라우저로 들어오려던 횟수">3번째 시도 {{ s.blocked }}회</span>
               </td>
               <td class="px-3 py-1.5 text-slate-500">{{ fmt(s.last_used_at) }}</td>
               <td class="px-3 py-1.5 text-slate-500">{{ fmt(s.set_at) }}</td>
