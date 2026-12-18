@@ -9,7 +9,7 @@
  *    키가 같은 기존 행은 id 를 그대로 이어받아 '수정'으로 처리 → 학생 신청(rural_applications.track_id) 연결 유지
  */
 import * as XLSX from 'xlsx'
-import { normalizeQuotaLimitRaw, normalizeUnivName, sortRegionalRows } from './admissionTrackRules.js'
+import { normalizeQuotaLimitRaw, normalizeUnivName, sortRegionalRows, getTrackCategory, getRecruitQuota } from './admissionTrackRules.js'
 
 const RURAL_COLUMNS = [
   { key: 'term_type', header: '구분', required: true, width: 8, note: '수시 또는 정시' },
@@ -27,8 +27,9 @@ const RURAL_COLUMNS = [
 const PRINCIPAL_COLUMNS = [
   { key: 'region', header: '지역', width: 8, note: '서울, 경기, 인천 … (빈칸이면 위 행을 이어받음)' },
   { key: 'univ_name', header: '대학명', required: true, width: 22, note: '빈칸이면 위 행을 이어받음. ○○대 → ○○대학교 자동 변환' },
-  { key: 'recruitment_quota', header: '전형', required: true, width: 8, note: '교과 / 종합 (빈칸이면 위 행을 이어받음)' },
+  { key: 'track_category', header: '전형유형', aliases: ['전형', '전형구분'], required: true, width: 8, note: '교과 / 종합 (빈칸이면 위 행을 이어받음)' },
   { key: 'track_name', header: '전형명', required: true, width: 20, note: '예: 지역균형' },
+  { key: 'recruitment_quota', header: '모집정원', aliases: ['모집인원'], width: 10, note: '숫자 (예: 261)' },
   { key: 'quota_limit', header: '인원제한', width: 10, note: '숫자, 3% 또는 0.03 (비율)' },
   { key: 'grad_condition', header: '졸업년도조건', width: 12, note: '예: 2025 (졸업 연도 이후 지원 가능), × = 졸업생 불가' },
   { key: 'csat_min', header: '수능최저학력기준', width: 14, note: '○ / × 등' },
@@ -52,7 +53,7 @@ export const TRACK_KINDS = {
     sheetName: '학추',
     fileName: '학교장추천전형_모집요강',
     columns: PRINCIPAL_COLUMNS,
-    keyFields: ['region', 'univ_name', 'recruitment_quota', 'track_name'],
+    keyFields: ['region', 'univ_name', 'track_category', 'track_name'],
     compareFields: ['seq_no', ...PRINCIPAL_COLUMNS.map(c => c.key)]
   }
 }
@@ -82,6 +83,8 @@ function cellText(v) {
 
 /** 값 비교용 정규화 (null 과 빈칸을 같게) */
 const cmp = v => (v == null ? '' : String(v).trim())
+/** 키 비교용: 공백 제거 */
+const keyText = v => cmp(v).replace(/\s+/g, '')
 
 function findHeader(matrix, columns) {
   const required = columns.filter(c => c.required)
@@ -90,7 +93,8 @@ function findHeader(matrix, columns) {
     const map = {}
     row.forEach((cell, ci) => {
       const h = normHeader(cell)
-      const col = columns.find(c => normHeader(c.header) === h)
+      const col = columns.find(c => normHeader(c.header) === h) ||
+        columns.find(c => (c.aliases || []).some(a => normHeader(a) === h))
       if (col && map[col.key] == null) map[col.key] = ci
     })
     if (required.every(c => map[c.key] != null)) return { rowIdx: r, map }
@@ -118,7 +122,9 @@ export function parseTrackWorkbook(kind, workbook) {
   }
 
   const { matrix, rowIdx, map } = picked
-  const missingOptional = def.columns.filter(c => !c.required && map[c.key] == null).map(c => c.header)
+  const missingCols = def.columns.filter(c => !c.required && map[c.key] == null)
+  const missingOptional = missingCols.map(c => c.header)
+  const missingKeys = missingCols.map(c => c.key)
   const get = (row, key) => (map[key] == null ? '' : cellText(row[map[key]]))
   const errors = []
   const warnings = []
@@ -180,11 +186,11 @@ export function parseTrackWorkbook(kind, workbook) {
       if (univ) {
         lastUniv = univ
         if (o.region) lastRegion = o.region; else o.region = lastRegion
-        if (o.recruitment_quota) lastCat = o.recruitment_quota; else o.recruitment_quota = lastCat
+        if (o.track_category) lastCat = o.track_category; else o.track_category = lastCat
       } else if (o.track_name && lastUniv) {
         univ = lastUniv
         o.region = o.region || lastRegion
-        o.recruitment_quota = o.recruitment_quota || lastCat
+        o.track_category = o.track_category || lastCat
       }
       if (!univ || !o.track_name) {
         errors.push(`${line}행: 대학명과 전형명은 비울 수 없습니다`)
@@ -220,48 +226,81 @@ export function parseTrackWorkbook(kind, workbook) {
   const fileYearSource = colYears.length === 1 ? '대입학년도 열' : (fileYear ? '제목 줄' : '')
 
   const finalRows = kind === 'principal' ? sortRegionalRows(rows) : rows
-  return { sheetName: picked.name, headerRow: rowIdx + 1, rows: finalRows, errors, warnings, missingOptional, fileYear, fileYearSource }
+  return { sheetName: picked.name, headerRow: rowIdx + 1, rows: finalRows, errors, warnings, missingOptional, missingKeys, fileYear, fileYearSource }
+}
+
+/**
+ * 행의 칸 값. 학추 전형유형·모집정원은 예전 형식(recruitment_quota 칸에 교과/종합)도 읽음
+ */
+export function fieldVal(kind, row, f) {
+  if (kind === 'principal' && f === 'track_category') return getTrackCategory(row)
+  if (kind === 'principal' && f === 'recruitment_quota') return getRecruitQuota(row)
+  return row[f]
 }
 
 export function trackRowKey(kind, row) {
-  return TRACK_KINDS[kind].keyFields.map(f => cmp(row[f]).replace(/\s+/g, '')).join('|')
+  return TRACK_KINDS[kind].keyFields.map(f => keyText(fieldVal(kind, row, f))).join('|')
 }
 
 export function describeRow(kind, row) {
   return kind === 'rural'
     ? `${row.term_type} ${row.univ_name} ${row.track_type} ${row.track_name}${row.medical_type && row.medical_type !== '없음' ? ` [${row.medical_type}]` : ''}`
-    : `${row.region} ${row.univ_name} ${row.recruitment_quota} ${row.track_name}`
+    : `${row.region} ${row.univ_name} ${getTrackCategory(row)} ${row.track_name}`
 }
 
 /**
  * 새 행 ↔ 현재 DB 행 비교. 같은 키의 기존 id 를 새 행에 붙여 줌.
  *  → { rows(id 포함, DB 저장용), added, changed:[{row, fields}], removed, unchanged }
  */
-export function diffTrackRows(kind, incoming, existing) {
+/** 느슨한 키: 지역·전형구분·메디컬 표기가 달라도 같은 전형으로 보기 위한 2차 맞춤 */
+function looseRowKey(kind, row) {
+  return kind === 'rural'
+    ? [keyText(row.term_type), keyText(row.univ_name), keyText(row.track_name)].join('|')
+    : [keyText(normalizeUnivName(cmp(row.univ_name))), keyText(row.track_name)].join('|')
+}
+
+export function diffTrackRows(kind, incoming, existing, { keepKeys = [] } = {}) {
   const def = TRACK_KINDS[kind]
-  const pool = new Map()
-  for (const e of existing || []) {
-    const k = trackRowKey(kind, e)
-    if (!pool.has(k)) pool.set(k, [])
-    pool.get(k).push(e)
+  const used = new Set()
+  const index = keyFn => {
+    const m = new Map()
+    for (const e of existing || []) {
+      const k = keyFn(kind, e)
+      if (!m.has(k)) m.set(k, [])
+      m.get(k).push(e)
+    }
+    return m
   }
+  const exact = index(trackRowKey)
+  const loose = index(looseRowKey)
+  const take = (map, k) => {
+    const list = map.get(k) || []
+    const hit = list.find(e => !used.has(e))
+    if (hit) used.add(hit)
+    return hit
+  }
+  // 1차: 정확한 키 → 2차: 남은 것끼리 대학+전형명 (순서대로)
+  const matches = incoming.map(o => take(exact, trackRowKey(kind, o)))
+  incoming.forEach((o, i) => { if (!matches[i]) matches[i] = take(loose, looseRowKey(kind, o)) })
+
   const added = []
   const changed = []
   let unchanged = 0
-  const rows = incoming.map(o => {
+  const rows = incoming.map((o, i) => {
     const clean = { ...o }
     delete clean._line
-    const cands = pool.get(trackRowKey(kind, o))
-    const match = cands && cands.shift()
+    const match = matches[i]
     if (!match) { added.push(clean); return clean }
     clean.id = match.id
-    const fields = def.compareFields.filter(f => cmp(match[f]) !== cmp(clean[f]))
-      .map(f => ({ field: f, before: cmp(match[f]), after: cmp(clean[f]) }))
+    // 파일에 없는 열은 기존 값 유지 (예: 모집정원 열이 없는 예전 시트를 올려도 모집정원은 그대로)
+    for (const k of keepKeys) clean[k] = fieldVal(kind, match, k) ?? ''
+    const fields = def.compareFields.filter(f => cmp(fieldVal(kind, match, f)) !== cmp(clean[f]))
+      .map(f => ({ field: f, before: cmp(fieldVal(kind, match, f)), after: cmp(clean[f]) }))
     if (fields.length) changed.push({ row: clean, fields })
     else unchanged++
     return clean
   })
-  const removed = [...pool.values()].flat()
+  const removed = (existing || []).filter(e => !used.has(e))
   return { rows, added, changed, removed, unchanged }
 }
 
@@ -279,7 +318,7 @@ export function buildTrackWorkbook(kind, rows = [], year = null) {
   const def = TRACK_KINDS[kind]
   const header = [YEAR_HEADER, ...def.columns.map(c => c.header)]
   const body = rows.map(r => [year ?? r.admission_year ?? '', ...def.columns.map(c => {
-    const v = r[c.key]
+    const v = fieldVal(kind, r, c.key)
     if (kind === 'rural' && c.key === 'medical_type' && (v === '없음' || v == null)) return ''
     return v == null ? '' : v
   })])

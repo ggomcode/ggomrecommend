@@ -170,15 +170,19 @@
       <!-- 모달 본문: [1] 상세보기 모드 -->
       <div v-if="!editRegionalModal.isEditing" class="p-6 overflow-y-auto flex-1 space-y-4 text-xs">
         <!-- 핵심 요약 카운터 카드 -->
-        <div class="grid grid-cols-3 gap-3 bg-slate-50 p-3.5 rounded-xl border border-slate-200">
+        <div class="grid grid-cols-4 gap-3 bg-slate-50 p-3.5 rounded-xl border border-slate-200">
           <div>
-            <span class="text-slate-500 block mb-0.5 font-medium">전형구분</span>
+            <span class="text-slate-500 block mb-0.5 font-medium">전형유형</span>
             <span
               class="text-sm font-bold"
-              :class="editRegionalModal.form.recruitment_quota === '종합' ? 'text-purple-700' : 'text-blue-700'"
+              :class="editRegionalModal.form.track_category === '종합' ? 'text-purple-700' : 'text-blue-700'"
             >
-              {{ editRegionalModal.form.recruitment_quota || '미지정' }}
+              {{ editRegionalModal.form.track_category || '미지정' }}
             </span>
+          </div>
+          <div>
+            <span class="text-slate-500 block mb-0.5 font-medium">모집정원</span>
+            <span class="text-sm font-bold text-slate-800">{{ editRegionalModal.form.recruitment_quota || '-' }}</span>
           </div>
           <div>
             <span class="text-slate-500 block mb-0.5 font-medium">인원제한</span>
@@ -221,12 +225,16 @@
             <input v-model="editRegionalModal.form.univ_name" type="text" class="w-full p-2 border border-slate-300 rounded-lg text-sm font-bold text-slate-900" />
           </div>
           <div>
-            <label class="block font-bold text-slate-600 mb-1">전형구분</label>
-            <select v-model="editRegionalModal.form.recruitment_quota" class="w-full p-2 border border-slate-300 rounded-lg text-sm bg-white font-semibold text-slate-800">
+            <label class="block font-bold text-slate-600 mb-1">전형유형</label>
+            <select v-model="editRegionalModal.form.track_category" class="w-full p-2 border border-slate-300 rounded-lg text-sm bg-white font-semibold text-slate-800">
               <option value="교과">교과 (학생부교과)</option>
               <option value="종합">종합 (학생부종합)</option>
               <option value="기타">기타</option>
             </select>
+          </div>
+          <div>
+            <label class="block font-bold text-slate-600 mb-1">모집정원</label>
+            <input v-model="editRegionalModal.form.recruitment_quota" type="text" placeholder="예: 261" class="w-full p-2 border border-slate-300 rounded-lg text-sm" />
           </div>
           <div>
             <label class="block font-bold text-slate-600 mb-1">전형명</label>
@@ -294,6 +302,7 @@ import {
   getDisclosureCount,
   syncPrincipalUnivsFromGoogleSheet,
 } from '../../api/admin.js'
+import { getTrackCategory, getRecruitQuota } from '../../utils/admissionTrackRules.js'
 import HelpBox from '../common/HelpBox.vue'
 import { dialog } from '../common/dialog.js'
 
@@ -429,7 +438,7 @@ function formatQuotaLimit(rawVal) {
 
 function getCategory(r) {
   if (!r) return ''
-  return String(r.recruitment_quota || r.track_type || '').trim()
+  return getTrackCategory(r) || String(r.track_type || '').trim()
 }
 const addingUniv      = ref(false)
 const editingUnivId   = ref(null)
@@ -902,6 +911,7 @@ const editRegionalModal = ref({
     id: '',
     region: '',
     univ_name: '',
+    track_category: '',
     recruitment_quota: '',
     track_name: '',
     quota_limit: '',
@@ -928,7 +938,8 @@ function openEditRegionalModal(r) {
       id: r.id,
       region: r.region || '',
       univ_name: r.univ_name || '',
-      recruitment_quota: r.recruitment_quota || '',
+      track_category: getTrackCategory(r),
+      recruitment_quota: getRecruitQuota(r),
       track_name: r.track_name || '',
       quota_limit: r.quota_limit || '',
       target_students: r.target_students || '',

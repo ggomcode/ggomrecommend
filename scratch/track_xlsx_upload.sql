@@ -3,6 +3,7 @@
 -- ---------------------------------------------------------------------
 -- [하는 일]
 --  · 두 표에 admission_year(대입학년도) 열 추가. 지금 들어 있는 자료는 모두 2027 대입으로 채움
+--  · 학추 표에 track_category(전형유형: 교과/종합) 열 추가. recruitment_quota 는 모집정원(숫자)으로 되돌림
 --  · public.track_upload_replace(kind, year, rows, file) : 그 학년도 자료만 파일 내용으로 '한 번에' 교체
 --      - 같은 전형(키)은 기존 행을 수정(id 유지 → 농어촌 학생 신청의 track_id 연결 유지)
 --      - 새 전형은 추가, 그 학년도에서 파일에 없는 전형은 삭제. 다른 학년도는 건드리지 않음
@@ -54,6 +55,14 @@ exception when duplicate_object then null; end $$;
 create index if not exists idx_rural_tracks_year             on public.rural_tracks (admission_year);
 create index if not exists idx_regional_recommendations_year on public.regional_recommendations (admission_year);
 
+-- 학추: 전형유형(교과/종합) 열 분리. recruitment_quota 는 원래 뜻(모집정원)으로
+--   2026-08-12 이후 구글시트 동기화가 recruitment_quota 칸에 '교과/종합'을 넣어 왔음 → 새 열로 옮기고 그 칸은 비움
+--   숫자(모집정원)가 들어 있는 행은 그대로 둠
+alter table public.regional_recommendations add column if not exists track_category text;
+update public.regional_recommendations
+   set track_category = btrim(recruitment_quota::text), recruitment_quota = null
+ where coalesce(btrim(track_category), '') = ''
+   and btrim(coalesce(recruitment_quota::text, '')) ~ '^(교과|종합|실기|논술|특기|기타|학생부)';
 
 -- ---------------------------------------------------------------------
 -- 2. 업로드 기록
@@ -76,6 +85,26 @@ update app_private.track_uploads set admission_year = 2027 where admission_year 
 create index if not exists idx_track_uploads_kind on app_private.track_uploads (kind, id desc);
 revoke all on table app_private.track_uploads from public, anon, authenticated;
 revoke all on sequence app_private.track_uploads_id_seq from public, anon, authenticated;
+
+-- 학추 행 정리: 예전 형식(recruitment_quota 칸에 교과/종합, track_category 없음)이면 전형유형 열로 옮김
+--   예전 보관본(prev_rows)으로 되돌릴 때도 새 형식으로 들어가게 함
+create or replace function app_private.track_norm_principal(p_rows jsonb)
+returns jsonb
+language sql
+immutable
+set search_path = ''
+as $$
+  select coalesce(jsonb_agg(
+           case when coalesce(btrim(e ->> 'track_category'), '') = ''
+                 and btrim(coalesce(e ->> 'recruitment_quota', '')) ~ '^(교과|종합|실기|논술|특기|기타|학생부)'
+                then e || jsonb_build_object('track_category', btrim(e ->> 'recruitment_quota'), 'recruitment_quota', null)
+                when btrim(coalesce(e ->> 'recruitment_quota', '')) = ''
+                then e || jsonb_build_object('recruitment_quota', null)   -- 모집정원 빈칸 = null (SQL 이전 후 값과 같게)
+                else e end
+           order by o), '[]'::jsonb)
+    from jsonb_array_elements(p_rows) with ordinality as x(e, o);
+$$;
+revoke execute on function app_private.track_norm_principal(jsonb) from public, anon, authenticated;
 
 -- 앞선 버전(학년도 없는) 함수 제거
 drop function if exists app_private.track_apply(text, jsonb, boolean);
@@ -135,6 +164,8 @@ begin
     get diagnostics v_ins = row_count;
 
   elsif p_kind = 'principal' then
+    p_rows := app_private.track_norm_principal(p_rows);
+
     delete from public.regional_recommendations t
      where t.admission_year = p_year
        and not exists (select 1 from jsonb_array_elements(p_rows) e
@@ -142,7 +173,8 @@ begin
     get diagnostics v_del = row_count;
 
     update public.regional_recommendations t
-       set seq_no = r.seq_no, region = r.region, univ_name = r.univ_name, recruitment_quota = r.recruitment_quota,
+       set seq_no = r.seq_no, region = r.region, univ_name = r.univ_name, track_category = r.track_category,
+           recruitment_quota = r.recruitment_quota,
            track_name = r.track_name, quota_limit = r.quota_limit, target_students = r.target_students,
            grad_condition = r.grad_condition, csat_min = r.csat_min, evaluation_method = r.evaluation_method,
            reflected_subjects = r.reflected_subjects, reflected_indicators = r.reflected_indicators,
@@ -150,16 +182,16 @@ begin
            grad_semesters = r.grad_semesters, career_elective_method = r.career_elective_method, remarks = r.remarks
       from jsonb_populate_recordset(null::public.regional_recommendations, p_rows) r
      where r.id is not null and t.id = r.id and t.admission_year = p_year
-       and (t.seq_no, t.region, t.univ_name, t.recruitment_quota, t.track_name, t.quota_limit, t.target_students,
+       and (t.seq_no, t.region, t.univ_name, t.track_category, t.recruitment_quota, t.track_name, t.quota_limit, t.target_students,
             t.grad_condition, t.csat_min, t.evaluation_method, t.reflected_subjects, t.reflected_indicators,
             t.course_unit_reflection, t.grade_ratio, t.grad_semesters, t.career_elective_method, t.remarks)
            is distinct from
-           (r.seq_no, r.region, r.univ_name, r.recruitment_quota, r.track_name, r.quota_limit, r.target_students,
+           (r.seq_no, r.region, r.univ_name, r.track_category, r.recruitment_quota, r.track_name, r.quota_limit, r.target_students,
             r.grad_condition, r.csat_min, r.evaluation_method, r.reflected_subjects, r.reflected_indicators,
             r.course_unit_reflection, r.grade_ratio, r.grad_semesters, r.career_elective_method, r.remarks);
     get diagnostics v_upd = row_count;
 
-    insert into public.regional_recommendations (id, admission_year, seq_no, region, univ_name, recruitment_quota, track_name,
+    insert into public.regional_recommendations (id, admission_year, seq_no, region, univ_name, track_category, recruitment_quota, track_name,
                                                  quota_limit, target_students, grad_condition, csat_min,
                                                  evaluation_method, reflected_subjects, reflected_indicators,
                                                  course_unit_reflection, grade_ratio, grad_semesters,
@@ -167,7 +199,7 @@ begin
     select case when p_keep_ids and r.id is not null
                      and not exists (select 1 from public.regional_recommendations x where x.id = r.id) then r.id
                 else gen_random_uuid() end,
-           p_year, r.seq_no, r.region, r.univ_name, r.recruitment_quota, r.track_name,
+           p_year, r.seq_no, r.region, r.univ_name, r.track_category, r.recruitment_quota, r.track_name,
            r.quota_limit, r.target_students, r.grad_condition, r.csat_min,
            r.evaluation_method, r.reflected_subjects, r.reflected_indicators,
            r.course_unit_reflection, r.grade_ratio, r.grad_semesters,

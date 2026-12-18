@@ -121,3 +121,26 @@ export function normalizeUnivName(name) {
 
   return clean
 }
+
+/**
+ * 학추 전형유형(교과/종합 …) — track_category 열.
+ *  예전(2026-08-12 ~ 분리 SQL 전) 자료는 recruitment_quota 칸에 전형유형이 들어 있었으므로
+ *  track_category 가 비어 있으면 recruitment_quota 가 전형유형 글자일 때만 그것을 씀.
+ */
+const TRACK_CATEGORY_RE = /^(교과|종합|실기|논술|특기|기타|학생부)/
+export function isTrackCategoryText(v) {
+  return TRACK_CATEGORY_RE.test(String(v ?? '').trim())
+}
+export function getTrackCategory(r) {
+  if (!r) return ''
+  const c = String(r.track_category ?? '').trim()
+  if (c) return c
+  const q = String(r.recruitment_quota ?? '').trim()
+  return isTrackCategoryText(q) ? q : ''
+}
+/** 학추 모집정원 — recruitment_quota (전형유형 글자가 들어 있던 예전 자료는 빈칸) */
+export function getRecruitQuota(r) {
+  if (!r) return ''
+  const q = String(r.recruitment_quota ?? '').trim()
+  return isTrackCategoryText(q) ? '' : q
+}

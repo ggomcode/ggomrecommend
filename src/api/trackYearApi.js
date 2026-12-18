@@ -41,6 +41,18 @@ export function clearTrackYearCache() {
   cache.clear()
 }
 
+const colCache = new Map()
+/** 표에 열이 있는지 (SQL 실행 전후 모두 동작하게) */
+export async function hasColumn(table, column) {
+  const k = `${table}.${column}`
+  if (colCache.has(k)) return colCache.get(k)
+  if (!supabase) return false
+  const { error } = await supabase.from(table).select(column).limit(1)
+  const ok = !error
+  colCache.set(k, ok)
+  return ok
+}
+
 /** supabase 쿼리에 학년도 조건 붙이기 (year 가 null 이면 그대로) */
 export function withTrackYear(query, year) {
   return year == null ? query : query.eq('admission_year', year)

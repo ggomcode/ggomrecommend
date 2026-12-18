@@ -59,7 +59,7 @@
         <div v-if="prep.parsed.errors.length > 20">… 외 {{ prep.parsed.errors.length - 20 }}건</div>
       </div>
       <div v-if="prep.parsed.missingOptional.length" class="text-amber-700">
-        파일에 없는 열: {{ prep.parsed.missingOptional.join(', ') }} → 이 칸은 모두 빈칸으로 저장됩니다
+        파일에 없는 열: {{ prep.parsed.missingOptional.join(', ') }} → 이미 있는 전형은 기존 값을 그대로 두고, 새로 추가되는 전형만 빈칸으로 저장됩니다
       </div>
       <div v-if="prep.parsed.warnings.length" class="text-amber-700">
         <div v-for="(w, i) in prep.parsed.warnings.slice(0, 5)" :key="'w' + i">· {{ w }}</div>
@@ -208,6 +208,10 @@ async function onFile(ev) {
   const f = ev.target.files && ev.target.files[0]
   ev.target.value = ''
   if (!f) return
+  if (yearCounts.value === null) {
+    say('서버 DB에 대입학년도 열이 아직 없어 올릴 수 없습니다. 이 학교 Supabase SQL Editor에서 scratch/track_xlsx_upload.sql 을 실행한 뒤 새로고침하세요.', true)
+    return
+  }
   busy.value = true
   say('')
   reset()

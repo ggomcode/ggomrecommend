@@ -1000,6 +1000,7 @@ import RuralMyPageTab from '../components/rural/RuralMyPageTab.vue'
 const showMyPageModal = ref(false)
 import { supabase } from '../utils/supabaseClient'
 import { resolveTrackYear, withTrackYear } from '../api/trackYearApi'
+import { getTrackCategory } from '../utils/admissionTrackRules'
 import { schoolName, fetchSchoolName } from '../utils/schoolConfig'
 import { printApplicationForm } from '../utils/printTemplates'
 import { getDisclosureCount } from '../api/admin.js'
@@ -1165,7 +1166,7 @@ function formatQuotaLimit(rawVal) {
 
 function getCategory(r) {
   if (!r) return ''
-  return String(r.recruitment_quota || r.track_type || '').trim()
+  return getTrackCategory(r) || String(r.track_type || '').trim()
 }
 const getCategoryDisplay = getCategory
 

@@ -1243,6 +1243,7 @@
 import { ref, computed, watch, onMounted, inject } from 'vue'
 import { supabase } from '../../utils/supabaseClient.js'
 import { resolveTrackYear, withTrackYear } from '../../api/trackYearApi.js'
+import { getTrackCategory } from '../../utils/admissionTrackRules.js'
 import {
   getRounds, openRound, closeRound, reopenRound, finalizeRound,
   deleteLatestRound, adminDeleteApplication,
@@ -2756,7 +2757,7 @@ async function openAdminExtraApplicationModal() {
         missingToInsert.push({
           univ_name: uName,
           track_name: tName,
-          track_type: String(r.recruitment_quota || '').trim() || '기타',
+          track_type: getTrackCategory(r) || '기타',
           grad_allowed: !gradCond.includes('지원불가'),
           csat_min: r.csat_min || 'X',
           has_quota: quotaLimit !== null,

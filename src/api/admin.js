@@ -11,7 +11,8 @@ import { isArchive2027Year, getAdmissionYearNumber } from '../utils/academicYear
 import { archiveBeforeReset } from './yearArchiveApi'
 import { normalizeQuotaLimitRaw, sortRegionalRows, normalizeUnivName } from '../utils/admissionTrackRules'
 export { normalizeQuotaLimitRaw, sortRegionalRows, normalizeUnivName }
-import { resolveTrackYear, withTrackYear, listTrackYears, clearTrackYearCache } from './trackYearApi'
+import { resolveTrackYear, withTrackYear, listTrackYears, clearTrackYearCache, hasColumn } from './trackYearApi'
+import { getTrackCategory, getRecruitQuota } from '../utils/admissionTrackRules'
 
 // Helper for error parsing
 export async function blobErrMsg(e) {
@@ -3885,6 +3886,10 @@ export const importRegionalRecommendations = async (file) => {
     const curYear = getAdmissionYearNumber()
     sortedRows.forEach(r => { r.admission_year = curYear })
   }
+  // 전형유형 열(track_category)이 있으면 그곳에, 모집정원(recruitment_quota)은 시트에 없으므로 비움
+  if (await hasColumn('regional_recommendations', 'track_category')) {
+    sortedRows.forEach(r => { r.track_category = r.recruitment_quota; r.recruitment_quota = null })
+  }
 
   const chunkSize = 100
   for (let i = 0; i < sortedRows.length; i += chunkSize) {
@@ -4033,8 +4038,8 @@ export const syncRegionalToUniversities = async (customRows = null) => {
     // 1단계 요강 대상/졸업생 조건 파싱 (재학생만/지원불가 -> 재학생 우선 설정)
     const prioritizeEnrolled = target.includes('재학생만') || target === '재학생' || gradCond.includes('지원불가') || gradCond.includes('불가')
 
-    // 전형구분: 구글 시트 C컬럼(recruitment_quota)의 값을 그대로 사용
-    const determinedTrackType = String(r.recruitment_quota || '').trim() || '교과'
+    // 전형유형: track_category (예전 자료는 recruitment_quota 칸의 교과/종합)
+    const determinedTrackType = getTrackCategory(r) || '교과'
 
     if (existing) {
       const updates = {}
@@ -4097,12 +4102,17 @@ export const syncRegionalToUniversities = async (customRows = null) => {
 
 export const updateRegionalRecommendation = async (id, body) => {
   if (!supabase) return null
+  // 전형유형 열이 있으면 전형유형·모집정원을 나눠 저장, 없으면(분리 SQL 전) 예전처럼 recruitment_quota 에 전형유형
+  const hasCategoryCol = await hasColumn('regional_recommendations', 'track_category')
+  const split = hasCategoryCol
+    ? { track_category: body.track_category ?? null, recruitment_quota: body.recruitment_quota ?? null }
+    : { recruitment_quota: body.track_category ?? body.recruitment_quota }
   const { data, error } = await supabase
     .from('regional_recommendations')
     .update({
       region: body.region,
       univ_name: body.univ_name,
-      recruitment_quota: body.recruitment_quota,
+      ...split,
       track_name: body.track_name,
       quota_limit: body.quota_limit,
       target_students: body.target_students,
@@ -4472,16 +4482,17 @@ export const exportRegionalRecommendations = async () => {
     return str
   }
 
-  // 업로드 시 사용하는 9개 헤더명과 1:1 매핑
+  // 업로드 양식과 같은 헤더 (전형유형·모집정원 분리)
   const HEADERS = [
-    '지역', '대학명', '전형구분', '전형명', '인원제한', '졸업년도조건', '수능최저학력기준', '본교지원가능여부', '사전마감여부'
+    '지역', '대학명', '전형유형', '전형명', '모집정원', '인원제한', '졸업년도조건', '수능최저학력기준', '본교지원가능여부', '사전마감여부'
   ]
 
   const dataRows = rows.map(r => [
     r.region || '',
     r.univ_name || '',
-    r.recruitment_quota || '',
+    getTrackCategory(r),
     r.track_name || '',
+    getRecruitQuota(r),
     restoreQuotaLimitRaw(r.quota_limit),   // '10 (3%)' → '3%' 복원
     r.grad_condition || '',
     r.csat_min || '',

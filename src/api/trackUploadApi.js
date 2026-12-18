@@ -8,7 +8,7 @@ import { TRACK_KINDS, parseTrackWorkbook, diffTrackRows, buildTrackWorkbook } fr
 import { syncRegionalToUniversities } from './admin'
 import { sortRuralTracks } from './ruralApi'
 import { sortRegionalRows } from '../utils/admissionTrackRules'
-import { TRACK_TABLES, clearTrackYearCache } from './trackYearApi'
+import { TRACK_TABLES, clearTrackYearCache, hasColumn } from './trackYearApi'
 
 const SQL_MISSING = /track_upload_|admission_year|Could not find the function/i
 
@@ -33,12 +33,15 @@ export async function trackYearCounts(kind) {
   return out
 }
 
+const NO_YEAR_COL_MSG = '서버 DB에 대입학년도(admission_year) 열이 없습니다. 이 학교 Supabase SQL Editor에서 scratch/track_xlsx_upload.sql 을 실행한 뒤 새로고침하세요.'
+const isNoYearCol = e => /admission_year/.test(e?.message || '') && /does not exist|schema cache/i.test(e?.message || '')
+
 /** 그 학년도 전체 행 */
 export async function fetchTrackRows(kind, year) {
   let q = supabase.from(TRACK_TABLES[kind]).select('*')
   if (year != null) q = q.eq('admission_year', year)
   const { data, error } = await q
-  if (error) throw error
+  if (error) throw (isNoYearCol(error) ? new Error(NO_YEAR_COL_MSG) : error)
   return kind === 'principal' ? sortRegionalRows(data || []) : sortRuralTracks(data || [])
 }
 
@@ -50,8 +53,13 @@ export async function readTrackFile(kind, file) {
 
 /** 읽은 파일 ↔ 그 학년도 DB 비교 */
 export async function diffForYear(kind, parsed, year) {
+  if (kind === 'principal' && !(await hasColumn('regional_recommendations', 'track_category'))) {
+    throw new Error('서버 DB에 전형유형(track_category) 열이 없습니다. 이 학교 Supabase SQL Editor에서 최신 scratch/track_xlsx_upload.sql 을 실행한 뒤 새로고침하세요.')
+  }
   const current = await fetchTrackRows(kind, year)
-  return { diff: diffTrackRows(kind, parsed.rows, current), currentCount: current.length }
+  // 파일에 없는 열은 기존 값 유지
+  const diff = diffTrackRows(kind, parsed.rows, current, { keepKeys: parsed.missingKeys || [] })
+  return { diff, currentCount: current.length }
 }
 
 export async function commitTrackUpload(kind, year, rows, fileName) {
