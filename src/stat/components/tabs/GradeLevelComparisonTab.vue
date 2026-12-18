@@ -1551,8 +1551,7 @@ import {
 } from '../../composables/useStatData'
 import {
   fetchAndParseKcueMockData,
-  fetchAndParseKcueYearData,
-  getKcueSheetId
+  fetchAndParseKcueYearData
 } from '../../../api/statApi'
 import {
   fetchSavedGradeAnalysis,
@@ -3216,7 +3215,7 @@ const radarChartOptions = computed(() => {
 async function reloadAllGradeData(force = false) {
   isLoadingData.value = true
   try {
-    const sheetId = await getKcueSheetId()
+    const sheetId = null // 대교협 자료는 Supabase 에서 읽음
     const targetYear = selectedAcademicYear?.value || '2027'
 
     // 1. 기본 active 모의 탭(2027모의결과 등) 로드

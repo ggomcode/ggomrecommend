@@ -329,7 +329,7 @@ import {
   Trees,
   BookOpen
 } from 'lucide-vue-next'
-import { clearStatSessionPassword, getStatSessionPassword, hasRuralSheetConfigured } from '../api/statApi'
+import { hasRuralSheetConfigured } from '../api/statApi'
 
 const router = useRouter()
 const auth = useAuthStore()
@@ -468,7 +468,6 @@ function goToPortal() {
 }
 
 function lockAndExit() {
-  clearStatSessionPassword()
   resetStatSessionData()
   if (auth.isGuest) {
     handleGuestExit()
@@ -478,14 +477,12 @@ function lockAndExit() {
 }
 
 async function handleGuestExit() {
-  clearStatSessionPassword()
   resetStatSessionData()
   await auth.logout()
   router.push('/login')
 }
 
 async function handleLogout() {
-  clearStatSessionPassword()
   resetStatSessionData()
   await auth.logout()
   router.push('/login')

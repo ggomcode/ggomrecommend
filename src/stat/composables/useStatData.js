@@ -6,23 +6,15 @@ export { rawAppsData }
 import { SENIOR_BENCHMARK_APPLICATIONS } from '../data/seniorBenchmarkApplications.js'
 import { MULTI_YEAR_STATS, computeYearMultiYearStats } from '../data/multiYearStats.js'
 import { onlyEntered, inputRateOf } from '../utils/passRate.js'
-import { 
-  getKcueSheetId,
-  extractSheetId, 
-  getKcueYearSheets, 
-  DEFAULT_KCUE_YEAR_SHEETS,
-  DEFAULT_KCUE_SHEET_ID, 
-  fetchAndParseKcueYearData, 
+import {
+  fetchAndParseKcueYearData,
   fetchBasicSchoolStats,
   STANDARD_KCUE_YEARS,
   getActualGoogleSheetTabs,
-  getStatSessionPassword,
-  clearStatSessionPassword,
   fetchAndParseKcueMockData,
   groupMockRecordsByStudent,
   DEFAULT_CSAT_PASS_RATE_BENCHMARK,
-  latestSheetSyncedAt,
-  getKcueStatSource
+  latestSheetSyncedAt
 } from '../../api/statApi.js'
 import { supabase } from '../../utils/supabaseClient'
 import { schoolName } from '../../utils/schoolConfig'
@@ -134,7 +126,7 @@ export async function loadCsatPassRateData(forceReload = false) {
   }
   isLoadingCsatPassRate.value = true
   try {
-    const sheetId = await getKcueSheetId()
+    const sheetId = null // 대교협 자료는 Supabase 에서 읽음
     const { fetchCsatPassRateTable } = await import('../../api/statApi.js')
     const records = await fetchCsatPassRateTable(sheetId, forceReload)
     if (records && records.length > 0) {
@@ -159,7 +151,7 @@ export async function loadCsatMinScoreData(year = '2027', forceReload = false) {
   }
   isLoadingCsatMinScore.value = true
   try {
-    const sheetId = await getKcueSheetId()
+    const sheetId = null // 대교협 자료는 Supabase 에서 읽음
     const { fetchCsatMinScoreTable } = await import('../../api/statApi.js')
     const records = await fetchCsatMinScoreTable(sheetId, year, forceReload)
     if (records && records.length > 0) {
@@ -188,7 +180,7 @@ export async function loadMockExamData(forceReload = false, targetYear = null) {
   }
   isLoadingMockExams.value = true
   try {
-    const sheetId = await getKcueSheetId()
+    const sheetId = null // 대교협 자료는 Supabase 에서 읽음
     const records = await fetchAndParseKcueMockData(sheetId, null, null, forceReload, yr)
     currentMockLoadedYear.value = yr
     if (records && records.length > 0) {
@@ -244,7 +236,7 @@ export const isLoadingCohortTracking = ref(false)
 export async function loadCohortMockTracking(targetGrade = 2, forceReload = false) {
   isLoadingCohortTracking.value = true
   try {
-    const sheetId = await getKcueSheetId()
+    const sheetId = null // 대교협 자료는 Supabase 에서 읽음
     const baseSchoolYear = Number(getCurrentAcademicYear()) - 1 // 2026
 
     let yearConfigs = []
@@ -527,7 +519,6 @@ localStorage.setItem('pcm_stat_selected_year', initialYear)
 
 const selectedScope = ref(localStorage.getItem('pcm_stat_selected_scope') || 'SUSI_ALL')
 const availableAcademicYears = ref([...STANDARD_KCUE_YEARS])
-const kcueYearSheets = ref({ ...DEFAULT_KCUE_YEAR_SHEETS })
 
 // 연도 및 시기별 인메모리 캐시 (예: '2027_수시', '2026_수시', '2027_정시')
 const yearlyApplicationsCache = ref({})
@@ -536,21 +527,12 @@ const hasLoadedYearData = ref(false)
 const yearDataError = ref(null)
 const basicSchoolStats = ref({})
 
-let cachedPasswordSignature = getStatSessionPassword()
 let activeLoadSeq = 0
 let initInFlightPromise = null
 
-function syncAuthCacheState() {
-  const currentPw = getStatSessionPassword()
-  if (currentPw !== cachedPasswordSignature) {
-    yearlyApplicationsCache.value = {}
-    applications.value = []
-    yearDataError.value = null
-    hasLoadedYearData.value = false
-    initInFlightPromise = null
-    cachedPasswordSignature = currentPw
-  }
-}
+// 예전에는 통계 비밀번호가 바뀌면 캐시를 비웠음. 지금은 권한을 서버가 판단하고,
+// 나가기·로그아웃 때 resetStatSessionData() 로 비움
+function syncAuthCacheState() {}
 
 export function resetStatSessionData() {
   activeLoadSeq++
@@ -560,7 +542,6 @@ export function resetStatSessionData() {
   isLoadingYearData.value = false
   hasLoadedYearData.value = false
   initInFlightPromise = null
-  cachedPasswordSignature = ''
 }
 
 // 5개년 반응형 통계 상태 및 사용자 동기화 영구 저장소
@@ -966,7 +947,7 @@ export async function compileComprehensiveStatPayload(academicYear) {
   // 5. 모의고사 성적 집계 (고3, 고2, 고1)
   let mockGradesData = { 3: { hasData: false }, 2: { hasData: false }, 1: { hasData: false } }
   try {
-    const sheetId = await getKcueSheetId()
+    const sheetId = null // 대교협 자료는 Supabase 에서 읽음
     const baseRecords = await loadMockExamData(false, yr).catch(() => [])
     const [rec2028, rec2026] = await Promise.all([
       fetchAndParseKcueMockData(sheetId, null, null, false, '2028').catch(() => []),
@@ -1057,7 +1038,7 @@ async function applyYearAndScope(year, scope, forceReload = false) {
     // 1. 구글 시트의 '기본통계' 탭 로드
     if (forceReload || Object.keys(basicSchoolStats.value).length === 0) {
       try {
-        const sheetId = await getKcueSheetId()
+        const sheetId = null // 대교협 자료는 Supabase 에서 읽음
         const basic = await fetchBasicSchoolStats(sheetId, forceReload)
         if (seq !== activeLoadSeq) return
         if (basic && typeof basic === 'object') {
@@ -1089,7 +1070,7 @@ async function applyYearAndScope(year, scope, forceReload = false) {
 
     if (combined.length === 0) {
       const periodLabel = scope.startsWith('JUNGSI') ? '정시' : '수시'
-      yearDataError.value = `구글 스프레드시트에 '${strYear}${periodLabel}' 탭이 없거나 데이터가 비어 있습니다.`
+      yearDataError.value = `${strYear}학년도 ${periodLabel} 자료가 Supabase 에 없거나 비어 있습니다.`
     }
   } catch (e) {
     if (seq !== activeLoadSeq) return
@@ -1118,23 +1099,15 @@ async function initYearSheets(forceReload = false) {
   syncAuthCacheState()
   isLoadingYearData.value = true
   try {
-    const sheetId = await getKcueSheetId()
-    const [basic, sheets] = await Promise.all([
+    const sheetId = null // 대교협 자료는 Supabase 에서 읽음
+    const [basic] = await Promise.all([
       fetchBasicSchoolStats(sheetId, forceReload).catch(() => ({})),
-      getKcueYearSheets().catch(() => ({})),
       loadRemoteMultiYearStats().catch(() => {})
     ])
     if (basic && typeof basic === 'object') {
       basicSchoolStats.value = basic
     }
-
-    if (sheets && typeof sheets === 'object') {
-      kcueYearSheets.value = sheets
-      const years = Object.keys(sheets).sort((a, b) => Number(b) - Number(a))
-      if (years.length > 0) {
-        availableAcademicYears.value = years
-      }
-    }
+    availableAcademicYears.value = [...STANDARD_KCUE_YEARS].sort((a, b) => Number(b) - Number(a))
 
     // 초기 로드 실행
     await applyYearAndScope(selectedAcademicYear.value, selectedScope.value, forceReload)

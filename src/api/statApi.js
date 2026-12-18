@@ -1,8 +1,7 @@
 import { ref } from 'vue'
 import { supabase } from '../utils/supabaseClient'
-import { isManagedSheet, fetchManagedSheet, fetchSupabaseSheetNames } from './kcueSheetFilesApi'
+import { fetchManagedSheet, fetchSupabaseSheetNames } from './kcueSheetFilesApi'
 import * as XLSX from 'xlsx'
-import CryptoJS from 'crypto-js'
 import { isMedicalDept } from '../stat/utils/medicalDept.js'
 
 export const latestSheetSyncedAt = ref('')
@@ -49,66 +48,10 @@ function formatSyncedAtKorean(raw) {
   return s
 }
 
-export const STAT_PASSWORD_SESSION_KEY = 'pcm_stat_secret_key'
-
-export function getStatSessionPassword() {
-  return sessionStorage.getItem(STAT_PASSWORD_SESSION_KEY) || ''
-}
-
-export function setStatSessionPassword(password) {
-  if (password) {
-    sessionStorage.setItem(STAT_PASSWORD_SESSION_KEY, password.trim())
-  }
-}
-
-export function clearStatSessionPassword() {
-  sessionStorage.removeItem(STAT_PASSWORD_SESSION_KEY)
-}
-
-export function decryptAES(cipherText, password) {
-  if (!cipherText || !password) return null
-  try {
-    const bytes = CryptoJS.AES.decrypt(String(cipherText).trim(), password.trim())
-    const decrypted = bytes.toString(CryptoJS.enc.Utf8)
-    return decrypted || null
-  } catch (e) {
-    return null
-  }
-}
-
-export const KCUE_SHEET_KEY = 'google_sheet_kcue_id'
-export const DEFAULT_KCUE_SHEET_ID = ''
-
-// 하위 호환성을 위한 키 및 기본값
-export const KCUE_YEAR_SHEETS_KEY = 'kcue_year_sheets'
-export const DEFAULT_KCUE_YEAR_SHEETS = {
-  '2027': DEFAULT_KCUE_SHEET_ID,
-  '2026': DEFAULT_KCUE_SHEET_ID,
-  '2025': DEFAULT_KCUE_SHEET_ID,
-  '2024': DEFAULT_KCUE_SHEET_ID,
-  '2023': DEFAULT_KCUE_SHEET_ID
-}
-
-// 대입 학년도 및 전형 시기/통계 탭 표준 목록
+// 대입 학년도 표준 목록
 export const STANDARD_KCUE_YEARS = ['2028', '2027', '2026', '2025', '2024', '2023']
 
-export const STANDARD_KCUE_TABS = [
-  { key: '기본통계', year: '전체', type: '기본통계', category: 'basic', label: '학년도별 기본통계 (3학년 학생수·학급수)', isDefault: false },
-  { key: '2027수시', year: '2027', type: '수시', category: 'susi', label: '2027학년도 수시 지원 원자료', isDefault: true },
-  { key: '2026수시', year: '2026', type: '수시', category: 'susi', label: '2026학년도 수시 지원 원자료' },
-  { key: '2025수시', year: '2025', type: '수시', category: 'susi', label: '2025학년도 수시 지원 원자료' },
-  { key: '2027정시', year: '2027', type: '정시', category: 'jungsi', label: '2027학년도 정시 지원 원자료' },
-  { key: '2026정시', year: '2026', type: '정시', category: 'jungsi', label: '2026학년도 정시 지원 원자료' },
-  { key: '2025정시', year: '2025', type: '정시', category: 'jungsi', label: '2025학년도 정시 지원 원자료' },
-  { key: '2027모의결과', year: '2027', type: '모의결과', category: 'mock', label: '2027학년도 모의고사 결과 원자료 (성적일람표 확정)', isDefault: false },
-  { key: '2027모의가채점', year: '2027', type: '가채점', category: 'mock', label: '2027학년도 가채점 원자료 (모의고사)', isDefault: false },
-  { key: '2027가채점', year: '2027', type: '가채점', category: 'mock', label: '2027학년도 가채점 원자료 (모의고사)', isDefault: false },
-  { key: '진급명렬', year: '전체', type: '진급명렬', category: 'promotion', label: '신학년도 진급명렬 (학생 학적 및 성적 이관)', isDefault: false },
-  { key: '2027통계', year: '2027', type: '통계', category: 'stat', label: '2027학년도 통계 요약 (선택)' },
-  { key: '2026통계', year: '2026', type: '통계', category: 'stat', label: '2026학년도 통계 요약 (선택)' },
-  { key: '2025통계', year: '2025', type: '통계', category: 'stat', label: '2025학년도 통계 요약 (선택)' }
-]
-
+// 구글 시트 주소 → 시트 ID (대입 일정·출석부 시트 설정에서 씀)
 export function extractSheetId(input) {
   if (!input) return ''
   const trimmed = String(input).trim()
@@ -125,155 +68,11 @@ export function getKcueTabName(year, type = '수시') {
 }
 
 /**
- * 대교협 구글 스프레드시트 웹 접속 URL
- */
-export function buildSheetWebUrl(sheetId = null, gid = null) {
-  const cleanId = sheetId ? extractSheetId(sheetId) : DEFAULT_KCUE_SHEET_ID
-  if (!cleanId) return ''
-  const hash = gid ? `#gid=${gid}` : ''
-  return `https://docs.google.com/spreadsheets/d/${cleanId}/edit${hash}`
-}
-
-/**
- * 특정 탭의 GViz CSV 다운로드 URL 빌더
- */
-export function buildSheetTabGvizUrl(sheetId, tabName) {
-  const cleanId = extractSheetId(sheetId)
-  const encName = encodeURIComponent(tabName)
-  return `https://docs.google.com/spreadsheets/d/${cleanId}/gviz/tq?tqx=out:csv&sheet=${encName}`
-}
-
-/**
- * 관리자 설정에 등록된 '3) 대교협 수시 지원 원자료 구글 시트 ID' 단일 조회
- */
-export async function getKcueSheetId() {
-  const cached = localStorage.getItem(`pcm_${KCUE_SHEET_KEY}`)
-  let sheetId = cached ? cached.trim() : ''
-
-  if (supabase) {
-    try {
-      const { data, error } = await supabase
-        .from('config')
-        .select('value')
-        .eq('key', KCUE_SHEET_KEY)
-        .maybeSingle()
-
-      if (!error) {
-        if (data && data.value != null && String(data.value).trim()) {
-          sheetId = String(data.value).trim()
-          localStorage.setItem(`pcm_${KCUE_SHEET_KEY}`, sheetId)
-        } else if (data && !data.value) {
-          sheetId = ''
-          localStorage.removeItem(`pcm_${KCUE_SHEET_KEY}`)
-        }
-      }
-    } catch (e) {
-      console.warn('Failed to fetch KCUE sheet config:', e)
-    }
-  }
-
-  return sheetId || DEFAULT_KCUE_SHEET_ID
-}
-
-/**
  * 통계 시스템 활성화 여부
  */
 export async function isKcueStatSystemEnabled() {
   // 대교협 자료는 Supabase 에 있음. 메뉴를 열지 말지는 관리자 대문 설정(stat 모듈)이 정함
   return !!supabase
-}
-
-/**
- * 단일 대교협 시트 ID 저장
- */
-export async function saveKcueSheetId(id) {
-  const cleanId = extractSheetId(id)
-  if (supabase) {
-    const { error } = await supabase
-      .from('config')
-      .upsert({ key: KCUE_SHEET_KEY, value: cleanId }, { onConflict: 'key' })
-    if (error) throw error
-  }
-  if (cleanId) {
-    localStorage.setItem(`pcm_${KCUE_SHEET_KEY}`, cleanId)
-  } else {
-    localStorage.removeItem(`pcm_${KCUE_SHEET_KEY}`)
-  }
-  return cleanId
-}
-
-export const KCUE_GAS_URL_KEY = 'google_sheet_kcue_gas_url'
-
-/**
- * 대교협 및 모의고사 성적 실시간 쓰기 연동용 GAS Web App URL 조회
- */
-export async function getKcueGasUrl() {
-  const cached = localStorage.getItem(`pcm_${KCUE_GAS_URL_KEY}`) || localStorage.getItem('ggom_master_gas_webapp_url')
-  let gasUrl = cached ? cached.trim() : ''
-
-  if (supabase) {
-    try {
-      const { data, error } = await supabase
-        .from('config')
-        .select('value')
-        .eq('key', KCUE_GAS_URL_KEY)
-        .maybeSingle()
-
-      if (!error && data && data.value != null && String(data.value).trim()) {
-        gasUrl = String(data.value).trim()
-        localStorage.setItem(`pcm_${KCUE_GAS_URL_KEY}`, gasUrl)
-        localStorage.setItem('ggom_master_gas_webapp_url', gasUrl)
-      }
-    } catch (_) {}
-  }
-
-  return gasUrl
-}
-
-/**
- * 대교협 및 모의고사 성적 실시간 쓰기 연동용 GAS Web App URL 저장
- */
-export async function saveKcueGasUrl(url) {
-  const cleanUrl = (url || '').trim()
-  if (supabase) {
-    const { error } = await supabase
-      .from('config')
-      .upsert({ key: KCUE_GAS_URL_KEY, value: cleanUrl }, { onConflict: 'key' })
-    if (error) throw error
-  }
-  if (cleanUrl) {
-    localStorage.setItem(`pcm_${KCUE_GAS_URL_KEY}`, cleanUrl)
-    localStorage.setItem('ggom_master_gas_webapp_url', cleanUrl)
-  } else {
-    localStorage.removeItem(`pcm_${KCUE_GAS_URL_KEY}`)
-    localStorage.removeItem('ggom_master_gas_webapp_url')
-  }
-  return cleanUrl
-}
-
-/**
- * Apps Script Web App URL 마스킹 헬퍼 (배포 ID 앞 4글자, 뒤 4글자 노출)
- * 예: https://script.google.com/macros/s/AKfy••••••••cdef/exec
- */
-export function maskGasUrl(url) {
-  if (!url) return ''
-  const trimmed = String(url).trim()
-  const match = trimmed.match(/^(https?:\/\/script\.google\.com\/macros\/s\/)([a-zA-Z0-9_-]+)(\/exec.*)?$/i)
-  if (match) {
-    const prefix = match[1]
-    const id = match[2]
-    const suffix = match[3] || '/exec'
-    if (id.length <= 8) {
-      return `${prefix}••••••••${suffix}`
-    }
-    const head = id.slice(0, 4)
-    const tail = id.slice(-4)
-    return `${prefix}${head}••••••••${tail}${suffix}`
-  }
-  if (trimmed.length > 20) {
-    return trimmed.slice(0, 10) + '••••••••' + trimmed.slice(-6)
-  }
-  return trimmed
 }
 
 /**
@@ -296,19 +95,6 @@ export async function hasRuralSheetConfigured() {
     return !!localStorage.getItem(RURAL_MENU_CACHE_KEY)
   }
 }
-
-export const DEFAULT_KNOWN_TABS = [
-  '2027수시',
-  '2026수시',
-  '2025수시',
-  '2027모의결과',
-  '2027모의가채점',
-  '2027모의등급컷',
-  '2027수능최저',
-  '수능최저충족률',
-  '기본통계',
-  '진급명렬'
-]
 
 /**
  * 대교협 자료(시트) 이름 목록 — Supabase 에 올라와 있는 것
@@ -333,46 +119,12 @@ export async function fetchKcueSheetTabCsv(sheetId, tabName) {
 }
 
 /**
- * 특정 시트 탭의 연결 상태 테스트 (존재 여부 및 행 수 확인)
+ * 대교협 원자료 → 시스템 표준 applications 배열
+ * @param {string|null} csvText Supabase 자료를 CSV 로 바꾼 것 (정시 등)
+ * @param {null} _unused 예전 복호화 비밀번호 자리 (호출 호환용)
+ * @param {Array<object>|null} preparsedObjects Supabase 통계 행 객체 배열 (수시). 주면 CSV 대신 이것을 씀
  */
-export async function testKcueSheetTabConnection(sheetId, tabName) {
-  try {
-    // 1. 구글 시트에 실제 탭이 존재하는지 먼저 확인
-    const actualTabs = await getActualGoogleSheetTabs(sheetId, false)
-    if (!actualTabs.includes(tabName)) {
-      return { 
-        success: false, 
-        message: `'${tabName}' 탭이 구글 시트에 아직 생성되지 않았습니다.`, 
-        rowCount: 0 
-      }
-    }
-
-    const csv = await fetchKcueSheetTabCsv(sheetId, tabName)
-    if (!csv || csv.trim().length === 0) {
-      return { success: false, message: '탭 데이터가 비어 있습니다.', rowCount: 0 }
-    }
-    // 간단한 행 수 계산
-    const lines = csv.trim().split(/\r?\r\n/)
-    if (lines.length <= 1) {
-      return { success: true, message: '헤더만 존재하거나 데이터가 적습니다.', rowCount: lines.length - 1 }
-    }
-    return { success: true, message: `연결 성공 (${(lines.length - 1).toLocaleString()}건 확인)`, rowCount: lines.length - 1 }
-  } catch (err) {
-    return { success: false, message: err.message || '연결 실패 (탭 이름 또는 공유 권한 확인 필요)', rowCount: 0 }
-  }
-}
-
-/**
- * 대교협 구글 시트 CSV 원자료를 시스템 표준 applications 배열로 파싱
- * (DA열 또는 'encrypted_data' 열에 AES 암호문이 있는 경우 복호화하여 파싱)
- */
-/**
- * @param {string|null} csvText 시트 CSV (암호화/평문)
- * @param {string|null} customPassword
- * @param {Array<object>|null} preparsedObjects Supabase 통계 행 객체 배열.
- *   주면 CSV 대신 이 객체들을 '복호화된 행'과 똑같이 처리한다 (암호화 시트 경로와 동일한 결과).
- */
-export function parseKcueRows(csvText, customPassword = null, preparsedObjects = null) {
+export function parseKcueRows(csvText, _unused = null, preparsedObjects = null) {
   const useObjects = Array.isArray(preparsedObjects)
   let rows
   if (useObjects) {
@@ -390,47 +142,15 @@ export function parseKcueRows(csvText, customPassword = null, preparsedObjects =
     if (!rows || rows.length < 2) return []
   }
 
-  const password = customPassword || getStatSessionPassword()
   const rawHeaders = rows[0] || []
 
-  // B1 등 헤더 행에 기록된 암호화 배포 시각(synced_at:YYYY-MM-DD HH:mm) 추출
+  // B1 등 헤더 행에 기록된 배포 시각(synced_at:YYYY-MM-DD HH:mm) 추출
   for (const h of rawHeaders) {
     const hs = String(h || '').trim()
     if (hs.startsWith('synced_at:')) {
       const formatted = formatSyncedAtKorean(hs.slice('synced_at:'.length))
       if (formatted) latestSheetSyncedAt.value = formatted
       break
-    }
-  }
-  
-  // 1. A열(0-index: 0), FA열(157번째, 0-index: 156), DA열(105번째, 0-index: 104), CA열(79번째, 0-index: 78) 또는 'encrypted_data' 헤더 열 확인
-  let encColIdx = rawHeaders.findIndex(h => String(h || '').trim() === 'encrypted_data')
-  if (encColIdx === -1) {
-    for (const cIdx of [0, 156, 104, 78]) {
-      if (rawHeaders.length > cIdx && String(rows[1]?.[cIdx] || '').trim().startsWith('U2FsdGVkX1')) {
-        encColIdx = cIdx
-        break
-      }
-    }
-    // Fallback: 1행(첫 데이터행) 전체 열 탐색
-    if (encColIdx === -1 && rows[1]) {
-      for (let c = 0; c < rows[1].length; c++) {
-        if (String(rows[1][c] || '').trim().startsWith('U2FsdGVkX1')) {
-          encColIdx = c
-          break
-        }
-      }
-    }
-  }
-
-  // 암호화된 열이 있고 암호문이 존재하는지 확인
-  let isEncrypted = false
-  if (encColIdx !== -1) {
-    for (let i = 1; i < Math.min(rows.length, 10); i++) {
-      if (String(rows[i]?.[encColIdx] || '').trim().startsWith('U2FsdGVkX1')) {
-        isEncrypted = true
-        break
-      }
     }
   }
 
@@ -501,8 +221,6 @@ export function parseKcueRows(csvText, customPassword = null, preparsedObjects =
   }
 
   const result = []
-  let encryptedRowCount = 0
-  let decryptedSuccessCount = 0
 
   for (let i = 1; i < rows.length; i++) {
     const r = rows[i]
@@ -513,25 +231,9 @@ export function parseKcueRows(csvText, customPassword = null, preparsedObjects =
     if (useObjects) {
       rowData = preparsedObjects[i - 1] || null
       if (!rowData) continue
-    } else if (isEncrypted) {
-      const cipherText = String(r[encColIdx] || '').trim()
-      if (!cipherText) continue
-      if (cipherText.startsWith('U2FsdGVkX1')) {
-        encryptedRowCount++
-      }
-      
-      const decryptedStr = decryptAES(cipherText, password)
-      if (decryptedStr) {
-        try {
-          rowData = JSON.parse(decryptedStr)
-          decryptedSuccessCount++
-        } catch (e) {
-          console.warn(`[statApi] ${i}행 JSON 파싱 실패:`, e)
-        }
-      }
     }
 
-    // 값 추출 헬퍼 (복호화된 JSON 객체 또는 일반 행 배열 지원)
+    // 값 추출 헬퍼 (Supabase 행 객체 또는 일반 행 배열 지원)
     const getVal = (...keys) => {
       if (rowData) {
         for (const k of keys) {
@@ -872,15 +574,6 @@ export function parseKcueRows(csvText, customPassword = null, preparsedObjects =
     })
   }
 
-  if (isEncrypted && encryptedRowCount > 0 && decryptedSuccessCount === 0) {
-    const decryptErr = new Error(
-      password
-        ? '통계 시트 복호화 비밀번호가 일치하지 않거나 데이터가 손상되었습니다.'
-        : '통계 시트 복호화 비밀번호가 설정되지 않았습니다.'
-    )
-    decryptErr.code = 'STAT_DECRYPT_FAILED'
-    throw decryptErr
-  }
 
   // 같은 학생의 다른 지원 행에 있는 교과 내신으로 빈 칸 채우기
   //  전송 기록에만 있는 지원(주로 전문대)은 내신 칸이 비어 있어, 그대로 두면 대학별 내신 평균·범위가 몇 건만으로 계산됨
@@ -904,38 +597,6 @@ export function parseKcueRows(csvText, customPassword = null, preparsedObjects =
   }
 
   return result
-}
-
-/**
- * 학년도 및 전형 시기별 시트 탭 데이터를 가져와 파싱된 배열로 반환
- * @param {string} sheetId 
- * @param {string} year 예: '2026', '2027'
- * @param {string} type 예: '수시', '정시'
- * @param {string|null} customPassword
- * @param {{ throwOnError?: boolean }} options
- */
-// ── 수시 통계 데이터 출처 (구글 시트 / Supabase) ─────────────────────
-//  - 'sheet'   : 기존 암호화 시트 (기본값)
-//  - 'supabase': Supabase 통계 행 (합불 입력 반영, 전문대·졸업생 포함). 실패하면 자동으로 시트로 돌아감
-export const KCUE_STAT_SOURCE_CONFIG_KEY = 'kcue_stat_source'
-const KCUE_STAT_SOURCE_CACHE_KEY = 'pcm_kcue_stat_source'
-let _statSourcePromise = null
-let _statSourceAt = 0
-
-export async function getKcueStatSource(forceReload = false) {
-  // 구글 시트 출처는 없앰 — 항상 Supabase
-  return 'supabase'
-}
-
-export async function saveKcueStatSource(source) {
-  const v = source === 'supabase' ? 'supabase' : 'sheet'
-  if (!supabase) throw new Error('Supabase가 설정되지 않았습니다.')
-  const { error } = await supabase.from('config').upsert({ key: KCUE_STAT_SOURCE_CONFIG_KEY, value: v }, { onConflict: 'key' })
-  if (error) throw error
-  try { localStorage.setItem(KCUE_STAT_SOURCE_CACHE_KEY, v) } catch (e) {}
-  _statSourcePromise = Promise.resolve(v)
-  _statSourceAt = Date.now()
-  return v
 }
 
 /** 현재 Secret(게스트) 접속이면 그 링크 토큰 */
@@ -1042,35 +703,6 @@ export async function fetchBasicSchoolStats(sheetId = null, forceReload = false)
   }
   return cachedBasicStats || {}
 }
-
-/**
- * 학년도별 대교협 구글 시트 ID 맵 조회 (하위 호환성 유지)
- * - 단일 구글 시트 ID 정책에 따라 모든 학년도가 동일한 단일 시트 ID를 가리키도록 제공
- */
-export async function getKcueYearSheets() {
-  const singleId = await getKcueSheetId()
-  const result = {}
-  STANDARD_KCUE_YEARS.forEach(y => {
-    result[y] = singleId
-  })
-  return result
-}
-
-/**
- * 학년도별 대교협 구글 시트 ID 맵 저장 (하위 호환성 유지)
- * - 전달받은 시트 ID 중 기준 학년도(또는 첫 번째 유효 ID)를 단일 시트 ID로 저장
- */
-export async function saveKcueYearSheets(sheetsMap) {
-  if (!sheetsMap || typeof sheetsMap !== 'object') return {}
-  const targetId = sheetsMap['2027'] || Object.values(sheetsMap).find(v => !!v) || ''
-  await saveKcueSheetId(targetId)
-  return await getKcueYearSheets()
-}
-
-/**
- * 배포 구글 시트의 '2027가채점' 탭(CA열 암호화 데이터)을 비동기 조회하여
- * 모의고사 응시 배열로 파싱 및 복호화
- */
 
 /**
  * 모의고사 레코드에 실제 성적(원점수, 표준점수, 백분위, 등급 중 하나라도)이 존재하는지 판별하는 헬퍼
@@ -1273,7 +905,6 @@ export async function fetchAndParseKcueMockData(sheetId = null, tabName = null, 
 async function parseSingleMockTab(cleanId, targetTab, customPassword = null) {
   if (!targetTab) return []
 
-  const password = customPassword || getStatSessionPassword()
   const csvText = await fetchKcueSheetTabCsv(cleanId, targetTab)
   if (!csvText || typeof csvText !== 'string') return []
 
@@ -1282,38 +913,17 @@ async function parseSingleMockTab(cleanId, targetTab, customPassword = null) {
 
   const ws = wb.Sheets[wb.SheetNames[0]]
   const rows = XLSX.utils.sheet_to_json(ws, { header: 1 })
-  return parseMockTabRows(rows, targetTab, password)
+  return parseMockTabRows(rows, targetTab)
 }
 
 /**
  * 모의고사 탭의 행 배열(첫 줄 = 머리글) → 학생 성적 기록
- *  · 시트 CSV 를 읽은 경우와, 합불 입력 화면이 서버(미러)에서 받은 평문 행을 쓰는 경우가 같은 규칙으로 읽힘
+ *  · 꼼스탯 화면과 합불 입력 화면이 Supabase 에서 받은 평문 행을 같은 규칙으로 읽음
  */
-export function parseMockTabRows(rows, targetTab, password = null) {
+export function parseMockTabRows(rows, targetTab) {
   if (!rows || rows.length < 2) return []
 
   const rawHeaders = rows[0] || []
-
-  // A열(0-index: 0), CA열(79번째, 0-index: 78), encrypted_data 열 또는 U2FsdGVkX1 암호문 열 탐색
-  let encColIdx = rawHeaders.findIndex(h => String(h || '').trim() === 'encrypted_data')
-  if (encColIdx === -1) {
-    for (const cIdx of [0, 78, 156, 104]) {
-      if (rawHeaders.length > cIdx && String(rows[1]?.[cIdx] || '').trim().startsWith('U2FsdGVkX1')) {
-        encColIdx = cIdx
-        break
-      }
-    }
-    if (encColIdx === -1 && rows[1]) {
-      for (let c = 0; c < rows[1].length; c++) {
-        if (String(rows[1][c] || '').trim().startsWith('U2FsdGVkX1')) {
-          encColIdx = c
-          break
-        }
-      }
-    }
-  }
-
-  const isEncrypted = encColIdx !== -1 && String(rows[1]?.[encColIdx] || '').trim().startsWith('U2FsdGVkX1')
 
   const colMap = {}
   rawHeaders.forEach((h, idx) => {
@@ -1348,7 +958,7 @@ export function parseMockTabRows(rows, targetTab, password = null) {
   const isSampleStandardRow = rows[1] && rows[1].length >= 25 &&
     (String(rows[1][0] || '').includes('월') || String(rows[1][0] || '').includes('수능') || /^[0-9]{1,2}$/.test(String(rows[1][0] || '')))
 
-  const isStandard44 = !isEncrypted && (
+  const isStandard44 = (
     targetTab.includes('모의결과') ||
     targetTab.includes('모의가채점') ||
     targetTab.includes('가채점') ||
@@ -1358,23 +968,10 @@ export function parseMockTabRows(rows, targetTab, password = null) {
   const records = []
 
   for (let i = 1; i < rows.length; i++) {
-    let r = rows[i]
+    const r = rows[i]
     if (!r || r.length === 0) continue
 
-    let rowData = null
-    if (isEncrypted) {
-      const cipherText = String(r[encColIdx] || '').trim()
-      if (!cipherText) continue
-      const decryptedStr = decryptAES(cipherText, password)
-      if (decryptedStr) {
-        try {
-          rowData = JSON.parse(decryptedStr)
-          if (rowData && Array.isArray(rowData.__row)) {
-            r = rowData.__row
-          }
-        } catch (e) {}
-      }
-    }
+    const rowData = null // 예전 암호화 시트의 복호화 행 자리 (지금은 평문 행만 읽음)
 
     let name = ''
     let classNum = ''
@@ -1541,10 +1138,7 @@ export function parseMockTabRows(rows, targetTab, password = null) {
         /(선택|과목|점수|등급|백분위|합계|총점)/.test(val)
     }
 
-    const useStandard44Row = isStandard44 || (
-      isEncrypted && rowData && Array.isArray(rowData.__row) && rowData.__row.length >= 35 &&
-      (targetTab.includes('모의결과') || targetTab.includes('모의가채점') || targetTab.includes('가채점'))
-    )
+    const useStandard44Row = isStandard44
 
     if (useStandard44Row) {
       // 44개 컬럼 표준 규격 직접 인덱싱 파싱 (2027모의결과, 2027모의가채점 탭 등)
@@ -2730,128 +2324,3 @@ export async function fetchCsatPassRateTable(sheetId = null, forceRefresh = fals
   }
 }
 
-/**
- * 구글 시트 '진급명렬' 탭 조회 및 복호화
- */
-export async function fetchAndParsePromotionData(sheetId = null, customPassword = null) {
-  const cleanId = sheetId ? extractSheetId(sheetId) : await getKcueSheetId()
-  if (!cleanId) return []
-
-  const actualTabs = await getActualGoogleSheetTabs(cleanId)
-  const promoTab = actualTabs.find(t => t.includes('진급') || t.includes('진급명렬'))
-  if (!promoTab) return []
-
-  const password = customPassword || getStatSessionPassword()
-  const csvText = await fetchKcueSheetTabCsv(cleanId, promoTab)
-  if (!csvText || typeof csvText !== 'string') return []
-
-  const wb = XLSX.read(csvText, { type: 'string' })
-  if (!wb.SheetNames || wb.SheetNames.length === 0) return []
-
-  const ws = wb.Sheets[wb.SheetNames[0]]
-  const rows = XLSX.utils.sheet_to_json(ws, { header: 1 })
-  if (!rows || rows.length < 2) return []
-
-  const rawHeaders = rows[0] || []
-  let encColIdx = rawHeaders.findIndex(h => String(h || '').trim() === 'encrypted_data')
-  if (encColIdx === -1) {
-    for (const cIdx of [0, 156, 104, 78]) {
-      if (rawHeaders.length > cIdx && String(rows[1]?.[cIdx] || '').trim().startsWith('U2FsdGVkX1')) {
-        encColIdx = cIdx
-        break
-      }
-    }
-    if (encColIdx === -1 && rows[1]) {
-      for (let c = 0; c < rows[1].length; c++) {
-        if (String(rows[1][c] || '').trim().startsWith('U2FsdGVkX1')) {
-          encColIdx = c
-          break
-        }
-      }
-    }
-  }
-
-  const isEncrypted = encColIdx !== -1 && String(rows[1]?.[encColIdx] || '').trim().startsWith('U2FsdGVkX1')
-  const colMap = {}
-  rawHeaders.forEach((h, idx) => {
-    if (h) colMap[String(h).replace(/[\r\n\s]+/g, '')] = idx
-  })
-
-  const records = []
-  for (let i = 1; i < rows.length; i++) {
-    const r = rows[i]
-    if (!r || r.length === 0) continue
-
-    let rowData = null
-    if (isEncrypted) {
-      const cipher = String(r[encColIdx] || '').trim()
-      if (cipher) {
-        const decryptedStr = decryptAES(cipher, password)
-        if (decryptedStr) {
-          try {
-            rowData = JSON.parse(decryptedStr)
-          } catch (e) {}
-        }
-      }
-    }
-
-    const getVal = (...keys) => {
-      if (rowData) {
-        for (const k of keys) {
-          if (rowData[k] !== undefined && rowData[k] !== null && rowData[k] !== '') {
-            return String(rowData[k]).trim()
-          }
-          const cleanK = k.replace(/[\r\n\s]+/g, '')
-          for (const ak of Object.keys(rowData)) {
-            if (ak.replace(/[\r\n\s]+/g, '') === cleanK && rowData[ak] !== undefined && rowData[ak] !== null && rowData[ak] !== '') {
-              return String(rowData[ak]).trim()
-            }
-          }
-        }
-        return ''
-      } else {
-        for (const k of keys) {
-          const cleanK = k.replace(/[\r\n\s]+/g, '')
-          if (colMap[cleanK] !== undefined && r[colMap[cleanK]] !== undefined && r[colMap[cleanK]] !== null && r[colMap[cleanK]] !== '') {
-            return String(r[colMap[cleanK]]).trim()
-          }
-        }
-        return ''
-      }
-    }
-
-    const prevYear = getVal('학년도', '이전학년도') || r[0] || '2026'
-    const prevGrade = Number(getVal('학년', '이전학년') || r[1]) || 2
-    const prevClass = String(getVal('반', '이전반') || r[2] || '').trim()
-    const prevNum = Number(getVal('번호', '이전번호') || r[3]) || 0
-    // E열(4)은 이전 이름, J열(9)은 '신이름' (개명자 및 헤더 중복 완벽 방어)
-    const oldName = getVal('이전이름', '이전성명') || ((r && r[4]) ? String(r[4]).trim() : getVal('이름', '성명')) || ''
-    const newName = getVal('신이름', '새이름', '신성명') || ((r && r[9]) ? String(r[9]).trim() : oldName) || oldName
-    const name = oldName || newName
-
-    const newYear = getVal('신학년도', '다음학년도') || r[5] || '2027'
-    const newGrade = Number(getVal('신학년', '다음학년') || r[6]) || 3
-    const newClass = String(getVal('신반', '다음반') || r[7] || '').trim()
-    const newNum = Number(getVal('신번호', '다음번호') || r[8]) || 0
-
-    if (name && prevClass && newClass) {
-      records.push({
-        prevYear,
-        prevGrade,
-        prevClass,
-        prevNum,
-        name: oldName,
-        newName: newName,
-        isRenamed: Boolean(oldName && newName && oldName !== newName),
-        newYear,
-        newGrade,
-        newClass,
-        newNum,
-        oldStudentKey: `${prevClass}-${prevNum}_${oldName}`,
-        newStudentKey: `${newClass}-${newNum}_${newName}`
-      })
-    }
-  }
-
-  return records
-}

@@ -333,7 +333,7 @@ export function getIsoDateFromTimestamp(ts) {
  * - URL 파라미터에는 어떠한 평문 정보(st, 20261029 등)도 노출되지 않고 순수 암호문만 포함
  * - expiresAtOrTtl: 유효 만료일자("YYYY-MM-DD") 또는 타임스탬프 (미지정 시 내일 23:59:59 KST)
  */
-export async function generateSecretAccessToken(moduleId, dateStr = null, expiresAtOrTtl = null, statPassword = null) {
+export async function generateSecretAccessToken(moduleId, dateStr = null, expiresAtOrTtl = null) {
   const modCode = MODULE_CODE_MAP[moduleId]
   if (!modCode) throw new Error('Unknown module ID for secret token: ' + moduleId)
 
@@ -352,11 +352,8 @@ export async function generateSecretAccessToken(moduleId, dateStr = null, expire
 
   const iv = cryptoObj.getRandomValues(new Uint8Array(12))
   const nonce = Math.random().toString(36).slice(2, 8)
-  // 예전에는 통계 시트 복호화 비밀번호(sp)를 토큰에 넣었으나, 대교협 자료가 Supabase 로 옮겨져 넣지 않음
-  const resolvedStatPw = ''
-  const rawPayload = resolvedStatPw
-    ? JSON.stringify({ m: modCode, d: dStr, e: expiresAt, n: nonce, sp: resolvedStatPw })
-    : `${modCode}:${dStr}:${expiresAt}:${nonce}`
+  // 예전에는 통계 시트 복호화 비밀번호(sp)를 JSON 으로 넣었으나, 대교협 자료가 Supabase 로 옮겨져 넣지 않음
+  const rawPayload = `${modCode}:${dStr}:${expiresAt}:${nonce}`
   const payload = enc.encode(rawPayload)
   const encryptedBuf = await cryptoObj.subtle.encrypt({ name: 'AES-GCM', iv }, key, payload)
 
@@ -462,13 +459,13 @@ export async function verifySecretAccessToken(token, expectedModuleId = null) {
 
     const decryptedBuf = await cryptoObj.subtle.decrypt({ name: 'AES-GCM', iv }, key, cipherData)
     const payloadText = new TextDecoder().decode(decryptedBuf)
-    let decMod, decDate, decExp, statPassword = ''
+    let decMod, decDate, decExp
     if (payloadText.startsWith('{')) {
+      // 예전 통계 링크(JSON). 안에 든 시트 비밀번호(sp)는 이제 쓰지 않음
       const parsed = JSON.parse(payloadText)
       decMod = parsed.m
       decDate = parsed.d
       decExp = parsed.e
-      statPassword = parsed.sp || ''
     } else {
       ;[decMod, decDate, decExp] = payloadText.split(':')
     }
@@ -492,8 +489,7 @@ export async function verifySecretAccessToken(token, expectedModuleId = null) {
       moduleId: mappedModuleId,
       modCode: decMod,
       dateStr: decDate,
-      expiresAt,
-      statPassword
+      expiresAt
     }
   } catch (err) {
     return { valid: false, reason: 'decryption_failed' }

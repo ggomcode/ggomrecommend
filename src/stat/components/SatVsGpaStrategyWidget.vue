@@ -2469,7 +2469,7 @@ import {
   STANDARD_SOCIAL_SUBJECTS,
   normalizeSubject
 } from '../utils/satamRunCalculator.js'
-import { fetchAndParseKcueMockData, getKcueSheetId, getActualGoogleSheetTabs, DEFAULT_CSAT_PASS_RATE_BENCHMARK, OFFICIAL_CSAT_PASS_RATE_SUMMARY } from '../../api/statApi.js'
+import { fetchAndParseKcueMockData, getActualGoogleSheetTabs, DEFAULT_CSAT_PASS_RATE_BENCHMARK, OFFICIAL_CSAT_PASS_RATE_SUMMARY } from '../../api/statApi.js'
 import { schoolName } from '../../utils/schoolConfig'
 import { useStatData, maskName, maskClassBadge } from '../composables/useStatData.js'
 
@@ -2638,7 +2638,7 @@ watch(selectedAcademicYear, async (yr) => {
   const year = Number(yr)
   if (!year) return
   try {
-    const sheetId = await getKcueSheetId()
+    const sheetId = null // 대교협 자료는 Supabase 에서 읽음
     const tabs = await getActualGoogleSheetTabs(sheetId)
     const result = { 1: [], 2: [] }
     for (const grade of [2, 1]) {

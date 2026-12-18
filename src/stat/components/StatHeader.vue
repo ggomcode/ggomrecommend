@@ -158,34 +158,10 @@
         </button>
 
         <div class="absolute right-0 mt-1 w-60 bg-white rounded-xl shadow-xl border border-slate-200 py-1.5 opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all duration-150 z-50">
-          <a 
-            :href="`https://docs.google.com/spreadsheets/d/${kcueSheetId}/edit`" 
-            target="_blank" 
-            class="flex items-center px-3 py-2 text-xs text-slate-700 hover:bg-indigo-50 hover:text-indigo-700 transition-colors no-underline"
-          >
-            <span class="w-2.5 h-2.5 rounded-full bg-emerald-500 mr-2.5 shrink-0"></span>
-            <div class="truncate">
-              <div class="font-bold text-slate-800">대교협 구글 시트</div>
-              <div class="text-[10px] text-slate-400">수시·정시 원자료 시트 새 창 열기</div>
-            </div>
-          </a>
-
           <button
             type="button"
-            @click="isYearSheetModalOpen = true"
-            class="w-full text-left flex items-center px-3 py-2 text-xs text-indigo-700 hover:bg-indigo-50 transition-colors border-t border-slate-100 cursor-pointer border-none bg-transparent"
-          >
-            <span class="mr-2.5 text-sm leading-none">📑</span>
-            <div class="truncate">
-              <div class="font-bold text-indigo-900">대교협 시트 탭 관리</div>
-              <div class="text-[10px] text-indigo-500">2027수시·정시 등 탭 연동 설정</div>
-            </div>
-          </button>
-
-          <button 
-            type="button"
             @click="exportToExcel()"
-            class="w-full text-left flex items-center px-3 py-2 text-xs text-emerald-800 hover:bg-emerald-50 transition-colors border-t border-slate-100 cursor-pointer border-none bg-transparent"
+            class="w-full text-left flex items-center px-3 py-2 text-xs text-emerald-800 hover:bg-emerald-50 transition-colors cursor-pointer border-none bg-transparent"
           >
             <svg class="w-4 h-4 text-emerald-600 mr-2 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
@@ -235,19 +211,11 @@
         로그아웃
       </button>
     </div>
-
-    <!-- 학년도별 대교협 시트 ID 관리 모달 -->
-    <KcueYearSheetModal
-      :isOpen="isYearSheetModalOpen"
-      :activeCurrentYear="selectedAcademicYear"
-      @close="isYearSheetModalOpen = false"
-      @saved="handleSheetsSaved"
-    />
   </header>
 </template>
 
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { computed } from 'vue'
 
 const props = defineProps({
   currentTabItem: {
@@ -255,11 +223,9 @@ const props = defineProps({
     default: () => ({ name: '대입 통계 시스템' })
   }
 })
-import KcueYearSheetModal from './KcueYearSheetModal.vue'
 import { useRouter } from 'vue-router'
 import { useStatData, getGradeAdmissionYear, getCurrentAcademicYear } from '../composables/useStatData'
 import { schoolName } from '../../utils/schoolConfig'
-import { getKcueSheetId } from '../../api/statApi'
 
 const router = useRouter()
 const { 
@@ -277,12 +243,9 @@ const {
   scopeOptions,
   setAcademicYear, 
   setScope,
-  refreshYearSheets,
   isLoadingYearData,
   reloadCurrentYear
 } = useStatData()
-
-const isYearSheetModalOpen = ref(false)
 
 
 const targetGradeNumber = computed(() => {
@@ -351,10 +314,6 @@ function handleScopeChange(scope) {
   setScope(scope)
 }
 
-function handleSheetsSaved() {
-  refreshYearSheets()
-}
-
 function goToCalendar() {
   try {
     sessionStorage.setItem('pcm_calendar_from', 'stat')
@@ -363,12 +322,6 @@ function goToCalendar() {
 }
 
 const window = globalThis.window
-
-const kcueSheetId = ref('')
-
-onMounted(async () => {
-  kcueSheetId.value = (await getKcueSheetId()) || '1hkgi-WKdbh_cIK1Ctzv3BBxqKLe50DCKAT8cmT9wbWg'
-})
 
 const handleLogout = async () => {
   await auth.logout()

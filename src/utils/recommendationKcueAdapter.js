@@ -1,5 +1,5 @@
 import * as XLSX from 'xlsx';
-import { getKcueSheetId, fetchAndParseKcueYearData } from '../api/statApi.js';
+import { fetchAndParseKcueYearData } from '../api/statApi.js';
 import {
   lookupMasterData,
   lookupMasterQuota,
@@ -18,7 +18,7 @@ export async function loadKcueArchiveApps() {
   if (!_archiveLoading) {
     _archiveLoading = (async () => {
       try {
-        const sheetId = await getKcueSheetId()
+        const sheetId = null // 대교협 자료는 Supabase 에서 읽음
         _archive2027 = (await fetchAndParseKcueYearData(sheetId, '2027', '수시')) || []
       } catch (e) {
         console.warn('[recommendationKcueAdapter] 2027 원장 불러오기 실패:', e)

@@ -337,122 +337,16 @@
             <TrackXlsxUploadPanel kind="rural" />
           </div>
 
-          <!-- 3. 대교협 수시 지원 및 모의고사 성적 구글 시트 ID (꼼스탯 통계) -->
+          <!-- 3. 대교협 자료 (꼼스탯 통계) — Supabase 에 xlsx 로 올림 -->
           <div class="p-4 bg-slate-50 dark:bg-slate-900/50 rounded-xl border border-slate-200/80 dark:border-slate-700 space-y-3">
-            <div class="flex items-center justify-between">
-              <label class="block text-xs font-bold text-slate-800 dark:text-slate-200">
-                3) 대교협 수시 지원 및 모의고사 성적 구글 시트 ID (수시 및 모의고사 통계 분석 시스템)
-              </label>
-              <a
-                v-if="realGoogleSheetKcueId"
-                :href="`https://docs.google.com/spreadsheets/d/${realGoogleSheetKcueId}/edit`"
-                target="_blank"
-                class="text-xs text-indigo-600 hover:text-indigo-800 dark:text-indigo-400 font-semibold flex items-center gap-1 hover:underline"
-              >
-                <span>🔗 시트 바로 열기</span>
-              </a>
-            </div>
-            <p class="text-[11px] text-slate-500 m-0 leading-relaxed">
-              시트 ID 또는 전체 URL을 입력하면 자동으로 ID만 추출하여 안전하게 저장됩니다. (등록 시 교사/관리자 포털의 통계 메뉴가 활성화됩니다)
-            </p>
-            
-            <!-- 통합 시트 탭 구조 안내 -->
-            <div class="p-2.5 rounded-lg bg-indigo-50/80 dark:bg-indigo-950/40 border border-indigo-200/70 dark:border-indigo-800/60 text-[11px] text-indigo-900 dark:text-indigo-200 space-y-1">
-              <div class="font-bold flex items-center gap-1">
-                <span>📑</span>
-                <span>단일 구글 시트 탭(Tab) 통합 관리 시스템</span>
-              </div>
-              <p class="m-0 text-slate-600 dark:text-slate-300 leading-normal">
-                대입학년도마다 별도의 시트 파일을 만들지 않고 <strong>본 구글 시트 1개</strong> 안에 시트 탭(
-                <code class="px-1 py-0.2 bg-white dark:bg-slate-800 rounded font-mono font-bold text-indigo-600 dark:text-indigo-300">2027수시</code>, 
-                <code class="px-1 py-0.2 bg-white dark:bg-slate-800 rounded font-mono font-bold text-indigo-600 dark:text-indigo-300">2027모의결과</code>, 
-                <code class="px-1 py-0.2 bg-white dark:bg-slate-800 rounded font-mono font-bold text-indigo-600 dark:text-indigo-300">2027모의가채점</code>, 
-                <code class="px-1 py-0.2 bg-white dark:bg-slate-800 rounded font-mono font-bold text-indigo-600 dark:text-indigo-300">2026수시</code>, 
-                <code class="px-1 py-0.2 bg-white dark:bg-slate-800 rounded font-mono font-bold text-emerald-600 dark:text-emerald-300">2027통계</code> 등)을 추가하여 모든 학년도와 모의고사 자료를 하나로 통합 관리합니다.
-              </p>
-            </div>
+            <label class="block text-xs font-bold text-slate-800 dark:text-slate-200">
+              3) 대교협 수시 지원 및 모의고사 성적 자료 (수시 및 모의고사 통계 분석 시스템)
+            </label>
 
             <KcueXlsxUploadPanel />
 
             <!-- 모의결과·가채점·등급컷·수능최저·충족률·전송자료 (구글 시트 대신 xlsx) -->
             <KcueSheetFilesPanel />
-
-            <div class="flex gap-2">
-              <input
-                v-model="googleSheetKcueId"
-                type="text"
-                :placeholder="hasGoogleSheetKcueId ? '저장된 ID (마스킹됨)' : 'ID 또는 전체 시트 URL 입력 (예: 1hkgi-WKdbh...)'"
-                class="flex-1 text-xs font-mono bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg p-2.5 focus:outline-none focus:ring-2 focus:ring-indigo-400 text-slate-800 dark:text-white"
-              />
-              <button
-                type="button"
-                v-if="hasGoogleSheetKcueId || realGoogleSheetKcueId"
-                @click="toggleShowKcueId"
-                class="text-xs font-semibold px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-50 cursor-pointer whitespace-nowrap"
-              >
-                {{ showKcueId ? '숨김' : '보기' }}
-              </button>
-              <button
-                @click="saveGoogleSheetKcueId"
-                :disabled="googleSheetKcueLoading"
-                class="text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 border-none rounded-lg px-4 cursor-pointer transition-colors whitespace-nowrap"
-              >
-                {{ googleSheetKcueLoading ? '저장 중…' : 'ID 저장' }}
-              </button>
-            </div>
-            <p class="text-[11px] text-amber-700 dark:text-amber-400 m-0 leading-relaxed">
-              ⚠️ <strong>시트 ID 구분 필수:</strong> 배포용 암호화 시트 ID(<code>1U5Vnx...</code>)가 아니라, <strong>원본 대교협/모의고사 성적 시트 ID(<code>1hkgi-WKdbh_cIK1Ctzv3BBxqKLe50DCKAT8cmT9wbWg</code>)</strong>를 등록하셔야 모의고사 성적 원자료가 올바른 원본 시트의 [2027모의결과] 탭에 적재됩니다.
-            </p>
-
-            <!-- 모의고사 성적 실시간 쓰기 연동용 GAS Web App URL (선택사항) -->
-            <div class="pt-2.5 border-t border-slate-200/80 dark:border-slate-800 space-y-1.5">
-              <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
-                <span class="text-[11.5px] font-bold text-indigo-700 dark:text-indigo-400 flex items-center gap-1">
-                  <span>⚡</span>
-                  <span>모의고사 성적 원격 자동 적재용 Web App URL (선택사항)</span>
-                </span>
-                <div class="flex items-center gap-2">
-                  <a
-                    v-if="realGoogleSheetKcueGasUrl"
-                    :href="realGoogleSheetKcueGasUrl"
-                    target="_blank"
-                    class="text-[11px] text-indigo-600 hover:text-indigo-800 dark:text-indigo-400 font-semibold flex items-center gap-1 hover:underline"
-                  >
-                    <span>🔗 웹앱 응답 확인</span>
-                  </a>
-                  <span class="text-[10px] text-slate-400">등록 시 1클릭 원격 자동 저장 활성화</span>
-                </div>
-              </div>
-              <p class="text-[10.5px] text-slate-500 m-0 leading-relaxed">
-                원본 구글 시트의 [확장 프로그램] ➔ [Apps Script]에서 웹 앱으로 배포한 URL(<code>https://script.google.com/macros/s/.../exec</code>)을 입력하고 저장하세요.
-              </p>
-              <div class="flex gap-2">
-                <input
-                  v-model="googleSheetKcueGasUrl"
-                  type="text"
-                  @focus="handleKcueGasFocus"
-                  @blur="handleKcueGasBlur"
-                  :placeholder="hasGoogleSheetKcueGasUrl ? '저장된 Web App URL (클릭하여 새로 입력)' : 'https://script.google.com/macros/s/.../exec'"
-                  class="flex-1 text-xs font-mono bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg p-2 focus:outline-none focus:ring-2 focus:ring-indigo-400 text-slate-800 dark:text-white"
-                />
-                <button
-                  type="button"
-                  v-if="hasGoogleSheetKcueGasUrl"
-                  @click="toggleShowKcueGasUrl"
-                  class="text-xs font-semibold px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-50 cursor-pointer whitespace-nowrap"
-                  :title="showKcueGasUrl ? 'URL 마스킹' : '전체 URL 보기'"
-                >
-                  {{ showKcueGasUrl ? '🙈 숨김' : '👁️ 전체보기' }}
-                </button>
-                <button
-                  @click="saveGoogleSheetKcueGasUrl"
-                  :disabled="googleSheetKcueGasLoading"
-                  class="text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 border-none rounded-lg px-4 cursor-pointer transition-colors whitespace-nowrap shadow-2xs"
-                >
-                  {{ googleSheetKcueGasLoading ? '저장 중…' : 'URL 저장' }}
-                </button>
-              </div>
-            </div>
           </div>
 
           <!-- 4. 2027 대입 일정 구글 스프레드시트 ID (로그인 화면 캘린더 연동) -->
@@ -1619,7 +1513,7 @@ import {
   fetchAvailableGeminiModels
 } from '../../api/geminiApi.js'
 import { getCurrentAcademicYear, compileComprehensiveStatPayload, loadComprehensiveAiReport } from '../../stat/composables/useStatData.js'
-import { getKcueSheetId, extractSheetId, saveKcueSheetId, KCUE_SHEET_KEY } from '../../api/statApi.js'
+import { extractSheetId } from '../../api/statApi.js'
 import { getAdmissionSheetId, saveAdmissionSheetId, fetchAdmissionCalendarData } from '../../services/admissionCalendarService.js'
 import { dialog } from '../common/dialog.js'
 import { archiveBeforeReset, getDefaultArchiveYear } from '../../api/yearArchiveApi.js'
@@ -1760,18 +1654,6 @@ const aiIncompleteSectionLabels = computed(() => {
 })
 const isGeneratingAllAi = ref(false)
 const allAiProgressMessage = ref('')
-
-const googleSheetKcueId = ref('')
-const realGoogleSheetKcueId = ref('')
-const googleSheetKcueLoading = ref(false)
-const hasGoogleSheetKcueId = ref(false)
-const showKcueId = ref(false)
-
-const googleSheetKcueGasUrl = ref('')
-const realGoogleSheetKcueGasUrl = ref('')
-const hasGoogleSheetKcueGasUrl = ref(false)
-const googleSheetKcueGasLoading = ref(false)
-const showKcueGasUrl = ref(false)
 
 const admissionSheetIdInput = ref('')
 const realAdmissionSheetId = ref('')
@@ -1946,11 +1828,6 @@ function getSecretDdayLabel(m) {
   return '만료됨'
 }
 
-// 예전: Secret 링크에 대교협 시트 복호화 비밀번호를 넣음. 자료가 Supabase 로 옮겨져 비밀번호 없음 → 항상 ''
-async function ensureVerifiedStatPasswordForSecretLink() {
-  return ''
-}
-
 async function refreshModuleSecretUrls() {
   for (const m of suiteModules.value) {
     if (m.secretAccessEnabled) {
@@ -1999,13 +1876,11 @@ function getSimpleSecretDdayLabel(m) {
 async function handleSimpleSecretExpireDateChange(m, newDateStr) {
   if (!newDateStr) return
   const clean = String(newDateStr).trim()
-  const statPw = await ensureVerifiedStatPasswordForSecretLink(true)
-  if (statPw === null) return
 
   m.simpleSecretAccessExpireDate = clean
   m.simpleSecretAccessExpiresAt = parseExpireDateToTimestamp(clean)
   m.simpleSecretAccessDate = getTodayDateString()
-  m.simpleSecretAccessToken = await generateSecretAccessToken('stat_simple', m.simpleSecretAccessDate, m.simpleSecretAccessExpiresAt, statPw)
+  m.simpleSecretAccessToken = await generateSecretAccessToken('stat_simple', m.simpleSecretAccessDate, m.simpleSecretAccessExpiresAt)
 
   const proxyMod = {
     id: 'stat_simple',
@@ -2028,18 +1903,15 @@ async function setPresetSimpleExpireDate(m, days) {
 }
 
 async function copySimpleSecretUrl(m) {
-  const statPw = await ensureVerifiedStatPasswordForSecretLink(true)
-  if (statPw === null) return
-
   const check = m.simpleSecretAccessToken
     ? await verifySecretAccessToken(m.simpleSecretAccessToken, 'stat_simple')
     : { valid: false }
-  if (!check.valid || (statPw && check.statPassword !== statPw)) {
+  if (!check.valid) {
     const expStr = m.simpleSecretAccessExpireDate || getNextDayIsoDate(1)
     m.simpleSecretAccessExpireDate = expStr
     m.simpleSecretAccessExpiresAt = parseExpireDateToTimestamp(expStr)
     m.simpleSecretAccessDate = getTodayDateString()
-    m.simpleSecretAccessToken = await generateSecretAccessToken('stat_simple', m.simpleSecretAccessDate, m.simpleSecretAccessExpiresAt, statPw)
+    m.simpleSecretAccessToken = await generateSecretAccessToken('stat_simple', m.simpleSecretAccessDate, m.simpleSecretAccessExpiresAt)
     moduleSecretUrls.value['stat_simple'] = await getOrGenerateModuleSecretUrl({
       id: 'stat_simple',
       secretAccessExpireDate: expStr,
@@ -2073,11 +1945,6 @@ async function copySimpleSecretUrl(m) {
 
 async function toggleSimpleSecretAccess(m) {
   const nextEnabled = !m.simpleSecretAccessEnabled
-  let statPw = ''
-  if (nextEnabled) {
-    statPw = await ensureVerifiedStatPasswordForSecretLink(true)
-    if (statPw === null) return
-  }
   m.simpleSecretAccessEnabled = nextEnabled
   if (m.simpleSecretAccessEnabled) {
     if (!m.simpleSecretAccessExpireDate || m.simpleSecretAccessExpireDate < todayIsoDate.value) {
@@ -2086,7 +1953,7 @@ async function toggleSimpleSecretAccess(m) {
     const expiresAt = parseExpireDateToTimestamp(m.simpleSecretAccessExpireDate)
     m.simpleSecretAccessExpiresAt = expiresAt
     m.simpleSecretAccessDate = getTodayDateString()
-    m.simpleSecretAccessToken = await generateSecretAccessToken('stat_simple', m.simpleSecretAccessDate, expiresAt, statPw)
+    m.simpleSecretAccessToken = await generateSecretAccessToken('stat_simple', m.simpleSecretAccessDate, expiresAt)
     moduleSecretUrls.value['stat_simple'] = await getOrGenerateModuleSecretUrl({
       id: 'stat_simple',
       secretAccessExpireDate: m.simpleSecretAccessExpireDate,
@@ -2215,17 +2082,12 @@ async function toggleTeacherSecretAccess(m) {
 async function handleSecretExpireDateChange(m, newDateStr) {
   if (!newDateStr) return
   const clean = String(newDateStr).trim()
-  let statPw = ''
-  if (m.id === 'stat') {
-    statPw = await ensureVerifiedStatPasswordForSecretLink(true)
-    if (statPw === null) return
-  }
   m.secretAccessExpireDate = clean
   const expiresAt = parseExpireDateToTimestamp(clean)
   m.secretAccessExpiresAt = expiresAt
   if (m.id === 'stat') {
     m.secretAccessDate = getTodayDateString()
-    m.secretAccessToken = await generateSecretAccessToken(m.id, m.secretAccessDate, expiresAt, statPw)
+    m.secretAccessToken = await generateSecretAccessToken(m.id, m.secretAccessDate, expiresAt)
   }
 
   // 새 토큰 및 URL 즉시 재발급
@@ -2245,17 +2107,15 @@ async function setPresetExpireDate(m, days) {
 
 async function copySecretUrl(m) {
   if (m.id === 'stat') {
-    const statPw = await ensureVerifiedStatPasswordForSecretLink(true)
-    if (statPw === null) return
     const check = m.secretAccessToken
       ? await verifySecretAccessToken(m.secretAccessToken, m.id)
       : { valid: false }
-    if (!check.valid || (statPw && check.statPassword !== statPw)) {
+    if (!check.valid) {
       const expStr = m.secretAccessExpireDate || getNextDayIsoDate(1)
       m.secretAccessExpireDate = expStr
       m.secretAccessExpiresAt = parseExpireDateToTimestamp(expStr)
       m.secretAccessDate = getTodayDateString()
-      m.secretAccessToken = await generateSecretAccessToken(m.id, m.secretAccessDate, m.secretAccessExpiresAt, statPw)
+      m.secretAccessToken = await generateSecretAccessToken(m.id, m.secretAccessDate, m.secretAccessExpiresAt)
       moduleSecretUrls.value[m.id] = await getOrGenerateModuleSecretUrl(m, expStr)
       try {
         localStorage.setItem('suite_modules_cache', JSON.stringify(suiteModules.value))
@@ -2288,11 +2148,6 @@ async function copySecretUrl(m) {
 
 async function toggleSecretAccess(m) {
   const nextEnabled = !m.secretAccessEnabled
-  let statPw = ''
-  if (nextEnabled && m.id === 'stat') {
-    statPw = await ensureVerifiedStatPasswordForSecretLink(true)
-    if (statPw === null) return
-  }
   m.secretAccessEnabled = nextEnabled
   if (m.secretAccessEnabled) {
     // 기존에 만료일이 없거나 이미 지난 날짜라면 기본 설정 (rollbook은 학기/학년도 고정용 장기 만료)
@@ -2302,7 +2157,7 @@ async function toggleSecretAccess(m) {
     const expiresAt = parseExpireDateToTimestamp(m.secretAccessExpireDate)
     m.secretAccessExpiresAt = expiresAt
     m.secretAccessDate = getTodayDateString()
-    const token = await generateSecretAccessToken(m.id, m.secretAccessDate, expiresAt, statPw)
+    const token = await generateSecretAccessToken(m.id, m.secretAccessDate, expiresAt)
     m.secretAccessToken = token
     moduleSecretUrls.value[m.id] = await getOrGenerateModuleSecretUrl(m, m.secretAccessExpireDate)
   } else {
@@ -2589,16 +2444,6 @@ async function loadConfig() {
 
 
 
-    const dbKcueId = configMap[KCUE_SHEET_KEY] || ''
-    realGoogleSheetKcueId.value = dbKcueId
-    hasGoogleSheetKcueId.value = !!dbKcueId
-    googleSheetKcueId.value = dbKcueId ? maskGoogleSheetId(dbKcueId) : ''
-
-    const dbKcueGasUrl = configMap['google_sheet_kcue_gas_url'] || localStorage.getItem('pcm_google_sheet_kcue_gas_url') || localStorage.getItem('ggom_master_gas_webapp_url') || ''
-    realGoogleSheetKcueGasUrl.value = dbKcueGasUrl
-    hasGoogleSheetKcueGasUrl.value = !!dbKcueGasUrl
-    googleSheetKcueGasUrl.value = dbKcueGasUrl ? maskGasUrl(dbKcueGasUrl) : ''
-
     const dbAdmissionId = await getAdmissionSheetId(false)
     realAdmissionSheetId.value = dbAdmissionId
     hasAdmissionSheetId.value = !!dbAdmissionId
@@ -2663,98 +2508,6 @@ async function loadConfig() {
     jungsiApplyEndDate.value = configMap['jungsi_apply_end_date'] || ''
   } catch (e) {
     console.error('Error loading config:', e)
-  }
-}
-
-function toggleShowKcueId() {
-  showKcueId.value = !showKcueId.value
-  if (showKcueId.value) {
-    googleSheetKcueId.value = realGoogleSheetKcueId.value
-  } else {
-    googleSheetKcueId.value = maskGoogleSheetId(realGoogleSheetKcueId.value)
-  }
-}
-
-async function saveGoogleSheetKcueId() {
-  googleSheetKcueLoading.value = true
-  try {
-    const inputVal = googleSheetKcueId.value.trim()
-    let targetVal = inputVal
-    if (inputVal.includes('•')) {
-      targetVal = realGoogleSheetKcueId.value
-    } else {
-      targetVal = extractSheetId(inputVal)
-      realGoogleSheetKcueId.value = targetVal
-    }
-
-    await saveKcueSheetId(targetVal)
-
-    hasGoogleSheetKcueId.value = !!targetVal
-    googleSheetKcueId.value = targetVal ? (showKcueId.value ? targetVal : maskGoogleSheetId(targetVal)) : ''
-    alert(targetVal ? '대교협 수시 지원 원자료 구글 스프레드시트 ID가 저장되었습니다.' : '대교협 시트 ID가 삭제되었습니다.')
-  } catch (e) {
-    console.error(e)
-    alert('대교협 시트 ID 저장 중 오류가 발생했습니다.')
-  } finally {
-    googleSheetKcueLoading.value = false
-  }
-}
-
-async function saveGoogleSheetKcueGasUrl() {
-  googleSheetKcueGasLoading.value = true
-  try {
-    const inputVal = googleSheetKcueGasUrl.value.trim()
-    let targetVal = inputVal
-    if (inputVal.includes('•')) {
-      targetVal = realGoogleSheetKcueGasUrl.value
-    } else {
-      realGoogleSheetKcueGasUrl.value = targetVal
-    }
-
-    if (supabase) {
-      const { error } = await supabase.from('config').upsert({ key: 'google_sheet_kcue_gas_url', value: targetVal }, { onConflict: 'key' })
-      if (error) throw error
-    }
-
-    if (targetVal) {
-      localStorage.setItem('pcm_google_sheet_kcue_gas_url', targetVal)
-      localStorage.setItem('ggom_master_gas_webapp_url', targetVal)
-    } else {
-      localStorage.removeItem('pcm_google_sheet_kcue_gas_url')
-      localStorage.removeItem('ggom_master_gas_webapp_url')
-    }
-
-    hasGoogleSheetKcueGasUrl.value = !!targetVal
-    googleSheetKcueGasUrl.value = targetVal ? (showKcueGasUrl.value ? targetVal : maskGasUrl(targetVal)) : ''
-    alert(targetVal ? '대교협 및 모의고사 구글 시트 Web App URL이 저장되었습니다.' : 'Web App URL이 삭제되었습니다.')
-  } catch (e) {
-    console.error(e)
-    alert('Web App URL 저장 중 오류가 발생했습니다: ' + e.message)
-  } finally {
-    googleSheetKcueGasLoading.value = false
-  }
-}
-
-function toggleShowKcueGasUrl() {
-  showKcueGasUrl.value = !showKcueGasUrl.value
-  if (showKcueGasUrl.value) {
-    googleSheetKcueGasUrl.value = realGoogleSheetKcueGasUrl.value
-  } else {
-    googleSheetKcueGasUrl.value = maskGasUrl(realGoogleSheetKcueGasUrl.value)
-  }
-}
-
-function handleKcueGasFocus() {
-  if (googleSheetKcueGasUrl.value.includes('•')) {
-    googleSheetKcueGasUrl.value = realGoogleSheetKcueGasUrl.value
-  }
-}
-
-function handleKcueGasBlur() {
-  if (!showKcueGasUrl.value && googleSheetKcueGasUrl.value === realGoogleSheetKcueGasUrl.value) {
-    googleSheetKcueGasUrl.value = maskGasUrl(realGoogleSheetKcueGasUrl.value)
-  } else if (!googleSheetKcueGasUrl.value && realGoogleSheetKcueGasUrl.value) {
-    googleSheetKcueGasUrl.value = maskGasUrl(realGoogleSheetKcueGasUrl.value)
   }
 }
 
