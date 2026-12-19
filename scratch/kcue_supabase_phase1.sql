@@ -108,9 +108,7 @@ alter table kcue_private.sheet_current enable row level security;
 alter table kcue_private.audit_log     enable row level security;
 
 -- 허용된 원본 스프레드시트(대입진학관리 원본)만 동기화 가능
-insert into kcue_private.settings (key, value)
-values ('source_spreadsheet_id', '1hkgi-WKdbh_cIK1Ctzv3BBxqKLe50DCKAT8cmT9wbWg')
-on conflict (key) do nothing;
+-- (구글 시트 동기화는 폐지됨: 원본 시트 ID는 더 이상 넣지 않음)
 
 -- ---------------------------------------------------------------------
 -- 2. 내부 함수 (kcue_private · API 비노출 · SQL Editor 전용)

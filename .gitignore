@@ -34,3 +34,8 @@ supabase/.temp
 .temp
 schema_backup.sql
 data_backup.sql
+
+# 학생 개인정보가 들어간 자료는 저장소에 두지 않음 (../_private_data 로 옮김)
+scratch/restore/
+*진학관리*.xlsx
+*구글시트백업*.xlsx
