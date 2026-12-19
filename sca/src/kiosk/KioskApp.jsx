@@ -3,6 +3,7 @@ import QRCode from 'qrcode';
 import { Settings, Maximize, Lock, LogIn, LayoutDashboard, QrCode, Unplug, Wifi, WifiOff, Sun, SunDim, CheckCircle2, AlertTriangle, ClipboardCheck, Moon, Clock, PenLine } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { loadBranding, getCachedBranding } from '../lib/branding';
+import usePortalTitle from '../lib/usePortalTitle';
 import { loginStaff, logoutStaff, resolveStaffFromSession } from '../lib/staffAuth';
 import {
     getKioskCredentials, saveKioskCredentials, unregisterThisKiosk, getScaBasePath, getScanUrl,
@@ -69,6 +70,7 @@ function useNow() {
 
 // ── 교사/관리자 로그인 폼 (선택: 제한 시간) ──────────────────────
 function StaffLoginForm({ title, description, timeoutSec, onSuccess, onCancel }) {
+    const portalTitle = usePortalTitle();
     const [id, setId] = useState('');
     const [password, setPassword] = useState('');
     const [busy, setBusy] = useState(false);
@@ -118,7 +120,7 @@ function StaffLoginForm({ title, description, timeoutSec, onSuccess, onCancel })
                 autoFocus
                 value={id}
                 onChange={(e) => setId(e.target.value)}
-                placeholder="ggomsuite 아이디"
+                placeholder={`${portalTitle} 아이디`}
                 autoComplete="off"
                 className="w-full text-base font-bold border border-gray-200 rounded-xl px-4 py-3 focus:border-ios-indigo focus:ring-0"
             />

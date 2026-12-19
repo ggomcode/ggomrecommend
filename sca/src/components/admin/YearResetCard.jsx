@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { AlertTriangle, Eye, Trash2, CheckCircle2 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
+import usePortalTitle from '../../lib/usePortalTitle';
 
 // ────────────────────────────────────────────────────────────────
 // 학년도 초기화 (환경 설정 맨 아래, 관리자)
@@ -36,10 +37,11 @@ const PARTS = [
     { id: 'duty', label: '감독 기록', desc: '감독표·감독 서명, 감독 변경 기록, 그 학년도의 감독 배정 설정', on: true },
     { id: 'duty_teachers', label: '감독 배정 후보 명단', desc: '그 학년도의 감독 배정 후보(교사) 명단', on: false },
     { id: 'schedule', label: '학습 일정', desc: '운영 기간·학기, 휴무일, 날짜별 세션 조정, 특별 세션 (세션 시간표·요일 설정은 남김)', on: false },
-    { id: 'students', label: '학생 명단 전체', desc: '모든 학생과 휴대폰 등록·서약, 그리고 모든 입·퇴실 기록 (학년도와 관계없이). 새 명단은 엑셀이나 ggomsuite에서 다시 가져옵니다.', on: false, danger: true },
+    { id: 'students', label: '학생 명단 전체', desc: '모든 학생과 휴대폰 등록·서약, 그리고 모든 입·퇴실 기록 (학년도와 관계없이). 새 명단은 엑셀이나 {portal}에서 다시 가져옵니다.', on: false, danger: true },
 ];
 
 export default function YearResetCard() {
+  const portalTitle = usePortalTitle();
     const [year, setYear] = useState(schoolYearOf());
     const [parts, setParts] = useState(() => PARTS.filter((p) => p.on).map((p) => p.id));
     const [preview, setPreview] = useState(null);      // { key, counts }
@@ -116,7 +118,7 @@ export default function YearResetCard() {
                             <input type="checkbox" checked={parts.includes(p.id)} onChange={() => toggle(p.id)} className="mt-1 w-4 h-4" />
                             <span>
                                 <span className={`block text-sm font-black ${p.danger ? 'text-ios-rose' : 'text-[#1C1C1E]'}`}>{p.label}</span>
-                                <span className="block text-[11px] font-bold text-ios-gray leading-relaxed">{p.desc}</span>
+                                <span className="block text-[11px] font-bold text-ios-gray leading-relaxed">{p.desc.replace('{portal}', portalTitle)}</span>
                             </span>
                         </label>
                     ))}

@@ -92,8 +92,8 @@ export async function fetchSchoolInfoRow() {
 }
 
 // ── 통합 포털 이름 (ggomsuite 관리자 환경설정의 '시스템 이름', 예: '3학년 포털') ──
-//  public.config (key = 'login_system_name'). 비어 있으면 'ggomsuite'
-export const DEFAULT_PORTAL_TITLE = 'ggomsuite'
+//  public.config (key = 'login_system_name'). 비어 있으면 '통합 포털'
+export const DEFAULT_PORTAL_TITLE = '통합 포털'
 const LS_PORTAL = 'pcm_login_system_name'   // ggomsuite 와 공유하는 캐시 키
 
 export function getCachedPortalTitle() {
@@ -104,8 +104,13 @@ export function getCachedPortalTitle() {
   }
 }
 
-/** DB에서 최신 포털 이름을 읽어옵니다. 실패하면 캐시값 */
-export async function loadPortalTitle() {
+/** DB에서 최신 포털 이름을 읽어옵니다. 실패하면 캐시값 (페이지당 1회만 실제 조회) */
+let portalPending = null
+export function loadPortalTitle() {
+  if (!portalPending) portalPending = fetchPortalTitle()
+  return portalPending
+}
+async function fetchPortalTitle() {
   try {
     const { data, error } = await supabase.schema('public')
       .from('config').select('value').eq('key', 'login_system_name').maybeSingle()
@@ -118,6 +123,7 @@ export async function loadPortalTitle() {
     return title || DEFAULT_PORTAL_TITLE
   } catch (err) {
     console.warn('[branding] 포털 이름 조회 실패, 캐시값 사용:', err)
+    portalPending = null
     return getCachedPortalTitle()
   }
 }

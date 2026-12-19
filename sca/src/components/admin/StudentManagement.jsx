@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { supabase } from '../../lib/supabase';
 import { fetchSchoolInfoRow, formatPrincipalTitle } from '../../lib/branding';
+import usePortalTitle from '../../lib/usePortalTitle';
 import { importEnrolledStudents } from '../../lib/ggomStudents';
 import { waitForPrintImages } from '../../lib/printUtils';
 import { Users, Upload, Check, X, Search, FileDown, MoreHorizontal, AlertCircle, Phone, ClipboardCheck, Download, Printer, Loader2, RotateCcw } from 'lucide-react';
@@ -162,8 +163,10 @@ const StudentManagement = () => {
 
     // ggomsuite 재학생 명단(public.enrolled_students) → 꼼스카 신청자 명단으로 가져오기
     const [isImporting, setIsImporting] = useState(false);
+    // 통합 포털 이름 (ggomsuite 환경설정의 시스템 이름, 예: 3학년 포털)
+    const portalTitle = usePortalTitle();
     const handleImportFromGgomsuite = async () => {
-        if (!confirm('ggomsuite에 등록된 재학생을 꼼스카 신청자 명단으로 가져올까요?\n\n· 새 학생만 추가하고, 이미 있는 학생(이름+학번 동일)은 승인 상태·서명을 그대로 둡니다.\n· ggomsuite에 없는 학생은 엑셀 업로드로 추가하세요.')) return;
+        if (!confirm(`${portalTitle}에 등록된 재학생을 꼼스카 신청자 명단으로 가져올까요?\n\n· 새 학생만 추가하고, 이미 있는 학생(이름+학번 동일)은 승인 상태·서명을 그대로 둡니다.\n· ${portalTitle}에 없는 학생은 엑셀 업로드로 추가하세요.`)) return;
         setIsImporting(true);
         try {
             const r = await importEnrolledStudents();
@@ -172,7 +175,7 @@ const StudentManagement = () => {
                 : '없음';
             alert(
                 `가져오기 완료\n\n` +
-                `· ggomsuite 재학생: ${r.found}명\n` +
+                `· ${portalTitle} 재학생: ${r.found}명\n` +
                 `· 새로 추가: ${r.added}명 (${gradeText})\n` +
                 `· 이미 있어서 건너뜀: ${r.skipped}명` +
                 (r.invalid ? `\n· 학번/이름 확인 불가로 제외: ${r.invalid}명` : '')
@@ -457,10 +460,10 @@ const StudentManagement = () => {
                         onClick={handleImportFromGgomsuite}
                         disabled={isImporting}
                         className="flex items-center gap-2 bg-ios-indigo hover:bg-ios-indigo/90 text-white px-4 py-2.5 rounded-[6px] text-xs font-black transition-all border border-transparent ios-tap shadow-xs disabled:opacity-60 disabled:cursor-wait"
-                        title="ggomsuite 재학생 명단에서 새 학생만 가져옵니다. 이미 있는 학생은 건너뜁니다."
+                        title={`${portalTitle} 재학생 명단에서 새 학생만 가져옵니다. 이미 있는 학생은 건너뜁니다.`}
                     >
                         {isImporting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
-                        ggomsuite 명단 가져오기
+                        {portalTitle} 명단 가져오기
                     </button>
                     <button
                         onClick={() => setIsBulkPrintModalOpen(true)}

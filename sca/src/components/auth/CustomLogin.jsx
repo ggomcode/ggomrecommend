@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useImperativeHandle, forwardRef } from 'react';
 import { supabase } from '../../lib/supabase';
 import { fetchSchoolInfoRow } from '../../lib/branding';
+import usePortalTitle from '../../lib/usePortalTitle';
 import { loginStaff } from '../../lib/staffAuth';
 import { verifyStudentPhone } from '../../lib/ggomStudents';
 import PledgeTerms, { PLEDGE_INTRO, PLEDGE_CHECK_LABEL, PRIVACY_CHECK_LABEL } from '../common/PledgeTerms';
@@ -103,6 +104,7 @@ const InlineSignaturePad = forwardRef(({ penColor = '#1C1C1E' }, ref) => {
 });
 
 const CustomLogin = ({ onLoginSuccess }) => {
+    const portalTitle = usePortalTitle();
     const [role, setRole] = useState('student'); // student, parent, teacher
     const [step, setStep] = useState('login'); // login, pledge, pending, rejected, challenge, success
     const [formData, setFormData] = useState({ 
@@ -440,7 +442,7 @@ const CustomLogin = ({ onLoginSuccess }) => {
                                 </div>
                                 {role === 'teacher' && (
                                     <p className="text-[11px] font-bold text-ios-gray leading-relaxed px-1">
-                                        선생님은 <b className="text-[#1C1C1E]">공용 교사 계정(teacher)</b>으로 로그인하세요. 본인 ggomsuite 아이디를 기억하시면 그 아이디로 로그인해도 됩니다.
+                                        선생님은 <b className="text-[#1C1C1E]">공용 교사 계정(teacher)</b>으로 로그인하세요. 본인 {portalTitle} 아이디를 기억하시면 그 아이디로 로그인해도 됩니다.
                                     </p>
                                 )}
                             </div>
