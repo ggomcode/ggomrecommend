@@ -1,5 +1,6 @@
 import { supabase } from '../utils/supabaseClient.js';
 import { decryptText } from '../utils/cryptoUtils.js';
+import { fetchSchoolEventRows, schoolEventsToCsv } from '../api/scheduleApi.js';
 
 function getRollbookSecretToken() {
   try {
@@ -626,10 +627,24 @@ export const SheetAPI = {
     } catch (e) {}
   },
 
+  /**
+   * 학사일정(행사및휴일): Supabase school_events 를 예전 시트와 같은 모양의 CSV 로.
+   * 표가 없거나(설치 전) 비어 있으면 null → 예전 '행사및휴일' 시트 탭을 읽음
+   */
+  async fetchSchoolEventsCsv() {
+    try {
+      const rows = await fetchSchoolEventRows();
+      return rows.length > 0 ? schoolEventsToCsv(rows) : null;
+    } catch (e) {
+      console.warn('학사일정(school_events) 조회 실패 → 시트 사용:', e);
+      return null;
+    }
+  },
+
   async fetchFreshSheetsAndUpdateCache() {
     const [attData, holData] = await Promise.all([
       this.fetchSheetCsv(this.gidAttendance),
-      this.fetchSheetCsv(this.gidHolidays)
+      this.fetchSchoolEventsCsv().then(csv => csv ?? this.fetchSheetCsv(this.gidHolidays))
     ]);
     this._writeSheetCache(attData, holData);
     return { attendanceCsv: attData, holidaysCsv: holData };

@@ -352,55 +352,13 @@
             <KcueCompPanel />
           </div>
 
-          <!-- 4. 2027 대입 일정 구글 스프레드시트 ID (로그인 화면 캘린더 연동) -->
+          <!-- 4. 대입 일정 · 학사일정 (로그인 화면 캘린더 · 출석부) — Supabase 에 xlsx 로 올림 -->
           <div class="p-4 bg-slate-50 dark:bg-slate-900/50 rounded-xl border border-slate-200/80 dark:border-slate-700 space-y-3">
-            <div class="flex items-center justify-between">
-              <label class="block text-xs font-bold text-slate-800 dark:text-slate-200">
-                4) 2027 대입 일정 구글 스프레드시트 ID (로그인 화면 캘린더 연동) <span class="text-rose-500 font-extrabold">*필수</span>
-              </label>
-              <a
-                v-if="realAdmissionSheetId"
-                :href="`https://docs.google.com/spreadsheets/d/${realAdmissionSheetId}/edit`"
-                target="_blank"
-                class="text-xs text-blue-600 hover:text-blue-800 dark:text-blue-400 font-semibold flex items-center gap-1 hover:underline"
-              >
-                <span>🔗 시트 바로 열기</span>
-              </a>
-            </div>
-            <p class="text-[11px] text-slate-500 m-0">
-              주요일정·원서접수마감·4년제일정·전문대일정(A열: 대입학년도 2027 등) 및 학사일정(A열: 학사년도 2026 등) 총 5개 시트 탭이 포함된 구글 시트 ID 또는 전체 URL을 등록합니다.
-            </p>
-            <div class="flex gap-2">
-              <input
-                v-model="admissionSheetIdInput"
-                type="text"
-                :placeholder="hasAdmissionSheetId ? '저장된 ID (마스킹됨)' : 'ID 또는 전체 시트 URL 입력 (필수)'"
-                class="flex-1 text-xs font-mono bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg p-2.5 focus:outline-none focus:ring-2 focus:ring-blue-400 text-slate-800 dark:text-white"
-              />
-              <button
-                type="button"
-                v-if="hasAdmissionSheetId || realAdmissionSheetId"
-                @click="toggleShowAdmissionSheetId"
-                class="text-xs font-semibold px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-50 cursor-pointer whitespace-nowrap"
-              >
-                {{ showAdmissionSheetId ? '숨김' : '보기' }}
-              </button>
-              <button
-                @click="handleSaveAdmissionSheetId"
-                :disabled="admissionSheetLoading"
-                class="text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50 border-none rounded-lg px-4 cursor-pointer transition-colors whitespace-nowrap"
-              >
-                {{ admissionSheetLoading ? '저장 중…' : 'ID 저장' }}
-              </button>
-              <button
-                @click="handleRefreshAdmissionData"
-                :disabled="admissionRefreshLoading"
-                class="text-xs font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 rounded-lg px-3.5 cursor-pointer transition-colors whitespace-nowrap flex items-center gap-1"
-              >
-                <span>🔄</span>
-                <span>{{ admissionRefreshLoading ? '동기화 중…' : '캘린더 즉시 갱신' }}</span>
-              </button>
-            </div>
+            <label class="block text-xs font-bold text-slate-800 dark:text-slate-200">
+              4) 대입 일정 · 학사일정 (로그인 화면 캘린더 · 출석부)
+            </label>
+            <AdmissionSchedulePanel />
+            <SchoolEventsPanel />
           </div>
 
           <!-- 5. 학년 출석관리 구글 스프레드시트 ID -->
@@ -1517,7 +1475,8 @@ import {
 } from '../../api/geminiApi.js'
 import { getCurrentAcademicYear, compileComprehensiveStatPayload, loadComprehensiveAiReport } from '../../stat/composables/useStatData.js'
 import { extractSheetId } from '../../api/statApi.js'
-import { getAdmissionSheetId, saveAdmissionSheetId, fetchAdmissionCalendarData } from '../../services/admissionCalendarService.js'
+import AdmissionSchedulePanel from './AdmissionSchedulePanel.vue'
+import SchoolEventsPanel from './SchoolEventsPanel.vue'
 import { dialog } from '../common/dialog.js'
 import { archiveBeforeReset, getDefaultArchiveYear } from '../../api/yearArchiveApi.js'
 import YearArchivePanel from '../common/YearArchivePanel.vue'
@@ -1659,12 +1618,6 @@ const aiIncompleteSectionLabels = computed(() => {
 const isGeneratingAllAi = ref(false)
 const allAiProgressMessage = ref('')
 
-const admissionSheetIdInput = ref('')
-const realAdmissionSheetId = ref('')
-const hasAdmissionSheetId = ref(false)
-const showAdmissionSheetId = ref(false)
-const admissionSheetLoading = ref(false)
-const admissionRefreshLoading = ref(false)
 
 const googleSheetRollbookId = ref('')
 const realGoogleSheetRollbookId = ref('')
@@ -2446,13 +2399,6 @@ async function loadConfig() {
       handleFetchGeminiModels(true).catch(() => {})
     }
 
-
-
-    const dbAdmissionId = await getAdmissionSheetId(false)
-    realAdmissionSheetId.value = dbAdmissionId
-    hasAdmissionSheetId.value = !!dbAdmissionId
-    admissionSheetIdInput.value = dbAdmissionId ? maskGoogleSheetId(dbAdmissionId) : ''
-
     const dbRollbookId = configMap['google_sheet_rollbook_id'] || localStorage.getItem('pcm_google_sheet_rollbook_id') || ''
     realGoogleSheetRollbookId.value = dbRollbookId
     hasGoogleSheetRollbookId.value = !!dbRollbookId
@@ -2512,58 +2458,6 @@ async function loadConfig() {
     jungsiApplyEndDate.value = configMap['jungsi_apply_end_date'] || ''
   } catch (e) {
     console.error('Error loading config:', e)
-  }
-}
-
-function toggleShowAdmissionSheetId() {
-  showAdmissionSheetId.value = !showAdmissionSheetId.value
-  if (showAdmissionSheetId.value) {
-    admissionSheetIdInput.value = realAdmissionSheetId.value
-  } else {
-    admissionSheetIdInput.value = maskGoogleSheetId(realAdmissionSheetId.value)
-  }
-}
-
-async function handleSaveAdmissionSheetId() {
-  admissionSheetLoading.value = true
-  try {
-    const inputVal = admissionSheetIdInput.value.trim()
-    let targetVal = inputVal
-    if (inputVal.includes('•')) {
-      targetVal = realAdmissionSheetId.value
-    } else {
-      targetVal = extractSheetId(inputVal)
-      realAdmissionSheetId.value = targetVal
-    }
-
-    if (!targetVal) {
-      alert('2027 대입 일정 구글 스프레드시트 ID는 필수 입력 항목입니다. 시트 ID 또는 URL을 입력해 주세요.')
-      admissionSheetLoading.value = false
-      return
-    }
-
-    await saveAdmissionSheetId(targetVal)
-    hasAdmissionSheetId.value = !!targetVal
-    admissionSheetIdInput.value = targetVal ? (showAdmissionSheetId.value ? targetVal : maskGoogleSheetId(targetVal)) : ''
-    alert('2027 대입 일정 구글 스프레드시트 ID가 저장되었습니다.')
-  } catch (e) {
-    console.error(e)
-    alert('대입 일정 시트 ID 저장 중 오류가 발생했습니다.')
-  } finally {
-    admissionSheetLoading.value = false
-  }
-}
-
-async function handleRefreshAdmissionData() {
-  admissionRefreshLoading.value = true
-  try {
-    await fetchAdmissionCalendarData({ forceRefresh: true })
-    alert('2027 대입 일정 시트 데이터가 성공적으로 갱신되었습니다!')
-  } catch (e) {
-    console.error(e)
-    alert(`동기화 실패: ${e.message}`)
-  } finally {
-    admissionRefreshLoading.value = false
   }
 }
 

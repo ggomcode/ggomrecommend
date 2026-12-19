@@ -14,20 +14,15 @@
       </div>
     </div>
 
-    <!-- 0-0-1. 구글 시트 ID 확인 및 데이터 로딩 스피너 -->
+    <!-- 0-0-1. 데이터 로딩 스피너 -->
     <div
       v-if="loading && (!rawData || isUnconfigured)"
       class="bg-white border border-slate-200 rounded-3xl p-10 text-center shadow-sm flex flex-col items-center justify-center space-y-3"
     >
       <div class="w-11 h-11 border-4 border-indigo-200 border-t-indigo-600 rounded-full animate-spin"></div>
       <h3 class="text-base sm:text-lg font-black text-slate-800 tracking-tight m-0">
-        {{ loadingPhase === 'loading_sheets' ? '2027 대입·학사 일정 구글 스프레드시트를 불러오는 중입니다...' : '구글 스프레드시트 연동 설정을 확인하는 중입니다...' }}
+        대입·학사 일정을 불러오는 중입니다...
       </h3>
-      <p class="text-xs sm:text-sm text-slate-500 max-w-md mx-auto leading-relaxed m-0">
-        {{ loadingPhase === 'loading_sheets'
-          ? '시트 ID 확인이 완료되어 5개 일정 탭을 순차적으로 읽어오고 있습니다. 완료될 때까지 잠시만 기다려 주세요.'
-          : '등록된 구글 스프레드시트 ID를 확인하고 있습니다. 잠시만 기다려 주세요.' }}
-      </p>
     </div>
 
     <!-- 0-0-2. 데이터 로딩 오류 안내 -->
@@ -49,15 +44,15 @@
       </button>
     </div>
 
-    <!-- 0-0. 대입 일정 구글 시트 ID 미등록 안내 배너 (ID 미설정이 확실히 확인된 경우에만 표시) -->
+    <!-- 0-0. 대입 일정·학사일정 자료가 아직 없을 때 -->
     <div
       v-else-if="isUnconfigured"
       class="bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded-3xl p-8 text-center text-amber-900 dark:text-amber-200 shadow-sm space-y-3"
     >
       <div class="text-4xl">📅</div>
-      <h3 class="text-lg font-black tracking-tight">2027 대입 일정 구글 스프레드시트 ID가 설정되지 않았습니다</h3>
+      <h3 class="text-lg font-black tracking-tight">대입 일정·학사일정 자료가 아직 없습니다</h3>
       <p class="text-xs sm:text-sm text-amber-700 dark:text-amber-300 max-w-xl mx-auto leading-relaxed">
-        대입 일정(주요일정, 원서접수마감, 4년제/전문대 일정 등)을 연동하려면 관리자 설정의 '환경 설정'에서 <strong>2027 대입 일정 구글 스프레드시트 ID</strong>를 등록해 주세요.
+        관리자 설정의 '환경 설정' 4)에서 <strong>대입 일정 xlsx</strong>와 <strong>학사일정 xlsx</strong>를 올려 주세요.
       </p>
     </div>
 
@@ -1321,10 +1316,8 @@
 import { ref, computed, onMounted } from 'vue'
 import {
   fetchAdmissionCalendarData,
-  checkAdmissionSheetStatus,
   getCachedAdmissionCalendarData
 } from '../../services/admissionCalendarService.js'
-import defaultCalendarData from '../../data/admissionCalendarDefault.json'
 import { useAuthStore } from '../../stores/auth.js'
 import { supabase } from '../../utils/supabaseClient.js'
 import { decryptText } from '../../utils/cryptoUtils.js'
@@ -1889,35 +1882,13 @@ async function refreshData(force = false) {
   }
 
   loading.value = true
-  loadingPhase.value = 'checking'
+  loadingPhase.value = 'loading'
   try {
-    // 1) 구글 시트 ID 등록 여부만 먼저 빠르게 확인 (진짜 미설정 확인 시에만 안내 문구 표시)
-    const status = await checkAdmissionSheetStatus()
-    if (!status.configured || !status.sheetId) {
-      rawData.value = {
-        unconfigured: true,
-        majorList: [],
-        deadlineByDate: {},
-        fourYearByDate: {},
-        juniorByDate: {},
-        academicByDate: {},
-        academicEvents: [],
-        rangeEvents: [],
-        lastUpdated: null
-      }
-      return
-    }
-
-    // 2) 시트 ID 확인 완료 -> 로딩 원반 표시 후 실제 구글 스프레드시트 데이터 로드
-    loadingPhase.value = 'loading_sheets'
-    const res = await fetchAdmissionCalendarData({
-      forceRefresh: force,
-      sheetId: status.sheetId
-    })
-    rawData.value = res
+    // 대입 일정·학사일정은 Supabase 에서 읽음 (관리자 환경설정 4)에서 xlsx 로 올림)
+    rawData.value = await fetchAdmissionCalendarData({ forceRefresh: force })
   } catch (err) {
     console.error('Admission data fetch failed:', err)
-    loadError.value = err?.message || '구글 스프레드시트 데이터를 불러오는 중 오류가 발생했습니다.'
+    loadError.value = err?.message || '대입·학사 일정을 불러오는 중 오류가 발생했습니다.'
   } finally {
     loading.value = false
     loadingPhase.value = ''
@@ -2170,7 +2141,10 @@ function createCalendarCell(dateObj, isCurrentMonth) {
         let badgeClass = 'bg-sky-100/90 text-sky-950 border-sky-300 font-bold'
         let icon = '🏫'
 
-        if (line.includes('시험') || line.includes('지필')) {
+        if (a.isHoliday) {
+          badgeClass = 'bg-amber-100 text-amber-950 border-amber-300 font-black'
+          icon = '🚩'
+        } else if (line.includes('시험') || line.includes('지필')) {
           badgeClass = 'bg-rose-100 text-rose-950 border-rose-300 font-black'
           icon = '📝'
         } else if (line.includes('모의') || line.includes('연합') || line.includes('평가')) {

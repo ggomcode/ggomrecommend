@@ -21,7 +21,7 @@ class App {
     const autoAcademicYear = [2026, 2027, 2028].includes(detectedYear) ? detectedYear : 2026;
     let initialCalendarEvents = Array.isArray(defaultCalendarData?.academicEvents) ? defaultCalendarData.academicEvents : [];
     try {
-      const cachedCal = JSON.parse(localStorage.getItem('pcm_admission_calendar_cache_v10') || 'null');
+      const cachedCal = JSON.parse(localStorage.getItem('pcm_admission_calendar_cache_v11') || 'null');
       if (cachedCal && Array.isArray(cachedCal.academicEvents) && cachedCal.academicEvents.length > 0) {
         initialCalendarEvents = cachedCal.academicEvents;
       }
