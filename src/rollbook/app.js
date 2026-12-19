@@ -1889,7 +1889,8 @@ class App {
     const tableEl = cellEl.closest('.homeroom-table');
     const sheetEl = cellEl.closest('.homeroom-sheet');
     const dateStr = cellEl.dataset.date;
-    if (tableEl && dateStr) {
+    // 공휴일·휴업일은 집계 칸을 비워 둠 (homeroomRollbook 과 같음)
+    if (tableEl && dateStr && !RollbookModel.isNonSchoolHoliday(this.state.holidaysMap, dateStr)) {
       const banNum = parseInt(sheetEl?.dataset.ban || tableEl.dataset.ban, 10);
       const students = this.state.allStudents.filter(s => s.ban === banNum);
       const dayOfWeek = AcademicConfig.getDayOfWeek(dateStr);

@@ -168,6 +168,25 @@ export const listNotes = async (year) => (await rpc('rollbook_staff_notes_list',
 export const saveNote = (note) => rpc('rollbook_staff_note_save', { p_note: note })
 export const deleteNote = (id) => rpc('rollbook_staff_note_delete', { p_id: Number(id) })
 
+// 교사용 읽기: 출석부와 같은 권한(로그인 교사·관리자 또는 출석부 Secret 링크)으로 그 학년도 시간표 명단·특기사항
+//  rollbook_get_notes (scratch/rollbook_notes_teacher_read.sql): 메모 종류까지 모두
+//  아직 그 SQL 을 실행하지 않은 학교는 rollbook_get_roster 로 (메모 종류는 빠짐)
+export async function fetchRosterNotes(year, secretToken = null) {
+  const params = { p_year: Number(year), p_secret_token: secretToken || null }
+  try {
+    const d = await rpc('rollbook_get_notes', params)
+    return { roster: d?.roster || [], notes: d?.notes || [], withMemo: true }
+  } catch (e) {
+    if (!/서버에 이 기능이 아직 없습니다|could not find the function|schema cache/i.test(e.message)) throw e
+  }
+  const data = await rpc('rollbook_get_roster', params)
+  return {
+    roster: (data?.timetables || []).map((t) => ({ student_id: t.student_id, name: t.name || '' })),
+    notes: (data?.notes || []).map((n, i) => ({ id: `r${i}`, ...n })),
+    withMemo: false,
+  }
+}
+
 // ── 재학생 명단 ───────────────────────────────────────────────────
 /** 재학생 명단(해당 학년, 재학 중) → [{ student_id, ban, num, name, gender }] */
 export async function fetchEnrolledRoster(grade = 3) {

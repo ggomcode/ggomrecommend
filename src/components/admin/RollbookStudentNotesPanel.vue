@@ -6,6 +6,7 @@
         예전 '출결사항' 탭의 E열(학적변동일)·P열(자퇴·특수·순회·파스·현체…) 대신 여기에 학생별로 기간을 정해 적습니다.
         출석부 표시와 체험학습 잔여일수·유급 계산에 쓰입니다. NEIS 출결기록·출결 대장에 기록이 있는 날은 그 기록이 우선입니다.
       </p>
+      <p v-if="readonly" class="text-[11px] text-amber-700 m-0 mt-0.5 font-bold">보기 전용입니다. 추가·수정은 관리자 계정에서 할 수 있습니다.</p>
     </div>
 
     <div class="flex flex-wrap items-center gap-2 text-xs">
@@ -16,11 +17,11 @@
       </label>
       <select v-model="kindFilter" class="px-2 py-1.5 rounded-lg border border-slate-300 dark:bg-slate-800">
         <option value="">모든 종류</option>
-        <option v-for="k in NOTE_KINDS" :key="k.kind" :value="k.kind">{{ k.label }}</option>
+        <option v-for="k in filterKinds" :key="k.kind" :value="k.kind">{{ k.label }}</option>
       </select>
       <input v-model="search" placeholder="학번·이름 찾기" class="px-2 py-1.5 rounded-lg border border-slate-300 dark:bg-slate-800 w-32" />
       <span class="text-slate-400">{{ shown.length }}건</span>
-      <button type="button" :disabled="busy" @click="openNew()" class="ml-auto px-3 py-1.5 rounded-lg bg-slate-900 text-white font-bold disabled:opacity-40">+ 특기사항 추가</button>
+      <button v-if="!readonly" type="button" :disabled="busy" @click="openNew()" class="ml-auto px-3 py-1.5 rounded-lg bg-slate-900 text-white font-bold disabled:opacity-40">+ 특기사항 추가</button>
     </div>
     <p v-if="rosterInfo" class="text-[11px] m-0" :class="rosterInfo.warn ? 'text-amber-700' : 'text-slate-400'">{{ rosterInfo.text }}</p>
 
@@ -29,18 +30,18 @@
         <thead class="bg-slate-50 dark:bg-slate-800 sticky top-0">
           <tr class="text-left text-slate-500">
             <th class="px-2 py-1.5">학번</th><th class="px-2 py-1.5">이름</th><th class="px-2 py-1.5">종류</th>
-            <th class="px-2 py-1.5">기간</th><th class="px-2 py-1.5">내용</th><th class="px-2 py-1.5"></th>
+            <th class="px-2 py-1.5">기간</th><th class="px-2 py-1.5">내용</th><th v-if="!readonly" class="px-2 py-1.5"></th>
           </tr>
         </thead>
         <tbody>
-          <tr v-if="!shown.length"><td colspan="6" class="px-2 py-4 text-center text-slate-400">{{ busy ? '불러오는 중…' : '아직 없음' }}</td></tr>
+          <tr v-if="!shown.length"><td :colspan="readonly ? 5 : 6" class="px-2 py-4 text-center text-slate-400">{{ busy ? '불러오는 중…' : '아직 없음' }}</td></tr>
           <tr v-for="n in shown" :key="n.id" class="border-t border-slate-100 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/50">
             <td class="px-2 py-1 font-mono">{{ n.student_id }}</td>
             <td class="px-2 py-1">{{ nameOf(n) }}</td>
             <td class="px-2 py-1 whitespace-nowrap"><span class="px-1.5 py-0.5 rounded font-bold" :class="kindColor(n.kind)">{{ noteKindInfo(n.kind).label }}</span></td>
             <td class="px-2 py-1 whitespace-nowrap">{{ periodText(n) }}</td>
             <td class="px-2 py-1">{{ detailText(n) }}</td>
-            <td class="px-2 py-1 whitespace-nowrap text-right">
+            <td v-if="!readonly" class="px-2 py-1 whitespace-nowrap text-right">
               <button type="button" @click="openEdit(n)" class="px-1.5 font-bold text-indigo-600 hover:underline">고치기</button>
               <button type="button" @click="remove(n)" :disabled="busy" class="px-1.5 font-bold text-slate-400 hover:text-rose-600">지우기</button>
             </td>
@@ -51,7 +52,7 @@
     <p v-if="msg" class="text-xs m-0 font-bold whitespace-pre-line" :class="msgErr ? 'text-rose-600' : 'text-emerald-700'">{{ msg }}</p>
 
     <!-- 입력 모달 -->
-    <div v-if="form" class="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4" @click.self="form = null">
+    <div v-if="form && !readonly" class="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4" @click.self="form = null">
       <div class="w-full max-w-lg bg-white dark:bg-slate-900 rounded-2xl shadow-xl p-4 space-y-3 text-sm max-h-[90vh] overflow-auto">
         <p class="font-bold text-slate-900 dark:text-white m-0">{{ form.id ? '특기사항 고치기' : '특기사항 추가' }} · {{ year }}학년도</p>
 
@@ -140,10 +141,15 @@
 import { ref, computed, onMounted } from 'vue'
 import {
   DAYS, NOTE_KINDS, noteKindInfo, listNotes, saveNote, deleteNote,
-  listTimetables, fetchTimetables, fetchEnrolledRoster, reconcileRoster,
+  listTimetables, fetchTimetables, fetchEnrolledRoster, reconcileRoster, fetchRosterNotes,
 } from '../../api/rollbookRosterApi'
 import { getCurrentAcademicYear } from '../../utils/academicYear.js'
 
+// readonly: 교사용 보기 전용 (출석부 권한으로 읽음 · 서버가 관리 계정에만 쓰기 허용)
+const props = defineProps({
+  readonly: { type: Boolean, default: false },
+  secretToken: { type: String, default: null },   // 출석부 Secret 링크로 들어온 경우
+})
 const curYear = Number(getCurrentAcademicYear()) - 1
 const years = Array.from({ length: 7 }, (_, i) => curYear + 1 - i)
 const year = ref(curYear)
@@ -162,6 +168,8 @@ const say = (t, err = false) => { msg.value = t; msgErr.value = err }
 const yearMin = computed(() => `${year.value}-03-01`)
 const yearMax = computed(() => `${Number(year.value) + 1}-02-28`)
 const kindInfo = computed(() => noteKindInfo(form.value?.kind))
+const withMemo = ref(true)   // 교사 보기: 서버에 rollbook_get_notes 가 없으면 메모 종류가 빠짐
+const filterKinds = computed(() => (props.readonly && !withMemo.value ? NOTE_KINDS.filter((k) => k.kind !== '메모') : NOTE_KINDS))
 const needsStart = computed(() => ['학적변동', '현체', '학교행사'].includes(form.value?.kind))
 
 const nameById = computed(() => new Map(roster.value.map((s) => [s.student_id, s.name])))
@@ -221,6 +229,24 @@ async function loadRoster() {
 async function load() {
   busy.value = true
   say('')
+  if (props.readonly) {
+    try {
+      const r = await fetchRosterNotes(year.value, props.secretToken)
+      roster.value = r.roster
+      notes.value = r.notes
+      withMemo.value = r.withMemo
+      rosterInfo.value = r.roster.length
+        ? { warn: false, text: `학생 이름: ${year.value}학년도 개인별 시간표 기준 ${r.roster.length}명` }
+        : { warn: true, text: `${year.value}학년도 개인별 시간표가 아직 없어 이름은 특기사항에 적힌 이름으로 보입니다.` }
+    } catch (e) {
+      roster.value = []
+      notes.value = []
+      say(/unauthorized|42501|forbidden/i.test(e.message) ? '특기사항을 볼 권한이 없습니다. 교사 계정으로 로그인하거나 출석부 링크로 들어와 주세요.' : e.message, true)
+    } finally {
+      busy.value = false
+    }
+    return
+  }
   try {
     const [n] = await Promise.all([listNotes(year.value), loadRoster()])
     notes.value = n

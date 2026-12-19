@@ -343,7 +343,7 @@
 
         <!-- 개인별 출결특기사항 (관리자 전용, Vue 화면 · 출석부 본문 대신 보임) -->
         <main v-if="activeView === 'notes'" class="content-area no-print" role="main" style="padding: 16px;">
-          <RollbookStudentNotesPanel />
+          <RollbookStudentNotesPanel :readonly="!auth.isAdmin" :secret-token="getRollbookSecretToken()" />
         </main>
 
 
@@ -779,6 +779,7 @@ import { schoolName, fetchSchoolName } from '../utils/schoolConfig'
 import { BookOpen, ChevronRight, ChevronDown, Menu, Home, LogOut, User } from 'lucide-vue-next'
 import App from '../rollbook/app.js'
 import RollbookStudentNotesPanel from '../components/admin/RollbookStudentNotesPanel.vue'
+import { getRollbookSecretToken } from '../rollbook/api.js'
 import '../rollbook/rollbook.css'
 
 const router = useRouter()
@@ -809,8 +810,8 @@ const rollbookMenus = [
   { key: 'today', id: 'navTodayBtn', label: '오늘의 출결 현황', sub: '실시간', icon: '📢', desc: '전체 학급 실시간 출결 집계 및 조회' },
 ]
 
-// 개인별 출결특기사항: 관리 계정 전용 (서버 rollbook_staff_note_* 가 관리 계정만 허용) → 관리자에게만 메뉴 표시
-const notesMenu = { key: 'notes', id: 'navNotesBtn', label: '개인별 출결특기사항', sub: '관리자', icon: '📝', desc: '학적변동·특수·순회·위탁·파스·현체·정기출결 등 학생별 기간 특기사항 (출석부 표시·체험학습·유급 계산에 반영)' }
+// 개인별 출결특기사항: 모두 볼 수 있음 (교사는 보기 전용 · 쓰기는 서버 rollbook_staff_note_* 가 관리 계정만 허용)
+const notesMenu = { key: 'notes', id: 'navNotesBtn', label: '개인별 출결특기사항', sub: '', icon: '📝', desc: '학적변동·특수·순회·위탁·파스·현체·정기출결 등 학생별 기간 특기사항 (출석부 표시·체험학습·유급 계산에 반영)' }
 const serviceMenus = [
   { key: 'lunch', id: 'navLunchBtn', label: '급식 캘린더', sub: '', icon: '🍱', desc: '월간 급식 식단표 및 영양 정보' },
   { key: 'finder', id: 'navFinderBtn', label: '학생 검색', sub: '', icon: '🔍', desc: '학생 선택과목 반 및 시간표 빠른 검색' },
@@ -822,7 +823,7 @@ const statsMenus = [
   { key: 'audit', id: 'navAuditBtn', label: '출결기록 점검사항', sub: '점검사항', highlight: false, icon: '🔎', desc: '사유 누락·미입력·세부 구분 의심·전교시 지각/조퇴/결과 등 확인이 필요한 출결 기록 점검' },
 ]
 
-const visibleServiceMenus = computed(() => (auth.isAdmin ? [notesMenu, ...serviceMenus] : serviceMenus))
+const visibleServiceMenus = [notesMenu, ...serviceMenus]
 const allMenus = [...rollbookMenus, notesMenu, ...serviceMenus, ...statsMenus]
 
 const currentViewInfo = computed(() => {

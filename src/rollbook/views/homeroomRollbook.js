@@ -67,7 +67,7 @@ export const HomeroomRollbookView = {
       <th rowspan="2" class="col-seq">No</th>
       <th rowspan="2" class="col-num">번호</th>
       <th rowspan="2" class="col-id">학번</th>
-      <th rowspan="2" class="col-name">성명</th>
+      <th rowspan="2" class="col-name">이름</th>
       <th rowspan="2" class="col-remark">비고</th>
     `;
 
@@ -88,8 +88,6 @@ export const HomeroomRollbookView = {
     });
 
     daySpecs.forEach((spec, dIdx) => {
-      const isLastDay = (dIdx === daySpecs.length - 1);
-      const dayEndClass = isLastDay ? 'col-day-end' : '';
       const holidayLabel = (holidaysMap?.nonSchoolHolidays && holidaysMap.nonSchoolHolidays[spec.dateStr])
         ? String(holidaysMap.nonSchoolHolidays[spec.dateStr]).trim()
         : '';
@@ -118,7 +116,7 @@ export const HomeroomRollbookView = {
         : '';
 
       headerTopRow += `
-        <th colspan="${spec.periods.length + 1}" class="col-day-header ${dayEndClass}">
+        <th colspan="${spec.periods.length + 1}" class="col-day-header col-day-end">
           ${spec.label} (${spec.day})${eventBadgeHtml}
         </th>
       `;
@@ -345,8 +343,12 @@ export const HomeroomRollbookView = {
     }).join('');
 
     // Daily summary tfoot rows
+    // 공휴일·휴업일(학교 안 가는 날)은 출석 인원·결석 등 집계를 비워 둠
     const presenceRowHtml = daySpecs.map((spec, dIdx) => {
       const dateStr = days[dIdx].dateStr;
+      if (RollbookModel.isNonSchoolHoliday(holidaysMap, dateStr)) {
+        return `<td colspan="${spec.periods.length + 1}" class="col-day-end stat-presence-cell" data-date="${dateStr}"></td>`;
+      }
       const dayEnrolled = activeStudents.filter(st => RollbookModel.isStudentEnrolledOnDate(st, dateStr));
       const stats = this._calcDailyStats(dayEnrolled, spec.day, dateStr, overridesMap, showSpecialStudents, registryMap, holidaysMap);
       return `<td colspan="${spec.periods.length + 1}" class="col-day-end stat-presence-cell" data-date="${dateStr}">
@@ -356,6 +358,9 @@ export const HomeroomRollbookView = {
 
     const absenceRowHtml = daySpecs.map((spec, dIdx) => {
       const dateStr = days[dIdx].dateStr;
+      if (RollbookModel.isNonSchoolHoliday(holidaysMap, dateStr)) {
+        return `<td colspan="${spec.periods.length + 1}" class="col-day-end stat-absence-cell" data-date="${dateStr}"></td>`;
+      }
       const dayEnrolled = activeStudents.filter(st => RollbookModel.isStudentEnrolledOnDate(st, dateStr));
       const stats = this._calcDailyStats(dayEnrolled, spec.day, dateStr, overridesMap, showSpecialStudents, registryMap, holidaysMap);
       const text = `결석 ${stats.absence} · 지각 ${stats.late} · 조퇴 ${stats.earlyLeave} · 결과 ${stats.classSkipped}`;

@@ -3,7 +3,7 @@ import { decryptText } from '../utils/cryptoUtils.js';
 import { fetchSchoolEventRows, schoolEventsToCsv } from '../api/scheduleApi.js';
 import { fetchRollbookAttendanceCsv } from '../api/rollbookRosterApi.js';
 
-function getRollbookSecretToken() {
+export function getRollbookSecretToken() {
   try {
     const ticketStr = sessionStorage.getItem('pcm_guest_ticket');
     if (ticketStr) {
