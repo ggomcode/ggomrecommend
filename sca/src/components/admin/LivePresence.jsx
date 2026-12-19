@@ -15,6 +15,8 @@ import KioskDutySign from '../../kiosk/KioskDutySign';
 // ────────────────────────────────────────────────────────────────
 
 const DEFAULT_SIZE = 72;
+// 공간 배치 편집(FloorPlanEditor)의 좌석 번호 글꼴과 같게
+const SEAT_FONT = '-apple-system, BlinkMacSystemFont, "SF Pro Text", Inter';
 const isSeat = (s) => !s.type || s.type === 'seat';
 const hm = (iso) => (iso ? format(new Date(iso), 'HH:mm') : '');
 const nowHM = () => format(new Date(), 'HH:mm');
@@ -145,15 +147,17 @@ function StaffSeatMap({ items, visitBySeat, onSeat }) {
                         ? { background: '#fff', color: '#AEAEB2', borderColor: '#E5E5EA' }
                         : v ? { background: color, color: '#fff', borderColor: color }
                             : { background: mixColor(color, 'white', 0.82), color: mixColor(color, 'black', 0.35), borderColor: mixColor(color, 'white', 0.5) };
+                    // 좌석번호·'사용불가' 글자: 공간 배치 편집과 같은 폰트·크기(12)·굵기(900)·위치(왼쪽 위 6px)
+                    const seatText = { fontFamily: SEAT_FONT, fontWeight: 900, fontSize: Math.max(7, 12 * scale), lineHeight: 1 };
                     return (
                         <button key={s.id} type="button" onClick={() => onSeat(s, v)}
-                            style={{ ...base, ...style, borderWidth: Math.max(1, 2 * scale), borderRadius: 8 * scale, fontSize: Math.max(8, 12 * scale) }}
+                            style={{ ...base, ...style, borderWidth: Math.max(1, 2 * scale), borderRadius: 8 * scale, fontSize: Math.max(8, 12 * scale), paddingTop: 14 * scale }}
                             className="relative overflow-hidden border-solid font-black flex flex-col items-center justify-center leading-tight hover:ring-2 hover:ring-ios-indigo/40">
-                            <span className="opacity-80">{seatLabel(s)}</span>
+                            <span className="absolute whitespace-nowrap" style={{ ...seatText, left: 6 * scale, top: 6 * scale }}>{seatLabel(s)}</span>
                             {/* 사용 중: 학번 / 이름 줄을 나눠 표시 */}
                             {v && v.student?.username && <span className="truncate max-w-full px-0.5 tabular-nums" style={{ fontSize: Math.max(7, 11 * scale) }}>{v.student.username}</span>}
                             {v && <span className="truncate max-w-full px-0.5" style={{ fontSize: Math.max(8, 13 * scale) }}>{v.student?.full_name || '?'}</span>}
-                            {s.is_disabled && <span className="font-bold" style={{ fontSize: Math.max(7, 10 * scale) }}>(사용불가)</span>}
+                            {s.is_disabled && <span style={seatText}>사용불가</span>}
                         </button>
                     );
                 })}

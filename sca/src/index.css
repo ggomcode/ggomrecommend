@@ -57,7 +57,7 @@
 }
 
 body {
-  @apply bg-[#f2f2f7] text-[#1c1c1e] min-h-[100dvh] selection:bg-orange-500/10;
+  @apply bg-[#f2f2f7] text-[#1c1c1e] min-h-dvh selection:bg-orange-500/10;
   font-family:
     -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display",
     "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
@@ -78,11 +78,11 @@ body {
 
 /* Glassmorphism Materials */
 .glass-material {
-  @apply backdrop-blur-2xl saturate-[180%] bg-white/80 border border-white/40;
+  @apply backdrop-blur-2xl saturate-180 bg-white/80 border border-white/40;
 }
 
 .glass-header {
-  @apply sticky top-0 z-[100] backdrop-blur-3xl saturate-[180%] bg-white/70
+  @apply sticky top-0 z-100 backdrop-blur-3xl saturate-180 bg-white/70
     border-b border-gray-200/30;
 }
 

@@ -1590,32 +1590,67 @@ const FloorPlanEditor = () => {
   //  · 구조물은 예전처럼 가까운(30px 이내) 줄·칸에만 맞춤
   const alignPositions = () => {
     saveToHistory();
+    // 여러 개를 선택한 채면 좌표가 선택 묶음 기준(상대값)이라 계산이 틀어짐 → 선택을 풀어 실제 좌표로
+    fabricRef.current.discardActiveObject();
     const objects = fabricRef.current.getObjects();
     const THRESHOLD = 30; // Pixel threshold to consider aligned
 
     const isSeat = (o) => o.data && o.data.type !== 'structure';
-    const cleanSeats = objects.filter(o => isSeat(o) && !o.data?.isDirty);
-    const dirtySeats = objects.filter(o => isSeat(o) && o.data?.isDirty);
-    if (cleanSeats.length > 0) {
-      const pitchX = seatPitch(cleanSeats, 'x');
-      const pitchY = seatPitch(cleanSeats, 'y');
-      const xs = cleanSeats.map(o => Math.round(o.left));
-      const ys = cleanSeats.map(o => Math.round(o.top));
-      const snap = (v, anchors, pitch) => {
-        let best = v, dist = Infinity;
-        anchors.forEach(a => [a - pitch, a, a + pitch].forEach(c => {
-          const d = Math.abs(v - c);
-          if (d < dist) { dist = d; best = c; }
+    // 두 좌석이 겹치는지 (1px 여유)
+    const overlaps = (a, b) => Math.abs(a.x - b.x) < SEAT_SIZE - 1 && Math.abs(a.y - b.y) < SEAT_SIZE - 1;
+
+    // 기준 좌석: 옮기지 않은 좌석. 단, 저장된 배치에서 이미 다른 좌석과 겹친 좌석은 다시 놓을 대상으로 돌림
+    const cleanSeats = [];
+    const dirtySeats = [];
+    objects.filter(isSeat).forEach(o => {
+      const p = { x: o.left, y: o.top };
+      if (o.data?.isDirty || cleanSeats.some(c => overlaps(p, { x: c.left, y: c.top }))) dirtySeats.push(o);
+      else cleanSeats.push(o);
+    });
+
+    if (cleanSeats.length > 0 && dirtySeats.length > 0) {
+      // 배운 칸 간격이 책상보다 좁거나(겹침) 너무 넓으면(벌어진 간격·통로) 버리고 기본 간격(책상 + 8px)을 씀
+      const sane = (p) => (p >= SEAT_SIZE && p <= SEAT_SIZE * 1.25 ? p : SEAT_STEP);
+      const pitchX = sane(seatPitch(cleanSeats, 'x'));
+      const pitchY = sane(seatPitch(cleanSeats, 'y'));
+      const placed = cleanSeats.map(o => ({ x: o.left, y: o.top }));
+      const xs = new Set(placed.map(p => Math.round(p.x)));
+      const ys = new Set(placed.map(p => Math.round(p.y)));
+
+      // v 근처의 줄·칸 후보: 기준 줄·칸과 그 바로 옆 칸(배운 간격·기본 간격) 중 window 안에 있는 것.
+      // 하나도 없으면 v 그대로(맞추지 않음: 일부러 띄운 통로는 유지)
+      const around = (v, anchors, pitch, window) => {
+        const out = new Set();
+        anchors.forEach(a => [a, a - pitch, a + pitch, a - SEAT_STEP, a + SEAT_STEP].forEach(c => {
+          if (Math.abs(v - c) <= window) out.add(c);
         }));
-        return dist <= pitch ? best : v;
+        return out.size ? [...out] : [v];
       };
-      dirtySeats.forEach(obj => {
-        const nx = snap(obj.left, xs, pitchX);
-        const ny = snap(obj.top, ys, pitchY);
-        obj.set({ left: nx, top: ny });
-        obj.setCoords();
-        xs.push(nx); ys.push(ny);   // 정렬된 좌석도 다음 좌석의 기준이 됨 (여러 개를 이어 놓을 때)
-      });
+      const spotsFor = (obj, k) => {
+        const cands = [];
+        around(obj.left, xs, pitchX, pitchX * k).forEach(cx => around(obj.top, ys, pitchY, pitchY * k).forEach(cy => {
+          cands.push({ x: cx, y: cy, d: Math.hypot(obj.left - cx, obj.top - cy) });
+        }));
+        return cands.sort((a, b) => a.d - b.d);
+      };
+      const distToPlaced = (o) => Math.min(...placed.map(p => Math.hypot(o.left - p.x, o.top - p.y)));
+
+      // 기존 좌석에 가까운 것부터 차례로 놓음 (이어 놓은 좌석이 다음 좌석의 기준이 됨)
+      const todo = [...dirtySeats];
+      while (todo.length) {
+        todo.sort((a, b) => distToPlaced(a) - distToPlaced(b));
+        const obj = todo.shift();
+        const free = (c) => !placed.some(p => overlaps(c, p));
+        // 반 칸 남짓 안의 줄·칸에 맞추고, 거기가 모두 겹치면 범위를 넓혀 가장 가까운 빈자리
+        const spot = spotsFor(obj, 0.6).find(free) || spotsFor(obj, 1.6).find(free);
+        if (spot) {
+          obj.set({ left: spot.x, top: spot.y });
+          obj.setCoords();
+        }
+        const p = { x: obj.left, y: obj.top };
+        placed.push(p);
+        xs.add(Math.round(p.x)); ys.add(Math.round(p.y));
+      }
     }
 
     const dirtyObjs = objects.filter(o => o.data?.isDirty && !(isSeat(o) && cleanSeats.length > 0));
@@ -1695,7 +1730,7 @@ const FloorPlanEditor = () => {
             ))}
           </div>
 
-          <div className="h-6 w-[1px] bg-gray-200 mx-2" />
+          <div className="h-6 w-px bg-gray-200 mx-2" />
 
           {/* Action Tools */}
           <div className="flex items-center gap-1.5">
@@ -1736,7 +1771,7 @@ const FloorPlanEditor = () => {
             <Grid className="w-4 h-4 group-hover:scale-110 transition-transform" />
           </button>
           
-          <div className="h-6 w-[1px] bg-gray-200 mx-2" />
+          <div className="h-6 w-px bg-gray-200 mx-2" />
           
           <button 
             onClick={saveLayout} 
@@ -1775,7 +1810,7 @@ const FloorPlanEditor = () => {
         )}
         {edges.right && (
           <button onClick={() => expandArea('right')} title="오른쪽으로 공간 넓히기 (책상 5개 정도)"
-            className={`absolute top-1/2 -translate-y-1/2 z-30 flex flex-col items-center gap-1 px-2 py-3 rounded-2xl bg-ios-indigo text-white shadow-xl hover:bg-ios-indigo/90 ios-tap ${selectedSeat ? 'right-[19rem]' : 'right-3'}`}>
+            className={`absolute top-1/2 -translate-y-1/2 z-30 flex flex-col items-center gap-1 px-2 py-3 rounded-2xl bg-ios-indigo text-white shadow-xl hover:bg-ios-indigo/90 ios-tap ${selectedSeat ? 'right-76' : 'right-3'}`}>
             <ChevronRight className="w-5 h-5" /><span className="text-[10px] font-black [writing-mode:vertical-rl]">넓히기</span>
           </button>
         )}
@@ -1842,7 +1877,7 @@ const FloorPlanEditor = () => {
                       type="text"
                       value={displayNumber}
                       onChange={(e) => setDisplayNumber(e.target.value)}
-                      className="w-full bg-white/80 border border-white/60 rounded-[8px] p-2.5 text-xs font-black text-[#1C1C1E] focus:ring-1 focus:ring-ios-indigo"
+                      className="w-full bg-white/80 border border-white/60 rounded-sm p-2.5 text-xs font-black text-[#1C1C1E] focus:ring-1 focus:ring-ios-indigo"
                       placeholder="예: A-01"
                     />
                   </div>
@@ -1851,7 +1886,7 @@ const FloorPlanEditor = () => {
                     <select 
                       value={zoneName}
                       onChange={(e) => setZoneName(e.target.value)}
-                      className="w-full bg-white/80 border border-white/60 rounded-[8px] p-2.5 text-xs font-black text-[#1C1C1E] focus:ring-1 focus:ring-ios-indigo appearance-none"
+                      className="w-full bg-white/80 border border-white/60 rounded-sm p-2.5 text-xs font-black text-[#1C1C1E] focus:ring-1 focus:ring-ios-indigo appearance-none"
                     >
                       <option value="A">Zone A</option>
                       <option value="B">Zone B</option>
@@ -1869,13 +1904,13 @@ const FloorPlanEditor = () => {
                       type="color" 
                       value={zoneColor}
                       onChange={(e) => setZoneColor(e.target.value)}
-                      className="w-10 h-10 bg-transparent border-0 rounded-[8px] cursor-pointer overflow-hidden p-0 shadow-xs"
+                      className="w-10 h-10 bg-transparent border-0 rounded-sm cursor-pointer overflow-hidden p-0 shadow-xs"
                     />
                     <input 
                       type="text" 
                       value={zoneColor.toUpperCase()}
                       onChange={(e) => setZoneColor(e.target.value)}
-                      className="flex-1 bg-white/80 border border-white/60 rounded-[8px] p-2.5 text-[10px] font-black text-[#1C1C1E]"
+                      className="flex-1 bg-white/80 border border-white/60 rounded-sm p-2.5 text-[10px] font-black text-[#1C1C1E]"
                     />
                   </div>
                 </div>
@@ -1892,7 +1927,7 @@ const FloorPlanEditor = () => {
                         checked={seatDisabled}
                         onChange={(e) => setSeatDisabled(e.target.checked)}
                       />
-                      <span className="w-9 h-5 bg-gray-200 rounded-full peer-checked:bg-ios-rose transition-colors after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:after:translate-x-4" />
+                      <span className="w-9 h-5 bg-gray-200 rounded-full peer-checked:bg-ios-rose transition-colors after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:after:translate-x-4" />
                     </span>
                   </label>
                   {seatDisabled && (
@@ -1901,7 +1936,7 @@ const FloorPlanEditor = () => {
                       value={disabledReason}
                       onChange={(e) => setDisabledReason(e.target.value)}
                       placeholder="사유 (선택, 예: 의자 파손)"
-                      className="w-full bg-white/90 border border-ios-rose/20 rounded-[8px] p-2 text-[11px] font-bold text-[#1C1C1E] focus:ring-1 focus:ring-ios-rose"
+                      className="w-full bg-white/90 border border-ios-rose/20 rounded-sm p-2 text-[11px] font-bold text-[#1C1C1E] focus:ring-1 focus:ring-ios-rose"
                     />
                   )}
                   <p className="text-[10px] font-bold text-ios-gray leading-snug">
@@ -1935,13 +1970,13 @@ const FloorPlanEditor = () => {
                         type="color" 
                         value={bgColor}
                         onChange={(e) => setBgColor(e.target.value)}
-                        className="w-10 h-10 bg-transparent border-0 rounded-[8px] cursor-pointer"
+                        className="w-10 h-10 bg-transparent border-0 rounded-sm cursor-pointer"
                       />
                       <input 
                         type="text" 
                         value={bgColor.toUpperCase()}
                         onChange={(e) => setBgColor(e.target.value)}
-                        className="flex-1 bg-white/80 border border-white/60 rounded-[8px] p-2.5 text-[10px] font-black"
+                        className="flex-1 bg-white/80 border border-white/60 rounded-sm p-2.5 text-[10px] font-black"
                       />
                     </div>
                   </div>
@@ -1953,13 +1988,13 @@ const FloorPlanEditor = () => {
                         type="color" 
                         value={strokeColor}
                         onChange={(e) => setStrokeColor(e.target.value)}
-                        className="w-10 h-10 bg-transparent border-0 rounded-[8px] cursor-pointer"
+                        className="w-10 h-10 bg-transparent border-0 rounded-sm cursor-pointer"
                       />
                       <input 
                         type="text" 
                         value={strokeColor.toUpperCase()}
                         onChange={(e) => setStrokeColor(e.target.value)}
-                        className="flex-1 bg-white/80 border border-white/60 rounded-[8px] p-2.5 text-[10px] font-black"
+                        className="flex-1 bg-white/80 border border-white/60 rounded-sm p-2.5 text-[10px] font-black"
                       />
                     </div>
                   </div>
@@ -1971,13 +2006,13 @@ const FloorPlanEditor = () => {
                         type="color" 
                         value={textColor}
                         onChange={(e) => setTextColor(e.target.value)}
-                        className="w-10 h-10 bg-transparent border-0 rounded-[8px] cursor-pointer"
+                        className="w-10 h-10 bg-transparent border-0 rounded-sm cursor-pointer"
                       />
                       <input 
                         type="text" 
                         value={textColor.toUpperCase()}
                         onChange={(e) => setTextColor(e.target.value)}
-                        className="flex-1 bg-white/80 border border-white/60 rounded-[8px] p-2.5 text-[10px] font-black"
+                        className="flex-1 bg-white/80 border border-white/60 rounded-sm p-2.5 text-[10px] font-black"
                       />
                     </div>
                   </div>
