@@ -1170,15 +1170,25 @@ export const importStudentRosterExcel = async (file, opts = {}) => {
       status: 'approved'
     })))
 
-    // 이름이 바뀐 학번은 다른 학생이므로 이전 학생의 내신 등급을 비운다.
-    // (한 번에 보내면 성적 칸이 없는 줄도 비워지므로 따로 보낸다)
-    const keepRows = enrolledRows.filter(r => !changedSet.has(r.student_code))
+    // 같은 학생: 파일에서 비어 있는 전화번호·학부모 칸은 기존 값을 그대로 둔다
+    //   (전체 학생목록 다운로드 파일은 전화번호가 해시라 빈칸으로 나오므로, 그대로 다시 올려도 로그인 정보가 지워지지 않게)
+    const KEEP_IF_BLANK = ['student_phone_hash', 'parent_name_hash', 'parent_phone_hash']
+    const keepRows = enrolledRows
+      .filter(r => !changedSet.has(r.student_code))
+      .map(r => Object.fromEntries(Object.entries(r).filter(([k, v]) => !(KEEP_IF_BLANK.includes(k) && !v))))
+    // 이름이 바뀐 학번은 다른 학생이므로 이전 학생의 내신 등급과 연락처 해시를 비운다(파일 값으로)
     const resetRows = enrolledRows
       .filter(r => changedSet.has(r.student_code))
       .map(r => ({ ...r, ...Object.fromEntries(GPA_COLUMNS.map(c => [c, null])) }))
 
-    for (const rows of [keepRows, resetRows]) {
-      if (!rows.length) continue
+    // 한 번에 보내면 어떤 줄에만 있는 칸이 다른 줄에서는 비워지므로, 칸 구성이 같은 줄끼리 묶어 보낸다
+    const groups = new Map()
+    for (const r of [...keepRows, ...resetRows]) {
+      const sig = Object.keys(r).sort().join(',')
+      if (!groups.has(sig)) groups.set(sig, [])
+      groups.get(sig).push(r)
+    }
+    for (const rows of groups.values()) {
       const { error } = await supabase.from('enrolled_students').upsert(rows, { onConflict: 'student_code' })
       if (error) {
         console.error('importStudentRosterExcel upsert error:', error)
@@ -1190,27 +1200,21 @@ export const importStudentRosterExcel = async (file, opts = {}) => {
   return { success: true, count: list.length, rows: list, gradesCleared: changed.length }
 }
 
-export const downloadStudentRosterTemplate = async () => {
-  const headers = ['순번', '학년', '반', '번호', '이름', '성별', '비고', '학생 전화', '학부모', '학부모전화']
-  const sample1 = [1, 3, 1, 1, '고윤', '여', '', '01056976855', '', '01075925855']
-  const sample2 = [2, 3, 1, 2, '김가온', '남', '', '01062730484', '서유희', '01086970213']
+// 명렬표 업로드 양식 (양식 다운로드·전체 학생목록 다운로드 공용)
+const ROSTER_HEADERS = ['순번', '학년', '반', '번호', '이름', '성별', '비고', '학생 전화', '학부모', '학부모전화']
+const ROSTER_COL_WIDTHS = [
+  { wch: 6 }, { wch: 6 }, { wch: 6 }, { wch: 6 }, { wch: 10 }, { wch: 6 }, { wch: 10 }, { wch: 15 }, { wch: 10 }, { wch: 15 }
+]
 
-  const wsData = [headers, sample1, sample2]
+export const downloadStudentRosterTemplate = async () => {
+  // 예시 줄은 가짜 값 (실제 학생 정보를 넣지 말 것)
+  const sample1 = [1, 3, 1, 1, '홍길동', '남', '', '01000000001', '홍부모', '01000000002']
+  const sample2 = [2, 3, 1, 2, '김예시', '여', '', '01000000003', '', '01000000004']
+
+  const wsData = [ROSTER_HEADERS, sample1, sample2]
   const ws = XLSX.utils.aoa_to_sheet(wsData)
 
-  ws['!cols'] = [
-    { wch: 6 },  // 순번
-    { wch: 6 },  // 학년
-    { wch: 6 },  // 반
-    { wch: 6 },  // 번호
-    { wch: 10 }, // 이름
-    { wch: 6 },  // 성별
-    { wch: 10 }, // 비고
-    { wch: 15 }, // 학생 전화
-    { wch: 10 }, // 학부모
-    { wch: 15 }  // 학부모전화
-  ]
-
+  ws['!cols'] = ROSTER_COL_WIDTHS
   const wb = XLSX.utils.book_new()
   XLSX.utils.book_append_sheet(wb, ws, '재학생명단')
   XLSX.writeFile(wb, '재학생_명단_업로드_양식.xlsx')
@@ -1455,22 +1459,44 @@ export const downloadGraduatedTemplate = async () => {
 export const downloadStudentTemplate = downloadEnrolledTemplate
 export const exportStudents = async () => {
   if (!supabase) return { data: new Uint8Array() }
-  const { data } = await supabase.from('enrolled_students').select('*')
-  const rows = await Promise.all((data || []).map(async (s, i) => ({
-    순번: i + 1,
-    구분: s.is_enrolled ? '재학생' : '졸업생',
-    학생코드: s.student_code,
-    학년: s.grade || '',
-    반: s.class_no || '',
-    번호: s.seq_no || s.student_no || '',
-    이름: await decryptText(s.name),
-    졸업연도: s.grad_year || '',
-    가입상태: s.status === 'approved' ? '승인' : (s.status === 'pending' ? '대기' : '반려')
-  })))
+  const { data, error } = await supabase
+    .from('enrolled_students')
+    .select('student_code, is_enrolled, grade, class_no, student_no, seq_no, name, gender, remarks, grad_year, status')
+  if (error) throw error
+  const all = data || []
+  const num = (v) => (v == null || v === '' ? 9999 : Number(v))
 
-  const ws = XLSX.utils.json_to_sheet(rows)
+  // 1) 재학생: 명렬표 업로드 양식과 같은 칸 (그대로 고쳐서 다시 올릴 수 있음)
+  //    전화번호·학부모 이름은 DB에 해시로만 있어 되살릴 수 없으므로 빈칸
+  const enrolled = all
+    .filter(s => s.is_enrolled !== false && s.grade)
+    .sort((a, b) => num(a.grade) - num(b.grade) || num(a.class_no) - num(b.class_no) ||
+      num(a.student_no ?? a.seq_no) - num(b.student_no ?? b.seq_no))
+  const rosterRows = [ROSTER_HEADERS]
+  for (const [i, s] of enrolled.entries()) {
+    rosterRows.push([
+      i + 1, s.grade, s.class_no, s.student_no ?? s.seq_no ?? '',
+      await decryptText(s.name), s.gender || '', s.remarks || '', '', '', ''
+    ])
+  }
+  const wsRoster = XLSX.utils.aoa_to_sheet(rosterRows)
+  wsRoster['!cols'] = ROSTER_COL_WIDTHS
+
+  // 2) 졸업생: 명렬표 양식에 맞는 칸이 없어 따로
+  const graduates = all
+    .filter(s => !(s.is_enrolled !== false && s.grade))
+    .sort((a, b) => String(a.student_code).localeCompare(String(b.student_code)))
+  const gradRows = [['순번', '학생코드', '이름', '졸업연도', '가입상태']]
+  for (const [i, s] of graduates.entries()) {
+    gradRows.push([
+      i + 1, s.student_code, await decryptText(s.name), s.grad_year || '',
+      s.status === 'approved' ? '승인' : (s.status === 'pending' ? '대기' : '반려')
+    ])
+  }
+
   const wb = XLSX.utils.book_new()
-  XLSX.utils.book_append_sheet(wb, ws, '전체학생명단')
+  XLSX.utils.book_append_sheet(wb, wsRoster, '재학생명단')
+  if (graduates.length) XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(gradRows), '졸업생')
   return { data: XLSX.write(wb, { bookType: 'xlsx', type: 'array' }) }
 }
 export const importStudents = () => { }
