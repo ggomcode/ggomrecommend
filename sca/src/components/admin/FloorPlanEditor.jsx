@@ -39,7 +39,8 @@ if (!fabric.Group.prototype.__seatDisabledX) {
 // items: [{ cx, cy }] 좌석 가운데 좌표 → 같은 순서로 정렬된 가운데 좌표
 const ALIGN_LINK = 120;   // 가운데끼리 가로·세로 모두 이보다 가까우면 같은 묶음(블록)
 const ALIGN_MERGE = 54;   // 줄 사이가 이보다 좁으면 다른 줄이 아니라 비뚤어진 것 → 좌석이 많은 줄로 합침
-const ALIGN_TIGHT = 120;  // 줄 사이가 이보다 좁으면 기본 간격으로, 넓으면 일부러 띄운 통로로 보고 유지
+const ALIGN_TIGHT = 100;  // 줄 사이가 이보다 좁으면 기본 간격으로, 넓으면 일부러 띄운 통로로 보고 유지
+const ALIGN_AISLE = 20;   // 통로 폭끼리 이만큼 안쪽으로 비슷하면 같은 폭으로 맞춤 (118·120·122 → 120)
 function computeSeatAlignment(items, size = 72, step = 80) {
   const n = items.length;
   const median = (arr) => {
@@ -62,7 +63,7 @@ function computeSeatAlignment(items, size = 72, step = 80) {
   // 2) 묶음마다 줄(세로 위치)·칸(가로 위치)을 찾아 맞춤
   const target = items.map(p => ({ cx: p.cx, cy: p.cy }));
   const gridOf = new Array(n);
-  const lineUp = (idx, key) => {
+  const findLines = (idx, key) => {
     const sorted = [...idx].sort((a, b) => items[a][key] - items[b][key]);
     let lines = [];
     sorted.forEach(i => {
@@ -84,18 +85,45 @@ function computeSeatAlignment(items, size = 72, step = 80) {
       const keep = B.members.length > A.members.length ? B : A;
       lines.splice(k - 1, 2, { members: [...A.members, ...B.members], pos: keep.pos });
     }
-    // 좌석이 가장 많은 줄은 제자리, 나머지는 간격을 맞춰 차례로 (통로 간격은 그대로)
+    return lines;
+  };
+  // 통로 폭 정리: 모든 묶음에서 통로(넓은 간격)를 모아 비슷한 폭끼리 한 값(가운데값)으로
+  const aisleMap = (gaps) => {
+    const s = [...gaps].sort((a, b) => a - b);
+    const clusters = [];
+    s.forEach(g => {
+      const last = clusters[clusters.length - 1];
+      if (last && g - median(last) <= ALIGN_AISLE) last.push(g); else clusters.push([g]);
+    });
+    return (g) => {
+      const c = clusters.find(c => g >= c[0] && g <= c[c.length - 1]);
+      return c ? Math.round(median(c)) : g;
+    };
+  };
+  const lineSets = [...groups.values()].sort((a, b) => b.length - a.length)
+    .map(idx => ({ idx, cy: findLines(idx, 'cy'), cx: findLines(idx, 'cx') }));
+  const aisle = {};
+  ['cy', 'cx'].forEach(key => {
+    const gaps = [];
+    lineSets.forEach(ls => ls[key].forEach((l, a) => {
+      if (a > 0 && l.pos - ls[key][a - 1].pos >= ALIGN_TIGHT) gaps.push(l.pos - ls[key][a - 1].pos);
+    }));
+    aisle[key] = aisleMap(gaps);
+  });
+  const lineUp = (lines, key) => {
+    const fixGap = (g) => (g < ALIGN_TIGHT ? step : aisle[key](g));
+    // 좌석이 가장 많은 줄은 제자리, 나머지는 간격을 맞춰 차례로
     let anchor = 0;
     lines.forEach((l, a) => { if (l.members.length > lines[anchor].members.length) anchor = a; });
     const pos = lines.map(l => l.pos);
     const next = [...pos];
     for (let a = anchor + 1; a < lines.length; a++) {
       const g = pos[a] - pos[a - 1];
-      next[a] = next[a - 1] + (g < ALIGN_TIGHT ? step : g);
+      next[a] = next[a - 1] + fixGap(g);
     }
     for (let a = anchor - 1; a >= 0; a--) {
       const g = pos[a + 1] - pos[a];
-      next[a] = next[a + 1] - (g < ALIGN_TIGHT ? step : g);
+      next[a] = next[a + 1] - fixGap(g);
     }
     lines.forEach((l, a) => l.members.forEach(m => { target[m][key] = Math.round(next[a]); }));
     return next.map(Math.round);
@@ -117,9 +145,9 @@ function computeSeatAlignment(items, size = 72, step = 80) {
     fixed[key].push(...moved);
     return moved;
   };
-  [...groups.values()].sort((a, b) => b.length - a.length).forEach(idx => {
-    const ys = snapGroup(idx, 'cy', lineUp(idx, 'cy'));
-    const xs = snapGroup(idx, 'cx', lineUp(idx, 'cx'));
+  lineSets.forEach(({ idx, cy, cx }) => {
+    const ys = snapGroup(idx, 'cy', lineUp(cy, 'cy'));
+    const xs = snapGroup(idx, 'cx', lineUp(cx, 'cx'));
     idx.forEach(i => { gridOf[i] = { xs, ys }; });
   });
 
