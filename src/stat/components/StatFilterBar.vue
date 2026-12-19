@@ -7,7 +7,7 @@
         <div v-if="!hide.includes('class')" class="relative">
           <select 
             v-model="selectedClass" 
-            class="stat-filter-select w-28 sm:w-32 appearance-none bg-slate-50 border border-slate-200 rounded-lg text-xs font-semibold text-slate-700 pl-2.5 pr-6 py-1.5 hover:bg-slate-100 hover:border-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-colors cursor-pointer truncate shadow-2xs"
+            class="stat-filter-select appearance-none bg-slate-50 border border-slate-200 rounded-lg text-xs font-semibold text-slate-700 pl-2.5 pr-6 py-1.5 hover:bg-slate-100 hover:border-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-colors cursor-pointer shadow-2xs"
             title="학급 선택"
           >
             <option value="ALL">재학생+졸업생</option>
@@ -24,7 +24,7 @@
         <div class="relative">
           <select 
             v-model="selectedField" 
-            class="stat-filter-select w-24 sm:w-28 appearance-none bg-slate-50 border border-slate-200 rounded-lg text-xs font-semibold text-slate-700 pl-2.5 pr-6 py-1.5 hover:bg-slate-100 hover:border-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-colors cursor-pointer truncate shadow-2xs"
+            class="stat-filter-select appearance-none bg-slate-50 border border-slate-200 rounded-lg text-xs font-semibold text-slate-700 pl-2.5 pr-6 py-1.5 hover:bg-slate-100 hover:border-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-colors cursor-pointer shadow-2xs"
             title="계열 선택"
           >
             <option value="ALL">전체 계열</option>
@@ -41,7 +41,7 @@
         <div v-if="!hide.includes('type')" class="relative">
           <select 
             v-model="selectedType" 
-            class="stat-filter-select w-24 sm:w-28 appearance-none bg-slate-50 border border-slate-200 rounded-lg text-xs font-semibold text-slate-700 pl-2.5 pr-6 py-1.5 hover:bg-slate-100 hover:border-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-colors cursor-pointer truncate shadow-2xs"
+            class="stat-filter-select appearance-none bg-slate-50 border border-slate-200 rounded-lg text-xs font-semibold text-slate-700 pl-2.5 pr-6 py-1.5 hover:bg-slate-100 hover:border-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-colors cursor-pointer shadow-2xs"
             title="전형유형 선택"
           >
             <option value="ALL">전체 전형</option>
@@ -59,7 +59,7 @@
         <div class="relative">
           <select 
             v-model="selectedMajorType" 
-            class="stat-filter-select w-36 sm:w-44 appearance-none bg-slate-50 border border-slate-200 rounded-lg text-xs font-semibold text-slate-700 pl-2.5 pr-6 py-1.5 hover:bg-slate-100 hover:border-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-colors cursor-pointer truncate shadow-2xs"
+            class="stat-filter-select appearance-none bg-slate-50 border border-slate-200 rounded-lg text-xs font-semibold text-slate-700 pl-2.5 pr-6 py-1.5 hover:bg-slate-100 hover:border-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-colors cursor-pointer shadow-2xs"
             title="세부전형(전형명(대)) 선택"
           >
             <option value="ALL">전체 세부전형</option>
@@ -94,7 +94,7 @@
         <div class="relative">
           <select 
             v-model="selectedRegion" 
-            class="stat-filter-select w-24 sm:w-28 appearance-none bg-slate-50 border border-slate-200 rounded-lg text-xs font-semibold text-slate-700 pl-2.5 pr-6 py-1.5 hover:bg-slate-100 hover:border-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-colors cursor-pointer truncate shadow-2xs"
+            class="stat-filter-select appearance-none bg-slate-50 border border-slate-200 rounded-lg text-xs font-semibold text-slate-700 pl-2.5 pr-6 py-1.5 hover:bg-slate-100 hover:border-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-colors cursor-pointer shadow-2xs"
             title="지역 선택"
           >
             <option value="ALL">전국 (전체)</option>

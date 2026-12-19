@@ -57,6 +57,12 @@ select[class*="appearance-none"] {
     appearance: none !important;
     background-image: none !important;
 }
+/* 기본 화살표가 있는 드롭다운은 px-* 등으로 오른쪽 여백을 줄여도 화살표 자리(오른쪽 0.5rem + 화살표 1.5em + 여유)를 늘 남긴다.
+   (레이어 밖 규칙이라 Tailwind 유틸리티보다 우선. 화살표를 끈 appearance-none 은 제외) */
+select:not([multiple]):not([size]):not(.appearance-none):not([class*="appearance-none"]) {
+    padding-right: calc(0.75rem + 1.5em);
+}
+
 select.appearance-none::-ms-expand,
 select[class*="appearance-none"]::-ms-expand {
     display: none !important;

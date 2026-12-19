@@ -46,7 +46,7 @@
         <div style="display: flex; gap: 6px;">
           <select
             v-model="selectedGrade"
-            class="flex-1 text-sm bg-white border border-slate-200 rounded-md p-1.5 focus:outline-none focus:ring-1 focus:ring-blue-400"
+            class="shrink-0 text-sm bg-white border border-slate-200 rounded-md py-1.5 pl-2 focus:outline-none focus:ring-1 focus:ring-blue-400"
             @change="onGradeChange"
           >
             <option value="all">전체</option>
@@ -56,7 +56,7 @@
           <select
             v-model.number="selectedClassNo"
             :disabled="selectedGrade === '' || selectedGrade === 'all'"
-            class="flex-1 text-sm bg-white border border-slate-200 rounded-md p-1.5 focus:outline-none focus:ring-1 focus:ring-blue-400 disabled:opacity-50"
+            class="flex-1 min-w-0 text-sm bg-white border border-slate-200 rounded-md py-1.5 pl-2 focus:outline-none focus:ring-1 focus:ring-blue-400 disabled:opacity-50"
           >
             <template v-if="selectedGrade === 'all'">
               <option :value="0">전체반</option>

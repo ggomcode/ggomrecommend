@@ -3990,7 +3990,7 @@ class App {
         <td style="padding: 4px 6px;">${escapeHtml(String(e.num))}번 ${escapeHtml(e.name)}${e.matched ? '' : ' ⚠️'}</td>
         <td style="padding: 4px 6px;">${escapeHtml(e.catText || '(공란)')}${badges.join('')}</td>
         <td style="padding: 4px 6px;">
-          <select class="styled-select csv-row-status" data-idx="${idx}" style="font-size: 11px; padding: 2px 4px;">
+          <select class="styled-select csv-row-status" data-idx="${idx}" style="font-size: 11px; padding: 2px 28px 2px 6px;">
             ${statusOptions.map(o => `<option value="${o.v}" ${e.status === o.v ? 'selected' : ''}>${o.l}</option>`).join('')}
           </select>
         </td>
