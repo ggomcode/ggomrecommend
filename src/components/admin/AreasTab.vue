@@ -894,12 +894,13 @@ import {
   downloadCategoryMapTemplate, exportCategoryMap, importCategoryMap,
   downloadBaseDataTemplate, exportBaseData, importBaseData,
   getNumericTableList, getCategoryMapList, getBaseDataList,
-  previewDaegyoImport, importDaegyo, previewUnivImport, importUniv,
+  previewDaegyoImport, importDaegyo, previewUnivImport, importUniv, checkUnivImportNameChanges,
   blobErrMsg,
 } from '../../api/admin.js'
 import { getScoreExample, getBaseExample } from '../../data/areaSamples.js'
 import HelpBox from '../common/HelpBox.vue'
 import { dialog } from '../common/dialog.js'
+import { confirmNameChanges } from './nameChangeConfirm.js'
 import ScoreDemoCard from './ScoreDemoCard.vue'
 import { isKeyMatched, formatScore } from '../../utils/scorePreviewShared.js'
 
@@ -1436,6 +1437,11 @@ async function doExtImport() {
   m.importing = true
   m.error = ''
   try {
+    // 유니브는 학생 명단 표(학적·내신)도 고치므로, 같은 학번에 다른 학생이 들어오면 먼저 확인
+    if (m.format === 'univ') {
+      const changed = await checkUnivImportNameChanges(m.file)
+      if (changed.length && !(await confirmNameChanges(changed, '석차연명부'))) return
+    }
     const res = m.format === 'daegyo'
       ? await importDaegyo(selected.value.id, m.file, m.univName, m.trackName)
       : await importUniv(selected.value.id, m.file, m.univName, m.trackName)

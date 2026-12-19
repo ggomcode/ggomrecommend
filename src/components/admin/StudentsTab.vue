@@ -20,6 +20,13 @@
 
       <!-- 액션 버튼 구역: 2개 라인 구성 -->
       <div class="bg-white rounded-2xl p-4 border border-slate-200/80 shadow-sm space-y-3">
+        <!-- 명단 기준 학년도: 명렬표·석차연명부는 학년도 칸 없이 '지금 학년·반·번호'로 올린다 -->
+        <div class="flex flex-wrap items-center gap-2 text-xs" :class="rosterBasis.warn ? 'text-rose-700' : 'text-slate-500'">
+          <span>📅 현재 명단 기준: <b>{{ rosterBasis.text }}</b></span>
+          <span v-if="rosterBasis.warn" class="font-bold bg-rose-50 border border-rose-200 rounded-lg px-2 py-0.5">⚠ {{ rosterBasis.warn }}</span>
+          <span v-else class="text-slate-400">· 명렬표·석차연명부는 이 학년도의 학년·반·번호로 올리세요. 새 학년도 명단은 아래 [진급 실행] 뒤에 올립니다.</span>
+        </div>
+
         <!-- 라인 1: 1. 재학생 관리 -->
         <div class="flex items-center flex-wrap gap-3">
           <span class="text-sm font-bold text-slate-800 mr-1">
@@ -59,21 +66,11 @@
             </span>
             <label
               class="text-xs font-bold rounded-xl cursor-pointer flex items-center gap-1.5 shadow-sm hover:shadow transition-all"
-              style="padding: 8px 14px; border: 1px solid #e2e8f0; background: white; color: #334155;"
-            >
-              🏛️ 대교협
-              <input type="file" accept=".xlsx,.xls" class="hidden" @change="onExternalFile('daegyo', $event)" />
-            </label>
-            <label
-              class="text-xs font-bold rounded-xl cursor-pointer flex items-center gap-1.5 shadow-sm hover:shadow transition-all"
               style="padding: 8px 14px; border: 1px solid #bfdbfe; background: #eff6ff; color: #1d4ed8;"
             >
               🎓 유니브
               <input type="file" accept=".xlsx,.xls" class="hidden" @change="onExternalFile('univ', $event)" />
             </label>
-            <span class="text-xs font-bold text-amber-700 bg-amber-50 px-2.5 py-1 rounded-lg border border-amber-200">
-              💡 대교협 또는 유니브 석차연명부 중 1개만 업로드하세요
-            </span>
           </div>
 
           <!-- 오른쪽 끝 정렬: 명단·성적 전체 초기화 -->
@@ -348,24 +345,24 @@
               <template v-if="!showDetailedGrades">
                 <td style="padding: 12px 16px;">
                   <span class="inline-flex items-center px-2.5 py-1 rounded-md text-base font-semibold"
-                    :class="(s.gpa_overall != null || gradesMap[s.student_code] != null) ? 'bg-blue-50 text-blue-700 border border-blue-200' : 'bg-slate-100 text-slate-400'">
-                    {{ s.gpa_overall != null ? s.gpa_overall + ' 등급' : (gradesMap[s.student_code] != null ? gradesMap[s.student_code] + ' 등급' : '-') }}
+                    :class="s.gpa_overall != null ? 'bg-blue-50 text-blue-700 border border-blue-200' : 'bg-slate-100 text-slate-400'">
+                    {{ s.gpa_overall != null ? s.gpa_overall + ' 등급' : '-' }}
                   </span>
                 </td>
               </template>
 
               <!-- 학기별 상세 모드 -->
               <template v-else>
-                <td class="text-xs text-center font-mono" style="padding: 10px 4px; background: #f8fafc;">{{ s.gpa_1_1 || gradesDetailMap[s.student_code]?.gpa_1_1 || '-' }}</td>
-                <td class="text-xs text-center font-mono" style="padding: 10px 4px; background: #f8fafc;">{{ s.gpa_1_2 || gradesDetailMap[s.student_code]?.gpa_1_2 || '-' }}</td>
-                <td class="text-xs text-center font-mono font-bold text-blue-700" style="padding: 10px 4px; background: #eff6ff;">{{ s.gpa_1_all || gradesDetailMap[s.student_code]?.gpa_1_all || '-' }}</td>
-                <td class="text-xs text-center font-mono" style="padding: 10px 4px; background: #f8fafc;">{{ s.gpa_2_1 || gradesDetailMap[s.student_code]?.gpa_2_1 || '-' }}</td>
-                <td class="text-xs text-center font-mono" style="padding: 10px 4px; background: #f8fafc;">{{ s.gpa_2_2 || gradesDetailMap[s.student_code]?.gpa_2_2 || '-' }}</td>
-                <td class="text-xs text-center font-mono font-bold text-blue-700" style="padding: 10px 4px; background: #eff6ff;">{{ s.gpa_2_all || gradesDetailMap[s.student_code]?.gpa_2_all || '-' }}</td>
-                <td class="text-xs text-center font-mono" style="padding: 10px 4px; background: #f8fafc;">{{ s.gpa_3_1 || gradesDetailMap[s.student_code]?.gpa_3_1 || '-' }}</td>
-                <td class="text-xs text-center font-mono" style="padding: 10px 4px; background: #f8fafc;">{{ s.gpa_3_2 || gradesDetailMap[s.student_code]?.gpa_3_2 || '-' }}</td>
-                <td class="text-xs text-center font-mono font-bold text-blue-700" style="padding: 10px 4px; background: #eff6ff;">{{ s.gpa_3_all || gradesDetailMap[s.student_code]?.gpa_3_all || '-' }}</td>
-                <td class="text-xs text-center font-mono font-bold text-amber-800" style="padding: 10px 4px; background: #fef3c7;">{{ s.gpa_overall != null ? s.gpa_overall : (gradesMap[s.student_code] != null ? gradesMap[s.student_code] : (gradesDetailMap[s.student_code]?.value || '-')) }}</td>
+                <td class="text-xs text-center font-mono" style="padding: 10px 4px; background: #f8fafc;">{{ s.gpa_1_1 || '-' }}</td>
+                <td class="text-xs text-center font-mono" style="padding: 10px 4px; background: #f8fafc;">{{ s.gpa_1_2 || '-' }}</td>
+                <td class="text-xs text-center font-mono font-bold text-blue-700" style="padding: 10px 4px; background: #eff6ff;">{{ s.gpa_1_all || '-' }}</td>
+                <td class="text-xs text-center font-mono" style="padding: 10px 4px; background: #f8fafc;">{{ s.gpa_2_1 || '-' }}</td>
+                <td class="text-xs text-center font-mono" style="padding: 10px 4px; background: #f8fafc;">{{ s.gpa_2_2 || '-' }}</td>
+                <td class="text-xs text-center font-mono font-bold text-blue-700" style="padding: 10px 4px; background: #eff6ff;">{{ s.gpa_2_all || '-' }}</td>
+                <td class="text-xs text-center font-mono" style="padding: 10px 4px; background: #f8fafc;">{{ s.gpa_3_1 || '-' }}</td>
+                <td class="text-xs text-center font-mono" style="padding: 10px 4px; background: #f8fafc;">{{ s.gpa_3_2 || '-' }}</td>
+                <td class="text-xs text-center font-mono font-bold text-blue-700" style="padding: 10px 4px; background: #eff6ff;">{{ s.gpa_3_all || '-' }}</td>
+                <td class="text-xs text-center font-mono font-bold text-amber-800" style="padding: 10px 4px; background: #fef3c7;">{{ s.gpa_overall != null ? s.gpa_overall : '-' }}</td>
               </template>
 
               <td class="text-center" style="padding: 12px 16px;">
@@ -578,21 +575,22 @@ import {
   blobErrMsg,
   previewUnivImport,
   importUniv,
-  previewDaegyoImport,
-  importDaegyo,
+  checkUnivImportNameChanges,
   previewStudentRosterImport,
   importStudentRosterExcel,
   downloadStudentRosterTemplate,
   resetAllStudentAndGradeData
 } from '../../api/admin.js'
 import { getDefaultArchiveYear } from '../../api/yearArchiveApi.js'
-import { supabase } from '../../utils/supabaseClient.js'
+import { lastPromotionRun } from '../../api/kcueSchoolApi'
+import { getSeniorSchoolYear } from '../../utils/academicYear'
 import HelpBox from '../common/HelpBox.vue'
 import KcueStudentAuthPanel from './KcueStudentAuthPanel.vue'
 import KcuePromotionRosterPanel from './KcuePromotionRosterPanel.vue'
 import RollbookTimetablePanel from './RollbookTimetablePanel.vue'
 import RollbookStudentNotesPanel from './RollbookStudentNotesPanel.vue'
 import { dialog } from '../common/dialog.js'
+import { confirmNameChanges } from './nameChangeConfirm.js'
 
 const rollbookNotesPanel = ref(null) // 시간표를 새로 올리면 특기사항 칸의 학생 목록도 다시 읽음
 
@@ -600,7 +598,7 @@ const HELP = {
   title: '도움말 — 학생 관리',
   intro: '전교생 명단과 내신성적을 손쉽게 등록·관리하는 곳입니다.',
   items: [
-    '📌 [가장 쉬운 사용법] 상단의 "🎓 유니브 석차연명부 가져오기" 버튼으로 엑셀을 올리시면 전교생 명단과 학기별/전학년 내신 성적이 한 번에 자동 등록됩니다.',
+    '📌 [가장 쉬운 사용법] 상단의 "🎓 유니브" 석차연명부 버튼으로 엑셀을 올리시면 전교생 명단과 학기별/전학년 내신 성적이 한 번에 자동 등록됩니다.',
     '재학생/졸업생 선택 후 "양식 다운로드"로 받은 엑셀 파일에 학생 명단을 채워 "가져오기"로 업로드할 수도 있습니다.',
     '"☑ 학기별 성적 세부 보기" 체크박스를 선택하면 각 학기별 석차등급(1-1, 1-2, 2-1...)을 상세히 확인하실 수 있습니다.',
   ],
@@ -624,8 +622,6 @@ async function handleResetAll() {
   resetting.value = true
   try {
     await resetAllStudentAndGradeData()
-    gradesMap.value = {}
-    gradesDetailMap.value = {}
     await Promise.all([loadStudents(), loadGradeOptions()])
     await dialog.alert({ title: '초기화 완료', message: '전교생 학적 명단 및 성적 데이터가 깨끗하게 초기화되었습니다.', level: 'success' })
   } catch (e) {
@@ -643,8 +639,24 @@ const uploading = ref(false)
 const studentType = ref('enrolled')
 
 const showDetailedGrades = ref(false)
-const gradesMap = ref({})
-const gradesDetailMap = ref({})
+
+// ── 명단 기준 학년도 (마지막 진급 실행) ──
+const lastRun = ref(null)
+async function loadLastRun() {
+  try { lastRun.value = await lastPromotionRun() } catch { lastRun.value = null }
+}
+const rosterBasis = computed(() => {
+  const nowYear = getSeniorSchoolYear()
+  const r = lastRun.value && !lastRun.value.undone_at ? lastRun.value : null
+  if (!r || !Number(r.new_year)) return { text: `${nowYear}학년도 (진급 실행 기록 없음)`, warn: '' }
+  const y = Number(r.new_year)
+  const d = new Date(r.created_at)
+  const when = isNaN(d) ? '' : ` · 진급 실행 ${d.getFullYear()}.${d.getMonth() + 1}.${d.getDate()}`
+  return {
+    text: `${y}학년도${when}`,
+    warn: y < nowYear ? `지금은 ${nowYear}학년도입니다. 새 학년도 명렬표·석차연명부를 올리기 전에 아래 [진급 실행]을 먼저 하세요.` : '',
+  }
+})
 
 const extModal = ref({
   open: false, format: '', title: '', file: null, fileName: '',
@@ -672,16 +684,16 @@ function openEditModal(s) {
     class_no: s.class_no || null,
     seq_no: s.seq_no || s.student_no || null,
     grad_year: s.grad_year || null,
-    gpa_overall: s.gpa_overall ?? gradesMap.value[s.student_code] ?? '',
-    gpa_1_1: s.gpa_1_1 || gradesDetailMap.value[s.student_code]?.gpa_1_1 || '',
-    gpa_1_2: s.gpa_1_2 || gradesDetailMap.value[s.student_code]?.gpa_1_2 || '',
-    gpa_1_all: s.gpa_1_all || gradesDetailMap.value[s.student_code]?.gpa_1_all || '',
-    gpa_2_1: s.gpa_2_1 || gradesDetailMap.value[s.student_code]?.gpa_2_1 || '',
-    gpa_2_2: s.gpa_2_2 || gradesDetailMap.value[s.student_code]?.gpa_2_2 || '',
-    gpa_2_all: s.gpa_2_all || gradesDetailMap.value[s.student_code]?.gpa_2_all || '',
-    gpa_3_1: s.gpa_3_1 || gradesDetailMap.value[s.student_code]?.gpa_3_1 || '',
-    gpa_3_2: s.gpa_3_2 || gradesDetailMap.value[s.student_code]?.gpa_3_2 || '',
-    gpa_3_all: s.gpa_3_all || gradesDetailMap.value[s.student_code]?.gpa_3_all || ''
+    gpa_overall: s.gpa_overall ?? '',
+    gpa_1_1: s.gpa_1_1 || '',
+    gpa_1_2: s.gpa_1_2 || '',
+    gpa_1_all: s.gpa_1_all || '',
+    gpa_2_1: s.gpa_2_1 || '',
+    gpa_2_2: s.gpa_2_2 || '',
+    gpa_2_all: s.gpa_2_all || '',
+    gpa_3_1: s.gpa_3_1 || '',
+    gpa_3_2: s.gpa_3_2 || '',
+    gpa_3_all: s.gpa_3_all || ''
   }
 }
 
@@ -710,23 +722,6 @@ async function saveEditModal() {
       gpa_3_all: m.gpa_3_all
     })
 
-    // 로컬 성적 맵도 갱신
-    if (m.student_code) {
-      if (m.gpa_overall) gradesMap.value[m.student_code] = m.gpa_overall
-      gradesDetailMap.value[m.student_code] = {
-        gpa_1_1: m.gpa_1_1 || '-',
-        gpa_1_2: m.gpa_1_2 || '-',
-        gpa_1_all: m.gpa_1_all || '-',
-        gpa_2_1: m.gpa_2_1 || '-',
-        gpa_2_2: m.gpa_2_2 || '-',
-        gpa_2_all: m.gpa_2_all || '-',
-        gpa_3_1: m.gpa_3_1 || '-',
-        gpa_3_2: m.gpa_3_2 || '-',
-        gpa_3_all: m.gpa_3_all || '-',
-        value: m.gpa_overall || '-'
-      }
-    }
-
     editModal.value.open = false
     await loadStudents(studentPage.value.page)
     await loadGradeOptions()
@@ -738,29 +733,6 @@ async function saveEditModal() {
   }
 }
 
-async function loadGradesConfig() {
-  if (!supabase) return
-  try {
-    const { data: gData } = await supabase.from('config').select('value').eq('key', 'global_course_grades').maybeSingle()
-    if (gData && gData.value) {
-      try { gradesMap.value = JSON.parse(gData.value) } catch {}
-    } else {
-      const local = localStorage.getItem('global_course_grades')
-      if (local) try { gradesMap.value = JSON.parse(local) } catch {}
-    }
-
-    const { data: dData } = await supabase.from('config').select('value').eq('key', 'global_course_grades_detail').maybeSingle()
-    if (dData && dData.value) {
-      try { gradesDetailMap.value = JSON.parse(dData.value) } catch {}
-    } else {
-      const local = localStorage.getItem('global_course_grades_detail')
-      if (local) try { gradesDetailMap.value = JSON.parse(local) } catch {}
-    }
-  } catch (e) {
-    console.error(e)
-  }
-}
-
 async function onExternalFile(format, evt) {
   const file = evt.target.files?.[0]
   evt.target.value = ''
@@ -768,34 +740,30 @@ async function onExternalFile(format, evt) {
   try {
     if (format === 'roster') {
       uploading.value = true
-      const res = await importStudentRosterExcel(file)
-      await loadGradesConfig()
+      let res = await importStudentRosterExcel(file)
+      if (res.needsConfirm) {
+        uploading.value = false
+        if (!(await confirmNameChanges(res.changed, '명렬표'))) return
+        uploading.value = true
+        res = await importStudentRosterExcel(file, { confirmNameChange: true })
+      }
       await Promise.all([loadStudents(), loadGradeOptions()])
       uploading.value = false
       await dialog.alert({
         title: '가져오기 완료',
-        message: `총 ${res.count || 0}명의 재학생 명단 및 암호화 해시 데이터가 성공적으로 반영되었습니다!`,
+        message: `총 ${res.count || 0}명의 재학생 명단 및 암호화 해시 데이터가 성공적으로 반영되었습니다!` +
+          (res.gradesCleared ? `\n(이름이 바뀐 ${res.gradesCleared}명의 내신 등급은 비웠습니다.)` : ''),
         level: 'success'
       })
       return
     }
 
-    let data
-    if (format === 'univ') {
-      data = await previewUnivImport(null, file)
-    } else if (format === 'daegyo') {
-      data = await previewDaegyoImport(null, file)
-    }
-
-    const titleMap = {
-      univ: '유니브 석차연명부 가져오기',
-      daegyo: '대교협 석차연명부 가져오기'
-    }
-
+    if (format !== 'univ') return
+    const data = await previewUnivImport(null, file)
     extModal.value = {
       open: true,
       format,
-      title: titleMap[format] || '엑셀 데이터 가져오기',
+      title: '유니브 석차연명부 가져오기',
       file,
       fileName: file.name,
       headerInfo: data.header_info,
@@ -813,15 +781,11 @@ async function confirmImport() {
   const m = extModal.value
   m.importing = true
   try {
-    if (m.format === 'univ') {
-      await importUniv(null, m.file)
-    } else if (m.format === 'daegyo') {
-      await importDaegyo(null, m.file)
-    } else if (m.format === 'roster') {
-      await importStudentRosterExcel(m.file)
-    }
+    if (m.format !== 'univ') return
+    const changed = await checkUnivImportNameChanges(m.file)
+    if (changed.length && !(await confirmNameChanges(changed, '석차연명부'))) return
+    await importUniv(null, m.file)
     extModal.value.open = false
-    await loadGradesConfig()
     await Promise.all([loadStudents(), loadGradeOptions()])
     await dialog.alert({ title: '가져오기 완료', message: `전교생 학적 명단 및 암호화 해시 데이터가 성공적으로 등록/업데이트되었습니다!`, level: 'success' })
   } catch (e) {
@@ -990,6 +954,6 @@ async function dlAll() {
 onMounted(() => {
   loadGradeOptions()
   loadStudents()
-  loadGradesConfig()
+  loadLastRun()
 })
 </script>

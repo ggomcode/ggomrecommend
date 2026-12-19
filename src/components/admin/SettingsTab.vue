@@ -115,15 +115,14 @@
         </p>
       </div>
 
-      <!-- 3-5. 구글 스프레드시트 DB 연동 설정 -->
+      <!-- 3-5. 기초 자료 설정 (모집요강 · 대교협 자료 · 일정 · 출석관리 기준) -->
       <div class="bg-white dark:bg-slate-800 border border-slate-200/60 dark:border-slate-700 rounded-xl p-6 shadow-sm">
         <h2 class="text-base font-bold text-slate-800 dark:text-white mb-2 flex items-center gap-2">
           <span class="w-1 h-3 bg-emerald-600 rounded-full"></span>
-          구글 스프레드시트 DB 연동 설정
+          기초 자료 설정
         </h2>
         <p class="text-xs text-slate-400 mb-4">
-          구글 스프레드시트의 <strong>시트 ID</strong>(URL 중 <code>/d/<b>[시트ID]</b>/edit</code> 부분)를 등록하면, 엑셀 파일 없이도 구글 시트 데이터로 DB를 실시간 구성/동기화할 수 있습니다.<br>
-          ※ 구글 시트 공유 설정이 <strong>'링크가 있는 모든 사용자에게 공개 (웹에 게시 또는 링크 보기 가능)'</strong>로 되어 있어야 합니다.
+          모집요강·대교협 자료·대입 일정·학사일정을 <strong>xlsx 파일로 올려</strong> 시스템의 기초 자료로 씁니다. 올린 자료는 학교 DB(Supabase)에 저장됩니다.
         </p>
 
         <div class="space-y-4">

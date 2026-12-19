@@ -186,7 +186,7 @@
             <button
               v-if="auth.isAdmin"
               type="button"
-              @click="$router.push('/admin?tab=students')"
+              @click="$router.push('/system-settings?tab=students')"
               class="w-full flex items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-semibold text-slate-500 hover:bg-slate-100 hover:text-slate-800 transition-all cursor-pointer border-none bg-transparent"
               :class="collapsed ? 'justify-center px-0' : 'justify-start'"
               title="관리자 > 학생 관리 (개인별 시간표·개인별 출결특기사항)으로 이동합니다"

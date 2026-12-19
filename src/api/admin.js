@@ -902,6 +902,37 @@ export const parseUnivExcel = async (fileBuffer) => {
   return parsedStudents
 }
 
+// 같은 학번 자리에 지금과 다른 이름의 학생이 들어오는지 찾는다.
+// 진급 실행 전에 새 학년도 명단을 올리면 학번(예: 30101)이 같은 다른 학생의 학적·성적·신청 기록을
+// 덮어쓰게 되므로, 올리기 전에 이 목록으로 확인을 받는다. list: [{ student_code, name_hash }]
+export const findStudentCodeNameChanges = async (list) => {
+  if (!supabase || !list?.length) return []
+  const byCode = new Map(list.filter(s => s.student_code && s.name_hash).map(s => [s.student_code, s]))
+  const codes = [...byCode.keys()]
+  const changed = []
+  for (let i = 0; i < codes.length; i += 200) {
+    const { data, error } = await supabase
+      .from('enrolled_students')
+      .select('student_code, name_hash')
+      .in('student_code', codes.slice(i, i + 200))
+    if (error) throw error
+    for (const row of data || []) {
+      const s = byCode.get(row.student_code)
+      if (row.name_hash && s && row.name_hash !== s.name_hash) changed.push(row.student_code)
+    }
+  }
+  return changed.sort()
+}
+
+const GPA_COLUMNS = ['gpa_1_1', 'gpa_1_2', 'gpa_1_all', 'gpa_2_1', 'gpa_2_2', 'gpa_2_all', 'gpa_3_1', 'gpa_3_2', 'gpa_3_all', 'gpa_overall']
+
+// 유니브 석차연명부: 같은 학번에 이름이 바뀌는 학생 확인용
+export const checkUnivImportNameChanges = async (file) => {
+  const list = await parseUnivExcel(await file.arrayBuffer())
+  const withHash = await Promise.all(list.map(async s => ({ student_code: s.student_code, name_hash: await hashText(s.name) })))
+  return findStudentCodeNameChanges(withHash)
+}
+
 export const previewUnivImport = async (areaId, file) => {
   const buffer = await file.arrayBuffer()
   const list = await parseUnivExcel(buffer)
@@ -923,9 +954,9 @@ export const importUniv = async (areaId, file, univName = '', trackName = '') =>
     throw new Error('엑셀에서 파싱된 유니브 성적 데이터가 0건입니다. 파일 양식을 확인해주세요.')
   }
 
-  // 1. enrolled_students 원장 테이블에 전교생 학적 및 내신 성적 저장
+  // enrolled_students 원장 테이블에 전교생 학적 및 내신 성적 저장 (성적은 이 표에만 둔다)
   if (supabase) {
-    try {
+    {
       const enrolledRows = await Promise.all(list.map(async s => ({
         student_code: s.student_code,
         grade: s.grade,
@@ -953,52 +984,17 @@ export const importUniv = async (areaId, file, univName = '', trackName = '') =>
       })
       if (upsertErr) {
         console.error('importUniv enrolled_students upsert error:', upsertErr)
+        throw new Error(`석차연명부 저장 실패: ${upsertErr.message || upsertErr}`)
       }
-    } catch (e) {
-      console.error('importUniv enrolled_students error:', e)
     }
+
+    // 예전 버전이 config 표에 학번별로 따로 남기던 성적 사본을 지운다.
+    // 진급 뒤에는 학번이 다른 학생을 가리키게 되고, config 표는 누구나 읽을 수 있어 성적이 드러난다.
+    const { error: delErr } = await supabase.from('config').delete().in('key', ['global_course_grades', 'global_course_grades_detail'])
+    if (delErr) console.error('importUniv config copy delete error:', delErr)
   }
-
-  // 2. global_course_grades 및 global_course_grades_detail 설정 보관 (Supabase config + localStorage)
-  const gradesMap = {}
-  const gradesDetailMap = {}
-
-  list.forEach(s => {
-    const overallVal = s.gpa_overall != null ? s.gpa_overall : s.value
-    if (overallVal != null && overallVal !== '-') {
-      gradesMap[s.student_code] = overallVal
-    }
-    gradesDetailMap[s.student_code] = {
-      gpa_1_1: s.gpa_1_1 || '-',
-      gpa_1_2: s.gpa_1_2 || '-',
-      gpa_1_all: s.gpa_1_all || '-',
-      gpa_2_1: s.gpa_2_1 || '-',
-      gpa_2_2: s.gpa_2_2 || '-',
-      gpa_2_all: s.gpa_2_all || '-',
-      gpa_3_1: s.gpa_3_1 || '-',
-      gpa_3_2: s.gpa_3_2 || '-',
-      gpa_3_all: s.gpa_3_all || '-',
-      value: overallVal || '-'
-    }
-  })
-
-  if (supabase) {
-    try {
-      await supabase.from('config').upsert({
-        key: 'global_course_grades',
-        value: JSON.stringify(gradesMap)
-      })
-      await supabase.from('config').upsert({
-        key: 'global_course_grades_detail',
-        value: JSON.stringify(gradesDetailMap)
-      })
-    } catch (e) {
-      console.error('importUniv config upsert error:', e)
-    }
-  }
-
-  localStorage.setItem('global_course_grades', JSON.stringify(gradesMap))
-  localStorage.setItem('global_course_grades_detail', JSON.stringify(gradesDetailMap))
+  localStorage.removeItem('global_course_grades')
+  localStorage.removeItem('global_course_grades_detail')
 
   const baseRows = list.map(s => ({
     student_code: s.student_code,
@@ -1145,11 +1141,18 @@ export const previewStudentRosterImport = async (file) => {
   }
 }
 
-export const importStudentRosterExcel = async (file) => {
+// opts.confirmNameChange: 같은 학번에 이름이 바뀌는 학생이 있어도 진행 (없으면 needsConfirm 으로 돌려준다)
+export const importStudentRosterExcel = async (file, opts = {}) => {
   const buffer = await file.arrayBuffer()
   const list = await parseStudentRosterExcel(buffer)
 
+  const changed = await findStudentCodeNameChanges(list)
+  if (changed.length && !opts.confirmNameChange) {
+    return { needsConfirm: true, changed, count: list.length }
+  }
+
   if (supabase && list.length > 0) {
+    const changedSet = new Set(changed)
     const enrolledRows = await Promise.all(list.map(async s => ({
       student_code: s.student_code,
       grade: s.grade,
@@ -1167,17 +1170,24 @@ export const importStudentRosterExcel = async (file) => {
       status: 'approved'
     })))
 
-    const { error } = await supabase.from('enrolled_students').upsert(enrolledRows, {
-      onConflict: 'student_code'
-    })
+    // 이름이 바뀐 학번은 다른 학생이므로 이전 학생의 내신 등급을 비운다.
+    // (한 번에 보내면 성적 칸이 없는 줄도 비워지므로 따로 보낸다)
+    const keepRows = enrolledRows.filter(r => !changedSet.has(r.student_code))
+    const resetRows = enrolledRows
+      .filter(r => changedSet.has(r.student_code))
+      .map(r => ({ ...r, ...Object.fromEntries(GPA_COLUMNS.map(c => [c, null])) }))
 
-    if (error) {
-      console.error('importStudentRosterExcel upsert error:', error)
-      throw error
+    for (const rows of [keepRows, resetRows]) {
+      if (!rows.length) continue
+      const { error } = await supabase.from('enrolled_students').upsert(rows, { onConflict: 'student_code' })
+      if (error) {
+        console.error('importStudentRosterExcel upsert error:', error)
+        throw error
+      }
     }
   }
 
-  return { success: true, count: list.length, rows: list }
+  return { success: true, count: list.length, rows: list, gradesCleared: changed.length }
 }
 
 export const downloadStudentRosterTemplate = async () => {

@@ -238,8 +238,8 @@ const SettingsTab = defineAsyncComponent(() => import('../components/admin/Setti
 
 const menus = [
   { key: 'classes', label: '학교 설정', icon: School },
-  { key: 'approval', label: '가입 승인', icon: UserCheck },
   { key: 'students', label: '학생 관리', icon: Users },
+  { key: 'approval', label: '가입 승인', icon: UserCheck },
   { key: 'mockExamUpload', label: '모의고사 성적 업로드', icon: FileSpreadsheet },
   { key: 'settings', label: '환경 설정', icon: Settings },
 ]
