@@ -25,23 +25,23 @@
     </div>
     <p v-if="rosterInfo" class="text-[11px] m-0" :class="rosterInfo.warn ? 'text-amber-700' : 'text-slate-400'">{{ rosterInfo.text }}</p>
 
-    <div class="overflow-auto max-h-96 border border-slate-200 dark:border-slate-700 rounded-lg">
-      <table class="w-full text-xs border-collapse">
+    <div class="overflow-auto max-h-[65vh] border border-slate-200 dark:border-slate-700 rounded-lg">
+      <table class="w-full text-[13px] border-collapse">
         <thead class="bg-slate-50 dark:bg-slate-800 sticky top-0">
           <tr class="text-left text-slate-500">
-            <th class="px-2 py-1.5">학번</th><th class="px-2 py-1.5">이름</th><th class="px-2 py-1.5">종류</th>
-            <th class="px-2 py-1.5">기간</th><th class="px-2 py-1.5">내용</th><th v-if="!readonly" class="px-2 py-1.5"></th>
+            <th class="px-3 py-2.5 whitespace-nowrap">학번</th><th class="px-3 py-2.5 whitespace-nowrap">이름</th><th class="px-3 py-2.5 whitespace-nowrap">종류</th>
+            <th class="px-3 py-2.5 whitespace-nowrap">기간</th><th class="px-3 py-2.5 whitespace-nowrap">내용</th><th v-if="!readonly" class="px-3 py-2.5 whitespace-nowrap"></th>
           </tr>
         </thead>
         <tbody>
-          <tr v-if="!shown.length"><td :colspan="readonly ? 5 : 6" class="px-2 py-4 text-center text-slate-400">{{ busy ? '불러오는 중…' : '아직 없음' }}</td></tr>
+          <tr v-if="!shown.length"><td :colspan="readonly ? 5 : 6" class="px-3 py-6 text-center text-slate-400">{{ busy ? '불러오는 중…' : '아직 없음' }}</td></tr>
           <tr v-for="n in shown" :key="n.id" class="border-t border-slate-100 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/50">
-            <td class="px-2 py-1 font-mono">{{ n.student_id }}</td>
-            <td class="px-2 py-1">{{ nameOf(n) }}</td>
-            <td class="px-2 py-1 whitespace-nowrap"><span class="px-1.5 py-0.5 rounded font-bold" :class="kindColor(n.kind)">{{ noteKindInfo(n.kind).label }}</span></td>
-            <td class="px-2 py-1 whitespace-nowrap">{{ periodText(n) }}</td>
-            <td class="px-2 py-1">{{ detailText(n) }}</td>
-            <td v-if="!readonly" class="px-2 py-1 whitespace-nowrap text-right">
+            <td class="px-3 py-2.5 font-mono">{{ n.student_id }}</td>
+            <td class="px-3 py-2.5">{{ nameOf(n) }}</td>
+            <td class="px-3 py-2.5 whitespace-nowrap"><span class="px-1.5 py-0.5 rounded font-bold" :class="kindColor(n.kind)">{{ noteKindInfo(n.kind).label }}</span></td>
+            <td class="px-3 py-2.5 whitespace-nowrap">{{ periodText(n) }}</td>
+            <td class="px-3 py-2.5">{{ detailText(n) }}</td>
+            <td v-if="!readonly" class="px-3 py-2.5 whitespace-nowrap text-right">
               <button type="button" @click="openEdit(n)" class="px-1.5 font-bold text-indigo-600 hover:underline">고치기</button>
               <button type="button" @click="remove(n)" :disabled="busy" class="px-1.5 font-bold text-slate-400 hover:text-rose-600">지우기</button>
             </td>

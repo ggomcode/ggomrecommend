@@ -347,10 +347,13 @@
         </main>
 
         <!-- Vue 화면 (출석부 본문 대신 보임): 개인별 출결특기사항 · 개인별 시간표 · 출석부 계산 기준 -->
-        <main v-if="isPanelView" class="content-area no-print" role="main" style="padding: 16px;">
-          <RollbookStudentNotesPanel v-if="activeView === 'notes'" :readonly="!auth.isAdmin" :secret-token="getRollbookSecretToken()" />
-          <RollbookTimetablePanel v-else-if="activeView === 'timetable' && auth.isAdmin" />
-          <RollbookCalcSettingsPanel v-else-if="activeView === 'calcSettings' && auth.isAdmin" />
+        <main v-if="isPanelView" class="content-area no-print" role="main">
+          <!-- 교외체험학습 현황과 같은 폭(A4 가로 297mm)으로 가운데 -->
+          <div class="rb-panel-page">
+            <RollbookStudentNotesPanel v-if="activeView === 'notes'" :readonly="!auth.isAdmin" :secret-token="getRollbookSecretToken()" />
+            <RollbookTimetablePanel v-else-if="activeView === 'timetable' && auth.isAdmin" />
+            <RollbookCalcSettingsPanel v-else-if="activeView === 'calcSettings' && auth.isAdmin" />
+          </div>
         </main>
 
 

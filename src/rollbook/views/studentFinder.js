@@ -95,7 +95,7 @@ export const StudentFinderView = {
           <span class="finder-count">${countText}</span>
         </div>
         <div class="finder-results-list">
-          ${cardsHtml || (q ? '<div class="finder-no-results">일치하는 학생을 찾을 수 없습니다.</div>' : '<div class="finder-help">위 검색창에 학생 이름(예: 고윤, 김가온)이나 학번(예: 30705)을 입력하여 실시간 시간표와 교실을 확인하세요.</div>')}
+          ${cardsHtml || (q ? '<div class="finder-no-results">일치하는 학생을 찾을 수 없습니다.</div>' : '<div class="finder-help">위 검색창에 학생 이름이나 학번(예: 31301)을 입력하여 실시간 시간표와 교실을 확인하세요.</div>')}
         </div>
       </div>
     `;

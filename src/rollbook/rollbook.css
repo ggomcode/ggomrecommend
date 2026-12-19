@@ -1255,6 +1255,8 @@ th.col-name { text-align: center; padding-left: 0; }
 .finder-container {
   width: 100%;
   max-width: 900px;
+  margin: 0 auto;      /* 화면 가운데 */
+  align-self: center;
   display: flex;
   flex-direction: column;
   gap: 16px;
@@ -3220,4 +3222,20 @@ th.col-name { text-align: center; padding-left: 0; }
 .detail-timing-pill.timing-future {
   background: #fef9c3;
   color: #a16207;
+}
+
+/* 학년 출석관리 > 개인별 출결특기사항 · 개인별 시간표 · 출석부 계산 기준 (Vue 화면)
+   교외체험학습 현황(.stats-page)과 같은 폭·카드 모양으로 가운데 */
+.rb-panel-page {
+  width: 297mm;
+  max-width: 100%;
+  margin: 0 auto;
+  align-self: center;
+}
+.rb-panel-page > div {
+  padding: 20px;
+  border-radius: 14px;
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.05);
+  border: 1px solid #e2e8f0;
+  background: #ffffff;
 }
