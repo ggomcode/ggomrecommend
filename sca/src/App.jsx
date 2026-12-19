@@ -17,7 +17,7 @@ import AttendancePrint from './components/admin/AttendancePrint'
 import ZoneManagement from './components/admin/ZoneManagement'
 import ZoneGradeManager from './components/admin/ZoneGradeManager'
 import { supabase } from './lib/supabase'
-import { fetchSchoolInfoRow, getCachedSchoolInfo } from './lib/branding';
+import { fetchSchoolInfoRow, getCachedSchoolInfo, getCachedPortalTitle, loadPortalTitle } from './lib/branding';
 import { resolveStaffFromSession, logoutStaff } from './lib/staffAuth';
 import { format, parseISO } from 'date-fns'
 import { getKioskCredentials, getKioskPath, unregisterThisKiosk } from './kiosk/kioskDevice'
@@ -73,6 +73,13 @@ function App() {
   });
   
   // Proxy Search State (Global)
+  // 상단 '포털로 돌아가기' 버튼 이름: ggomsuite 환경설정의 시스템 이름 (예: 3학년 포털)
+  const [portalTitle, setPortalTitle] = useState(getCachedPortalTitle);
+  useEffect(() => {
+    let alive = true;
+    loadPortalTitle().then(t => { if (alive) setPortalTitle(t); });
+    return () => { alive = false; };
+  }, []);
   const [proxySearchQuery, setProxySearchQuery] = useState('');
   const [proxySearchResults, setProxySearchResults] = useState([]);
   const [selectedProxyUser, setSelectedProxyUser] = useState(null);
@@ -424,10 +431,10 @@ function App() {
             <a
               href={`${import.meta.env.BASE_URL}select-system`}
               className="flex items-center gap-2 p-2 px-5 rounded-apple-md text-ios-gray hover:text-ios-indigo hover:bg-ios-indigo/5 transition-all ios-tap border border-transparent hover:border-ios-indigo/10"
-              title="ggomsuite 통합 포털로 돌아가기"
+              title={`(으)로 돌아가기`}
             >
-              <Layout className="w-4 h-4" />
-              <span className="font-bold text-[13px]">ggomsuite</span>
+              <Layout className="w-4 h-4 shrink-0" />
+              <span className="font-bold text-[13px] whitespace-nowrap max-w-56 truncate">{portalTitle}</span>
             </a>
           )}
 
