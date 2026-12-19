@@ -107,6 +107,27 @@ export async function getGraduateMemberCounts() {
   return out
 }
 
+/** 새 교사 계정 초기 비밀번호 (관리자만, 서버 관리자 전용 저장소). 없거나 서버 SQL 실행 전이면 '' */
+export async function getTeacherInitialPassword() {
+  if (!supabase) return ''
+  const { data, error } = await supabase.rpc('school_teacher_initial_password_get')
+  if (error) return ''
+  return data || ''
+}
+
+export async function setTeacherInitialPassword(password) {
+  if (!supabase) throw new Error('Supabase가 설정되지 않았습니다.')
+  const { data, error } = await supabase.rpc('school_teacher_initial_password_set', { p_password: String(password || '') })
+  if (error) {
+    if (/Could not find the function|schema cache/.test(error.message || '')) {
+      throw new Error('서버 설정이 아직 끝나지 않았습니다. (scratch/school_classes_supabase.sql 실행 필요)')
+    }
+    if (/forbidden/.test(error.message || '')) throw new Error('관리자만 초기 비밀번호를 정할 수 있습니다.')
+    throw error
+  }
+  return data || ''
+}
+
 function isMissingColumn(error) {
   return error?.code === '42703' || /disclosure_count/.test(String(error?.message || ''))
 }

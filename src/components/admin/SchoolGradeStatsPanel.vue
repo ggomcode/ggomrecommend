@@ -15,9 +15,12 @@
 
     <div class="flex flex-wrap items-center gap-2 p-2.5 rounded-lg bg-slate-50 border border-slate-200 text-xs">
       <label for="new-teacher-pw" class="font-bold text-slate-700">새 교사 계정 초기 비밀번호</label>
-      <input id="new-teacher-pw" v-model="newPassword" type="password" autocomplete="new-password" placeholder="새 계정을 만들 때만 (4자 이상)"
-        class="w-56 px-2 py-1 rounded border border-slate-300 bg-white" />
-      <span class="text-slate-500">이미 있는 계정의 비밀번호는 바뀌지 않습니다.</span>
+      <input id="new-teacher-pw" v-model="newPassword" type="text" autocomplete="off" spellcheck="false" placeholder="4자 이상"
+        class="w-36 px-2 py-1 rounded border border-slate-300 bg-white font-mono" @keydown.enter="savePassword" />
+      <button type="button" :disabled="pwBusy || String(newPassword).trim() === savedPassword" @click="savePassword"
+        class="px-2.5 py-1 rounded bg-slate-700 text-white font-bold disabled:opacity-40">{{ pwBusy ? '저장 중…' : '저장' }}</button>
+      <span v-if="pwMsg" class="font-bold" :class="pwMsg.startsWith('❌') ? 'text-rose-600' : 'text-emerald-600'">{{ pwMsg }}</span>
+      <span class="text-slate-500">관리자만 보고 바꿀 수 있습니다. 새로 만드는 계정에만 쓰이고, 이미 있는 계정의 비밀번호는 바뀌지 않습니다.</span>
     </div>
 
     <p v-if="loadError" class="text-xs font-bold text-rose-600 m-0">{{ loadError }}</p>
@@ -108,11 +111,11 @@
 //  저장 → 그 학년도 학급 수만큼 교사 계정(teacher_학년_반)이 없으면 만듦 + 졸업생 학급 계정(teacher_0_0)
 import { ref, onMounted } from 'vue'
 import { supabase } from '../../utils/supabaseClient'
-import { getGradeStats, saveGradeStats, disclosureFromStats } from '../../api/schoolClassesApi'
+import { getGradeStats, saveGradeStats, disclosureFromStats, getTeacherInitialPassword, setTeacherInitialPassword } from '../../api/schoolClassesApi'
 import { getClasses, upsertClass, setDisclosureCount, syncRegionalToUniversities } from '../../api/admin.js'
 import { getSeniorSchoolYear } from '../../utils/academicYear'
 
-const emit = defineEmits(['saved'])
+const emit = defineEmits(['saved', 'password-changed'])
 
 const GRADES = [3, 2, 1]
 const seniorYear = getSeniorSchoolYear()
@@ -124,6 +127,35 @@ const busy = ref('')
 const progress = ref('')
 const savedKey = ref('')
 const newPassword = ref('')
+const savedPassword = ref('')
+const pwBusy = ref(false)
+const pwMsg = ref('')
+
+async function loadPassword() {
+  savedPassword.value = await getTeacherInitialPassword()
+  newPassword.value = savedPassword.value
+}
+
+async function savePassword() {
+  const pw = String(newPassword.value || '').trim()
+  pwMsg.value = ''
+  if (pw.length < 4) { pwMsg.value = '❌ 4자 이상 입력하세요'; return false }
+  if (pw === savedPassword.value) return true
+  pwBusy.value = true
+  try {
+    savedPassword.value = await setTeacherInitialPassword(pw)
+    newPassword.value = savedPassword.value
+    pwMsg.value = '✓ 저장됨'
+    setTimeout(() => { pwMsg.value = '' }, 2000)
+    emit('password-changed', savedPassword.value)
+    return true
+  } catch (e) {
+    pwMsg.value = '❌ ' + e.message
+    return false
+  } finally {
+    pwBusy.value = false
+  }
+}
 const disclosure = ref(disclosureFromStats([], seniorYear))
 const syncLoading = ref(false)
 const syncResult = ref('')
@@ -158,7 +190,7 @@ async function load() {
     loading.value = false
   }
 }
-onMounted(load)
+onMounted(() => { load(); loadPassword() })
 defineExpose({ reload: load })
 
 function addYear() {
@@ -204,6 +236,11 @@ async function save(r) {
       r.error = `새로 만들 교사 계정이 ${missing.length}개 있습니다. 위 '새 교사 계정 초기 비밀번호'(4자 이상)를 입력한 뒤 다시 저장하세요.`
       return
     }
+    // 입력한 초기 비밀번호를 서버에 기억 (다음부터 자동으로 채워짐)
+    if (missing.length && pw !== savedPassword.value && !(await savePassword())) {
+      r.error = '초기 비밀번호를 저장하지 못했습니다: ' + pwMsg.value.replace(/^❌\s*/, '')
+      return
+    }
 
     // 2) 학급 수·학생 수 저장
     const list = await saveGradeStats(r.year, [1, 2, 3].map((g) => ({ grade: g, class_count: r.v[g].c, student_count: r.v[g].s, disclosure_count: g === 3 ? r.v[3].d : undefined })))
@@ -239,7 +276,7 @@ async function save(r) {
       if (made) saved.note = `교사 계정 ${made}개를 새로 만들었습니다.`
       if (failed.length) saved.error = `계정을 만들지 못한 반: ${failed.join(', ')} (다시 저장하면 재시도)`
     }
-    if (made) newPassword.value = ''
+
     savedKey.value = `y${r.year}`
     setTimeout(() => { savedKey.value = '' }, 2000)
     emit('saved', { schoolYear: Number(r.year), created: made })

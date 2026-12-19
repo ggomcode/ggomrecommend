@@ -25,7 +25,7 @@
     <SchoolBasicSettings />
 
     <!-- 학년도별 1·2·3학년 학급 수·학생 수 → 저장하면 반·교사 계정 자동 생성 -->
-    <SchoolGradeStatsPanel class="mb-5" @saved="onStatsSaved" />
+    <SchoolGradeStatsPanel class="mb-5" @saved="onStatsSaved" @password-changed="(v) => { initialPassword = v }" />
 
     <!-- 학년도 → 학년 선택 -->
     <div class="bg-white rounded-xl border border-slate-200/90 p-4 mb-5 shadow-2xs flex flex-wrap items-center justify-between gap-4">
@@ -97,19 +97,24 @@
             총 {{ displayedClasses.length }}개 학급
           </span>
         </div>
-        <span class="text-xs text-slate-500">
-          * 교사 계정은 학년도와 관계없이 학년·반마다 하나입니다 (삭제하면 모든 학년도에서 지워짐).
-        </span>
+        <div class="flex flex-col items-end gap-0.5 text-xs">
+          <span class="text-slate-700">
+            새 교사 계정 초기 비밀번호:
+            <b v-if="initialPassword" class="font-mono text-blue-700 bg-blue-50 border border-blue-200 rounded px-1.5 py-0.5">{{ initialPassword }}</b>
+            <span v-else class="text-amber-600 font-bold">미설정 (위 표에서 정하세요)</span>
+          </span>
+          <span class="text-slate-500">* 교사 계정은 학년도와 관계없이 학년·반마다 하나입니다 (삭제하면 모든 학년도에서 지워짐).</span>
+        </div>
       </div>
 
       <div class="overflow-x-auto">
         <table class="w-full border-collapse text-left text-sm" style="table-layout: fixed;">
           <colgroup>
-            <col style="width: 14%;">
-            <col style="width: 14%;">
+            <col style="width: 12%;">
+            <col style="width: 12%;">
             <col style="width: 20%;">
-            <col style="width: 28%;">
-            <col style="width: 24%;">
+            <col style="width: 38%;">
+            <col style="width: 18%;">
           </colgroup>
           <thead>
             <tr class="bg-slate-100/80 border-b border-slate-200 text-xs font-bold text-slate-600">
@@ -202,13 +207,19 @@
                   />
                 </td>
                 <td class="px-5 py-3 whitespace-nowrap">
-                  <input
-                    v-model="editPassword"
-                    type="password"
-                    autocomplete="new-password"
-                    :placeholder="editing?.missing ? '초기 비밀번호 (4자 이상)' : '새 비밀번호 (변경시만)'"
-                    class="text-xs bg-white border border-blue-300 rounded-md px-2.5 py-1.5 focus:outline-none focus:ring-2 focus:ring-blue-400 w-44"
-                  />
+                  <div class="flex items-center gap-2">
+                    <span class="font-mono text-xs font-semibold px-2 py-1 rounded border shrink-0"
+                      :class="editing?.missing ? 'bg-white text-slate-400 border-dashed border-slate-300' : 'bg-slate-100 text-slate-700 border-slate-200'">
+                      teacher_{{ row.grade }}_{{ row.class_no }}
+                    </span>
+                    <input
+                      v-model="editPassword"
+                      :type="editing?.missing ? 'text' : 'password'"
+                      autocomplete="new-password"
+                      :placeholder="editing?.missing ? '초기 비밀번호 (4자 이상)' : '새 비밀번호 (변경시만)'"
+                      class="text-xs bg-white border border-blue-300 rounded-md px-2.5 py-1.5 focus:outline-none focus:ring-2 focus:ring-blue-400 w-40 min-w-0"
+                    />
+                  </div>
                 </td>
                 <td class="px-5 py-3 whitespace-nowrap text-right">
                   <div class="flex items-center justify-end gap-1.5">
@@ -262,7 +273,7 @@
 import { ref, computed, onMounted } from 'vue'
 import * as XLSX from 'xlsx'
 import { getClasses, upsertClass, deleteClass } from '../../api/admin.js'
-import { getGradeStats, classCountOf, getGraduateMemberCounts } from '../../api/schoolClassesApi'
+import { getGradeStats, classCountOf, getGraduateMemberCounts, getTeacherInitialPassword } from '../../api/schoolClassesApi'
 import { getSeniorSchoolYear } from '../../utils/academicYear'
 import HelpBox from '../common/HelpBox.vue'
 import SchoolBasicSettings from './SchoolBasicSettings.vue'
@@ -288,6 +299,7 @@ const seniorYear = getSeniorSchoolYear()
 const classes = ref([])   // 교사 계정 [{ grade, class_no, teacher_name }]
 const stats = ref([])     // 학년도별 학급 수
 const gradCounts = ref({})
+const initialPassword = ref('')   // 새 교사 계정 초기 비밀번호 (관리자 전용 서버 저장소)
 const error = ref('')
 const saving = ref(false)
 
@@ -371,7 +383,8 @@ function getGradeBadgeClass(grade) {
 // ── 데이터 로드 ──────────────────────────────────────────────
 async function load() {
   try {
-    const [cls, st, gc] = await Promise.all([getClasses(), getGradeStats(), getGraduateMemberCounts()])
+    const [cls, st, gc, pw] = await Promise.all([getClasses(), getGradeStats(), getGraduateMemberCounts(), getTeacherInitialPassword()])
+    initialPassword.value = pw
     classes.value = cls
     stats.value = st
     gradCounts.value = gc
@@ -389,7 +402,7 @@ function onStatsSaved({ schoolYear } = {}) {
 function startEdit(row) {
   editing.value = { grade: row.grade, class_no: row.class_no, missing: !!row.missing }
   editTeacherName.value = row.missing ? '' : (row.teacher_name ?? '')
-  editPassword.value = ''
+  editPassword.value = row.missing ? initialPassword.value : ''   // 새 계정은 초기 비밀번호로 채움
 }
 
 async function saveEdit(row) {

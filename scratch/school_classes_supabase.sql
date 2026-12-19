@@ -212,7 +212,58 @@ select y, student_id, min(at)
 on conflict (admission_year, student_id) do nothing;
 
 -- ---------------------------------------------------------------------
--- 3. 권한
+-- 3. 새 교사 계정 초기 비밀번호 (관리자만 읽고 씀)
+--    config 표는 누구나 읽을 수 있어 넣지 않음. 값은 화면(학교 설정)에서 관리자가 한 번 입력
+-- ---------------------------------------------------------------------
+create table if not exists kcue_private.school_secrets (
+  key        text primary key,
+  value      text,
+  updated_at timestamptz not null default now(),
+  updated_by uuid
+);
+alter table kcue_private.school_secrets enable row level security;
+revoke all on kcue_private.school_secrets from public, anon, authenticated;
+
+create or replace function kcue_private.require_admin()
+returns uuid language plpgsql stable security definer set search_path = '' as $$
+declare v_uid uuid := auth.uid();
+begin
+  if not coalesce(v_uid is not null and exists (
+       select 1 from public.profiles p where p.id = v_uid and lower(p.role) = 'admin'), false) then
+    raise exception 'forbidden' using errcode = '42501';
+  end if;
+  return v_uid;
+end;
+$$;
+
+create or replace function public.school_teacher_initial_password_get()
+returns text language plpgsql stable security definer set search_path = '' as $$
+begin
+  perform kcue_private.require_admin();
+  return (select s.value from kcue_private.school_secrets s where s.key = 'teacher_initial_password');
+end;
+$$;
+
+create or replace function public.school_teacher_initial_password_set(p_password text)
+returns text language plpgsql security definer set search_path = '' as $$
+declare
+  v_uid uuid := kcue_private.require_admin();
+  v_pw  text := btrim(coalesce(p_password, ''));
+begin
+  if char_length(v_pw) < 4 or char_length(v_pw) > 64 then
+    raise exception '초기 비밀번호는 4~64자로 입력하세요';
+  end if;
+  insert into kcue_private.school_secrets (key, value, updated_at, updated_by)
+  values ('teacher_initial_password', v_pw, now(), v_uid)
+  on conflict (key) do update set value = excluded.value, updated_at = now(), updated_by = v_uid;
+  insert into kcue_private.audit_log (actor, action, detail)
+  values (v_uid, 'teacher_initial_password_set', '{}'::jsonb);   -- 비밀번호 자체는 기록하지 않음
+  return v_pw;
+end;
+$$;
+
+-- ---------------------------------------------------------------------
+-- 4. 권한
 -- ---------------------------------------------------------------------
 revoke execute on function public.school_grade_stats_list()                 from public, anon, authenticated;
 revoke execute on function public.school_grade_stats_save(integer, jsonb)    from public, anon, authenticated;
@@ -221,6 +272,11 @@ revoke execute on function app_private.admission_year_of(timestamptz)        fro
 revoke execute on function app_private.place_graduate_on_session()           from public, anon, authenticated;
 grant  execute on function public.school_grade_stats_list()                 to anon, authenticated;
 grant  execute on function public.school_grade_stats_save(integer, jsonb)    to authenticated;
+revoke execute on function kcue_private.require_admin()                      from public, anon, authenticated;
+revoke execute on function public.school_teacher_initial_password_get()      from public, anon, authenticated;
+revoke execute on function public.school_teacher_initial_password_set(text)  from public, anon, authenticated;
+grant  execute on function public.school_teacher_initial_password_get()      to authenticated;
+grant  execute on function public.school_teacher_initial_password_set(text)  to authenticated;
 
 commit;
 
