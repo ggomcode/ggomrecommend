@@ -4,8 +4,156 @@ import { Trash2, RotateCw, Plus, Save, Square, MousePointer2, Hash, Palette, Gri
 import { supabase } from '../../lib/supabase';
 import { getCachedBranding } from '../../lib/branding';
 
-const FloorPlanEditor = () => {
-  const containerRef = useRef(null);
+// 사용 금지 좌석: 구역 색을 옅게(불투명) 칠함. 반투명이면 겹친 아래 좌석이 비쳐 색이 달라 보임
+const paleColor = (hex) => {
+  const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || '').trim());
+  if (!m) return '#D1D1D6';
+  const n = parseInt(m[1], 16);
+  const mix = (c) => Math.round(c + (255 - c) * 0.55);
+  return '#' + [mix(n >> 16), mix((n >> 8) & 255), mix(n & 255)].map(v => v.toString(16).padStart(2, '0')).join('');
+};
+const seatFill = (zoneColor, disabled) => (disabled ? paleColor(zoneColor || '#5E5CE6') : (zoneColor || '#5E5CE6'));
+
+// 사용 금지 좌석의 빨간 X 를 좌석 그리기의 일부로 그림
+//  → 다른 좌석이 위에 겹치면 X 도 함께 가려짐 (예전에는 모든 좌석 위에 덧그려 아래 좌석 위로 X 가 올라왔음)
+if (!fabric.Group.prototype.__seatDisabledX) {
+  const drawObject = fabric.Group.prototype.drawObject;
+  fabric.Group.prototype.drawObject = function (ctx) {
+    drawObject.call(this, ctx);
+    if (!this.data || this.data.type === 'structure' || !this.data.isDisabled) return;
+    const w = this.width, h = this.height, ix = w * 0.15, iy = h * 0.15;
+    ctx.save();
+    ctx.strokeStyle = '#FF3B30';
+    ctx.lineWidth = 4;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-w / 2 + ix, -h / 2 + iy); ctx.lineTo(w / 2 - ix, h / 2 - iy);
+    ctx.moveTo(w / 2 - ix, -h / 2 + iy); ctx.lineTo(-w / 2 + ix, h / 2 - iy);
+    ctx.stroke();
+    ctx.restore();
+  };
+  fabric.Group.prototype.__seatDisabledX = true;
+}
+
+// ---- 좌석 위치 정렬 계산 (화면과 무관한 순수 계산: 시험하기 쉽게 분리) ----
+// items: [{ cx, cy }] 좌석 가운데 좌표 → 같은 순서로 정렬된 가운데 좌표
+const ALIGN_LINK = 120;   // 가운데끼리 가로·세로 모두 이보다 가까우면 같은 묶음(블록)
+const ALIGN_MERGE = 54;   // 줄 사이가 이보다 좁으면 다른 줄이 아니라 비뚤어진 것 → 좌석이 많은 줄로 합침
+const ALIGN_TIGHT = 120;  // 줄 사이가 이보다 좁으면 기본 간격으로, 넓으면 일부러 띄운 통로로 보고 유지
+function computeSeatAlignment(items, size = 72, step = 80) {
+  const n = items.length;
+  const median = (arr) => {
+    const s = [...arr].sort((a, b) => a - b);
+    const m = s.length >> 1;
+    return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+  };
+
+  // 1) 묶음 나누기
+  const parent = items.map((_, i) => i);
+  const find = (i) => (parent[i] === i ? i : (parent[i] = find(parent[i])));
+  for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
+    if (Math.abs(items[i].cx - items[j].cx) < ALIGN_LINK && Math.abs(items[i].cy - items[j].cy) < ALIGN_LINK) {
+      parent[find(i)] = find(j);
+    }
+  }
+  const groups = new Map();
+  items.forEach((_, i) => { const r = find(i); if (!groups.has(r)) groups.set(r, []); groups.get(r).push(i); });
+
+  // 2) 묶음마다 줄(세로 위치)·칸(가로 위치)을 찾아 맞춤
+  const target = items.map(p => ({ cx: p.cx, cy: p.cy }));
+  const gridOf = new Array(n);
+  const lineUp = (idx, key) => {
+    const sorted = [...idx].sort((a, b) => items[a][key] - items[b][key]);
+    let lines = [];
+    sorted.forEach(i => {
+      const v = items[i][key];
+      const last = lines[lines.length - 1];
+      if (last && v - median(last.members.map(m => items[m][key])) <= size / 2) last.members.push(i);
+      else lines.push({ members: [i] });
+    });
+    lines.forEach(l => { l.pos = median(l.members.map(m => items[m][key])); });
+    // 너무 가까운 두 줄은 좌석이 많은 줄로 합침 (좌석 한두 개가 어긋났다고 줄 전체를 밀지 않도록)
+    for (;;) {
+      let k = -1, gap = Infinity;
+      for (let a = 1; a < lines.length; a++) {
+        const g = lines[a].pos - lines[a - 1].pos;
+        if (g < ALIGN_MERGE && g < gap) { gap = g; k = a; }
+      }
+      if (k < 0) break;
+      const A = lines[k - 1], B = lines[k];
+      const keep = B.members.length > A.members.length ? B : A;
+      lines.splice(k - 1, 2, { members: [...A.members, ...B.members], pos: keep.pos });
+    }
+    // 좌석이 가장 많은 줄은 제자리, 나머지는 간격을 맞춰 차례로 (통로 간격은 그대로)
+    let anchor = 0;
+    lines.forEach((l, a) => { if (l.members.length > lines[anchor].members.length) anchor = a; });
+    const pos = lines.map(l => l.pos);
+    const next = [...pos];
+    for (let a = anchor + 1; a < lines.length; a++) {
+      const g = pos[a] - pos[a - 1];
+      next[a] = next[a - 1] + (g < ALIGN_TIGHT ? step : g);
+    }
+    for (let a = anchor - 1; a >= 0; a--) {
+      const g = pos[a + 1] - pos[a];
+      next[a] = next[a + 1] - (g < ALIGN_TIGHT ? step : g);
+    }
+    lines.forEach((l, a) => l.members.forEach(m => { target[m][key] = Math.round(next[a]); }));
+    return next.map(Math.round);
+  };
+  // 큰 묶음부터 맞추고, 작은 묶음은 이미 맞춘 묶음의 줄·칸과 조금(20px 이내) 어긋나 있으면 통째로 옮겨 맞춤
+  //  (통로 건너편 블록끼리도 줄이 이어지도록. 묶음 안의 간격은 그대로)
+  const fixed = { cx: [], cy: [] };
+  const snapGroup = (idx, key, lines) => {
+    const deltas = [];
+    lines.forEach(v => {
+      let best = null;
+      fixed[key].forEach(f => { if (best === null || Math.abs(f - v) < Math.abs(best)) best = f - v; });
+      if (best !== null && best !== 0 && Math.abs(best) <= 20) deltas.push(best);
+      if (best === 0) deltas.push(0);
+    });
+    const shift = deltas.length ? Math.round(median(deltas)) : 0;
+    if (shift) idx.forEach(i => { target[i][key] += shift; });
+    const moved = lines.map(v => v + shift);
+    fixed[key].push(...moved);
+    return moved;
+  };
+  [...groups.values()].sort((a, b) => b.length - a.length).forEach(idx => {
+    const ys = snapGroup(idx, 'cy', lineUp(idx, 'cy'));
+    const xs = snapGroup(idx, 'cx', lineUp(idx, 'cx'));
+    idx.forEach(i => { gridOf[i] = { xs, ys }; });
+  });
+
+  // 3) 겹친 좌석은 가장 가까운 빈칸으로 (적게 움직이는 좌석부터 자리를 잡음)
+  const order = items.map((_, i) => i).sort((a, b) =>
+    Math.hypot(target[a].cx - items[a].cx, target[a].cy - items[a].cy) -
+    Math.hypot(target[b].cx - items[b].cx, target[b].cy - items[b].cy));
+  const placed = [];
+  const free = (c) => !placed.some(p => Math.abs(p.cx - c.cx) < size - 1 && Math.abs(p.cy - c.cy) < size - 1);
+  const result = new Array(n);
+  order.forEach(i => {
+    let spot = target[i];
+    if (!free(spot)) {
+      const { xs, ys } = gridOf[i];
+      const cxs = new Set(xs), cys = new Set(ys);
+      for (let k = -3; k <= 3; k++) { cxs.add(spot.cx + k * step); cys.add(spot.cy + k * step); }
+      let best = null, bestD = Infinity;
+      cxs.forEach(cx => cys.forEach(cy => {
+        const c = { cx, cy };
+        if (!free(c)) return;
+        // 가까운 칸 우선 · 같은 줄 옆자리를 위아래보다 조금 더 선호 · 기존 줄·칸 밖이면 덜 선호
+        const d = Math.hypot(cx - items[i].cx, (cy - items[i].cy) * 1.2)
+          + (xs.includes(cx) ? 0 : step / 2) + (ys.includes(cy) ? 0 : step / 2);
+        if (d < bestD) { bestD = d; best = c; }
+      }));
+      if (best) spot = best;
+    }
+    placed.push(spot);
+    result[i] = spot;
+  });
+  return result;
+}
+
+const FloorPlanEditor = () => {  const containerRef = useRef(null);
   const fabricRef = useRef(null);
   const [selectedSeat, setSelectedSeat] = useState(null);
   const [seatNumber, setSeatNumber] = useState('');
@@ -268,23 +416,7 @@ const FloorPlanEditor = () => {
           ctx.restore();
         }
       }
-      canvas.getObjects().forEach(o => {
-        if (!o.data?.isDisabled) return;
-        const coords = typeof o.calcOCoords === 'function' ? o.calcOCoords() : o.oCoords;   // 화면 이동 중에도 정확한 위치
-        if (!coords) return;
-        const { tl, tr, bl, br } = coords;
-        const inset = (a, b) => ({ x: a.x + (b.x - a.x) * 0.15, y: a.y + (b.y - a.y) * 0.15 });
-        const p1 = inset(tl, br), p2 = inset(br, tl), p3 = inset(tr, bl), p4 = inset(bl, tr);
-        ctx.save();
-        ctx.strokeStyle = '#FF3B30';
-        ctx.lineWidth = 4;
-        ctx.lineCap = 'round';
-        ctx.beginPath();
-        ctx.moveTo(p1.x, p1.y); ctx.lineTo(p2.x, p2.y);
-        ctx.moveTo(p3.x, p3.y); ctx.lineTo(p4.x, p4.y);
-        ctx.stroke();
-        ctx.restore();
-      });
+      // (사용 금지 좌석의 빨간 X 는 좌석 자체 그리기에서 그림: 파일 위쪽 drawObject 참고)
     });
 
     // Resize Observer for Auto-Centering
@@ -1002,11 +1134,10 @@ const FloorPlanEditor = () => {
     }
 
     // Standard Seat Rendering
-    const group = buildSeatGroup(seatData.display_number || seatData.seat_number, seatData.zone_color || '#5E5CE6', {
+    const group = buildSeatGroup(seatData.display_number || seatData.seat_number, seatFill(seatData.zone_color, seatData.is_disabled), {
       left: seatData.pos_x,
       top: seatData.pos_y,
       angle: seatData.rotation,
-      opacity: seatData.is_disabled ? 0.45 : 1,
       data: {
         id: seatData.id, 
         type: 'seat',
@@ -1057,10 +1188,11 @@ const FloorPlanEditor = () => {
           disabledReason: seatDisabled ? (disabledReason.trim() || null) : null,
           isDirty: true
         });
-        selectedSeat.set('opacity', seatDisabled ? 0.45 : 1);
+        selectedSeat.set('opacity', 1);
         
         const rect = selectedSeat.getObjects().find(obj => obj.type === 'rect');
-        if (rect) rect.set('fill', zoneColor);
+        if (rect) rect.set('fill', seatFill(zoneColor, seatDisabled));
+        selectedSeat.set('dirty', true);   // 저장된 그림(캐시)을 다시 그려 X 표시 반영
 
         const textObj = selectedSeat.getObjects().find(obj => obj.type === 'i-text');
         if (textObj) textObj.set('text', displayNumber);
@@ -1566,28 +1698,11 @@ const FloorPlanEditor = () => {
     }
   };
 
-  // 기존 좌석들의 칸 간격(가로·세로)을 구함: 같은 줄에서 바로 옆 좌석까지의 거리 중 가장 흔한 값
-  const seatPitch = (seats, axis) => {
-    const main = axis === 'x' ? 'left' : 'top';
-    const cross = axis === 'x' ? 'top' : 'left';
-    const counts = new Map();
-    seats.forEach(a => {
-      let best = Infinity;
-      seats.forEach(b => {
-        if (a === b || Math.abs(a[cross] - b[cross]) > 10) return;
-        const d = Math.round(b[main] - a[main]);
-        if (d > SEAT_SIZE / 2 && d < best) best = d;
-      });
-      if (best <= SEAT_SIZE * 2) counts.set(best, (counts.get(best) || 0) + 1);
-    });
-    let pitch = SEAT_STEP, top = 0;
-    counts.forEach((n, d) => { if (n > top) { top = n; pitch = d; } });
-    return pitch;
-  };
-
-  // 위치 정렬: 새로 놓거나 옮긴 좌석을 기존 좌석의 줄·칸에 맞춤
-  //  · 기존 좌석과 같은 줄/칸, 또는 바로 옆 칸(기존 좌석 간격과 같은 거리) 중 가장 가까운 곳으로 이동
-  //  · 구조물은 예전처럼 가까운(30px 이내) 줄·칸에만 맞춤
+  // 위치 정렬: 모든 좌석을 반듯하게
+  //  · 살짝 돌아간 좌석은 가장 가까운 90° 단위로 바로 세움 (가운데 기준이라 자리는 그대로)
+  //  · 붙어 있는 좌석 묶음(블록)마다 줄·칸을 찾아 한 줄로 맞추고, 좁거나 겹친 간격은 기본 간격(책상 + 8px)으로
+  //  · 넓게 띄운 통로는 그대로, 겹친 좌석은 가장 가까운 빈칸으로
+  //  · 구조물은 예전처럼 옮긴 것만 가까운(30px 이내) 줄·칸에 맞춤
   const alignPositions = () => {
     saveToHistory();
     // 여러 개를 선택한 채면 좌표가 선택 묶음 기준(상대값)이라 계산이 틀어짐 → 선택을 풀어 실제 좌표로
@@ -1596,64 +1711,26 @@ const FloorPlanEditor = () => {
     const THRESHOLD = 30; // Pixel threshold to consider aligned
 
     const isSeat = (o) => o.data && o.data.type !== 'structure';
-    // 두 좌석이 겹치는지 (1px 여유)
-    const overlaps = (a, b) => Math.abs(a.x - b.x) < SEAT_SIZE - 1 && Math.abs(a.y - b.y) < SEAT_SIZE - 1;
+    const seats = objects.filter(isSeat);
 
-    // 기준 좌석: 옮기지 않은 좌석. 단, 저장된 배치에서 이미 다른 좌석과 겹친 좌석은 다시 놓을 대상으로 돌림
-    const cleanSeats = [];
-    const dirtySeats = [];
-    objects.filter(isSeat).forEach(o => {
-      const p = { x: o.left, y: o.top };
-      if (o.data?.isDirty || cleanSeats.some(c => overlaps(p, { x: c.left, y: c.top }))) dirtySeats.push(o);
-      else cleanSeats.push(o);
+    seats.forEach(o => {
+      const angle = (((Math.round((o.angle || 0) / 90) * 90) % 360) + 360) % 360;
+      if (angle !== (o.angle || 0)) {
+        const c = o.getCenterPoint();
+        o.set('angle', angle);
+        o.setPositionByOrigin(c, 'center', 'center');
+      }
+      o.setCoords();
     });
 
-    if (cleanSeats.length > 0 && dirtySeats.length > 0) {
-      // 배운 칸 간격이 책상보다 좁거나(겹침) 너무 넓으면(벌어진 간격·통로) 버리고 기본 간격(책상 + 8px)을 씀
-      const sane = (p) => (p >= SEAT_SIZE && p <= SEAT_SIZE * 1.25 ? p : SEAT_STEP);
-      const pitchX = sane(seatPitch(cleanSeats, 'x'));
-      const pitchY = sane(seatPitch(cleanSeats, 'y'));
-      const placed = cleanSeats.map(o => ({ x: o.left, y: o.top }));
-      const xs = new Set(placed.map(p => Math.round(p.x)));
-      const ys = new Set(placed.map(p => Math.round(p.y)));
-
-      // v 근처의 줄·칸 후보: 기준 줄·칸과 그 바로 옆 칸(배운 간격·기본 간격) 중 window 안에 있는 것.
-      // 하나도 없으면 v 그대로(맞추지 않음: 일부러 띄운 통로는 유지)
-      const around = (v, anchors, pitch, window) => {
-        const out = new Set();
-        anchors.forEach(a => [a, a - pitch, a + pitch, a - SEAT_STEP, a + SEAT_STEP].forEach(c => {
-          if (Math.abs(v - c) <= window) out.add(c);
-        }));
-        return out.size ? [...out] : [v];
-      };
-      const spotsFor = (obj, k) => {
-        const cands = [];
-        around(obj.left, xs, pitchX, pitchX * k).forEach(cx => around(obj.top, ys, pitchY, pitchY * k).forEach(cy => {
-          cands.push({ x: cx, y: cy, d: Math.hypot(obj.left - cx, obj.top - cy) });
-        }));
-        return cands.sort((a, b) => a.d - b.d);
-      };
-      const distToPlaced = (o) => Math.min(...placed.map(p => Math.hypot(o.left - p.x, o.top - p.y)));
-
-      // 기존 좌석에 가까운 것부터 차례로 놓음 (이어 놓은 좌석이 다음 좌석의 기준이 됨)
-      const todo = [...dirtySeats];
-      while (todo.length) {
-        todo.sort((a, b) => distToPlaced(a) - distToPlaced(b));
-        const obj = todo.shift();
-        const free = (c) => !placed.some(p => overlaps(c, p));
-        // 반 칸 남짓 안의 줄·칸에 맞추고, 거기가 모두 겹치면 범위를 넓혀 가장 가까운 빈자리
-        const spot = spotsFor(obj, 0.6).find(free) || spotsFor(obj, 1.6).find(free);
-        if (spot) {
-          obj.set({ left: spot.x, top: spot.y });
-          obj.setCoords();
-        }
-        const p = { x: obj.left, y: obj.top };
-        placed.push(p);
-        xs.add(Math.round(p.x)); ys.add(Math.round(p.y));
-      }
-    }
-
-    const dirtyObjs = objects.filter(o => o.data?.isDirty && !(isSeat(o) && cleanSeats.length > 0));
+    const items = seats.map(o => { const c = o.getCenterPoint(); return { cx: c.x, cy: c.y }; });
+    const targets = computeSeatAlignment(items, SEAT_SIZE, SEAT_STEP);
+    seats.forEach((o, i) => {
+      o.setPositionByOrigin(new fabric.Point(targets[i].cx, targets[i].cy), 'center', 'center');
+      o.setCoords();
+      if (o.data) delete o.data.isDirty;
+    });
+    const dirtyObjs = objects.filter(o => o.data?.isDirty && !isSeat(o));
     const cleanObjs = objects.filter(o => !o.data?.isDirty);
 
     // Extract anchor coordinates
