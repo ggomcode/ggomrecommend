@@ -171,6 +171,12 @@ export const RollbookModel = {
       }
     }
 
+    // Supabase 명단에서 만든 행이면 끝 칸에 개인별 출결특기사항 JSON ('__notes__' 머리)
+    let notesCol = -1;
+    for (let hIdx = 0; hIdx <= 2 && notesCol === -1; hIdx++) {
+      notesCol = (csvRows[hIdx] || []).findIndex(v => String(v || '').trim() === '__notes__');
+    }
+
     // Fallback timetable column layout if headers are missing or not matched:
     // 월1~6 (34~51), 화1~7 (52~72), 수1~6 (73~90), 목1~7 (91~111), 금1~6 (112~129)
     const fallbackDayPrefixes = [
@@ -251,6 +257,16 @@ export const RollbookModel = {
         }
       });
 
+      let notes;
+      if (notesCol !== -1) {
+        try {
+          const parsed = JSON.parse(row[notesCol] || '[]');
+          notes = Array.isArray(parsed) ? parsed : [];
+        } catch {
+          notes = [];
+        }
+      }
+
       students.push({
         ban: parseInt(ban, 10),
         num: parseInt(num, 10),
@@ -262,7 +278,8 @@ export const RollbookModel = {
         studentId,
         electiveSubjects,
         weeklyAtt,
-        timetable
+        timetable,
+        ...(notes ? { notes } : {})
       });
     }
 
@@ -1062,6 +1079,7 @@ export const RollbookModel = {
    * 특수교육대상 또는 순회학생 여부 판별 (P열 비고 기준)
    */
   isSpecialOrItinerantStudent(student) {
+    if (Array.isArray(student?.notes)) return student.notes.some(n => n.kind === '특수' || n.kind === '순회');
     const pRemark = String(student?.pRemark || '');
     return /특수|순회/.test(pRemark);
   },
@@ -1382,9 +1400,9 @@ export const RollbookModel = {
           if (existingReason || existingStatus) inferredSource = 'registry';
         }
 
-        if (!existingReason && !existingStatus && matchedStudent?.weeklyAtt) {
+        if (!existingReason && !existingStatus && matchedStudent && (matchedStudent.weeklyAtt || matchedStudent.notes)) {
           const dow = AcademicConfig.getDayOfWeek(dateStr);
-          const wType = String(matchedStudent.weeklyAtt[dow]?.type || '').trim();
+          const wType = String(this.getWeeklyAttOn(matchedStudent, dow, dateStr)?.type || '').trim();
           if (wType.includes('체험')) {
             existingStatus = '인(체험)';
             inferredSource = 'weekly';
@@ -2003,6 +2021,21 @@ export const RollbookModel = {
    */
   isStudentEnrolledOnDate(student, dateStr = null) {
     if (!student) return false;
+    // 새 방식: 학적변동 특기사항을 날짜순으로 (나감: 그날까지 재적 / 들어옴: 그날부터 재적, 전입 후 자퇴처럼 여러 번도)
+    if (Array.isArray(student.notes)) {
+      const events = student.notes
+        .filter(n => n.kind === '학적변동' && n.start_date)
+        .map(n => ({ date: n.start_date, entry: /전입|재입학|편입/.test(n.sub_type || '') }))
+        .sort((a, b) => a.date.localeCompare(b.date));
+      if (!events.length) return true;
+      if (!dateStr) return events[events.length - 1].entry;
+      let enrolled = !events[0].entry;
+      for (const ev of events) {
+        if (ev.entry && ev.date <= dateStr) enrolled = true;
+        else if (!ev.entry && ev.date < dateStr) enrolled = false;
+      }
+      return enrolled;
+    }
     const pRemark = (student.pRemark || '').trim();
     const changeDate = student.enrollmentChangeDate || '';
     const isExit = /자퇴|전출|유예/.test(pRemark);
@@ -2029,19 +2062,74 @@ export const RollbookModel = {
     if (!this.isStudentEnrolledOnDate(student, dateStr)) {
       return { text: pRemark || '비재적', isShaded: true };
     }
-    if (pRemark.includes('위탁') && !/자퇴|전출|유예/.test(pRemark)) {
-      return { text: pRemark, isShaded: true };
+    if (this.hasStudentMark(student, '위탁', dateStr)) {
+      return { text: Array.isArray(student.notes) ? '위탁' : pRemark, isShaded: true };
     }
-    if (showSpecialStudent && pRemark.includes('특수')) return { text: '특', isShaded: true };
-    if (pRemark.includes('파스') || pRemark.includes('패스')) {
-      const isPassActive = !dateStr || (dateStr >= AcademicConfig.passStartDate && dateStr <= AcademicConfig.passEndDate);
-      if (isPassActive) {
-        return { text: '파', isShaded: true };
-      }
-      return { text: '', isShaded: false };
+    if (showSpecialStudent && this.hasStudentMark(student, '특수', dateStr)) return { text: '특', isShaded: true };
+    if (this.hasStudentMark(student, '파스', dateStr)) return { text: '파', isShaded: true };
+    if (!Array.isArray(student?.notes) && (pRemark.includes('파스') || pRemark.includes('패스'))) {
+      return { text: '', isShaded: false }; // 예전 시트: 파스 운영 기간 밖
     }
-    if (pRemark.includes('순회')) return { text: '순', isShaded: true };
+    if (this.hasStudentMark(student, '순회', dateStr)) return { text: '순', isShaded: true };
     return { text: '', isShaded: false };
+  },
+
+  // ── 개인별 출결특기사항 (Supabase rollbook_student_notes → student.notes) ──
+  //  student.notes 가 있으면(새 방식) 특기사항의 기간으로, 없으면(예전 시트) P열 비고 글자로 판단
+
+  _noteCovers(note, dateStr) {
+    if (!dateStr) return true;
+    if (note.start_date && dateStr < note.start_date) return false;
+    if (note.end_date && dateStr > note.end_date) return false;
+    return true;
+  },
+
+  /** 그 날짜에 특기사항(위탁·특수·순회·파스·현체·학교행사)이 걸려 있는지 */
+  hasStudentMark(student, kind, dateStr = null) {
+    if (!student) return false;
+    if (Array.isArray(student.notes)) {
+      return student.notes.some(n => n.kind === kind && this._noteCovers(n, dateStr));
+    }
+    const p = String(student.pRemark || '');
+    switch (kind) {
+      case '위탁': return p.includes('위탁') && !/자퇴|전출|유예/.test(p);
+      case '특수': return p.includes('특수');
+      case '순회': return p.includes('순회');
+      case '파스': return (p.includes('파스') || p.includes('패스'))
+        && (!dateStr || (dateStr >= AcademicConfig.passStartDate && dateStr <= AcademicConfig.passEndDate));
+      default: return false;
+    }
+  },
+
+  /** 그 날짜·요일의 정기 결석·지각·조퇴 { type, time, lunch } (특기사항 기간 반영) */
+  getWeeklyAttOn(student, dayOfWeek, dateStr = null) {
+    if (!student) return null;
+    if (Array.isArray(student.notes)) {
+      const n = student.notes.find(x => x.kind === '정기출결'
+        && String(x.weekdays || '').split(/[,\s·/]+/).includes(dayOfWeek)
+        && this._noteCovers(x, dateStr));
+      return n ? { type: n.sub_type || '미인정', time: n.time_text || '결석', lunch: n.lunch || '' } : null;
+    }
+    return student.weeklyAtt ? (student.weeklyAtt[dayOfWeek] || null) : null;
+  },
+
+  /** 기간 안 특기사항으로 비고 글자 만들기 (새 방식 학생) */
+  _remarkFromNotesOn(student, dateOrDays, showSpecialStudent) {
+    const dates = Array.isArray(dateOrDays)
+      ? dateOrDays.map(d => (typeof d === 'string' ? d : d && d.dateStr)).filter(Boolean)
+      : [typeof dateOrDays === 'string' ? dateOrDays : (dateOrDays && dateOrDays.dateStr)].filter(Boolean);
+    const on = (kind) => dates.length
+      ? dates.some(d => this.hasStudentMark(student, kind, d))
+      : this.hasStudentMark(student, kind, null);
+    const parts = [];
+    (student.notes || []).filter(n => n.kind === '학적변동').forEach(n => { if (n.sub_type && !parts.includes(n.sub_type)) parts.push(n.sub_type); });
+    if (showSpecialStudent && on('특수')) parts.push('특수');
+    if (on('순회')) parts.push('순회');
+    if (on('위탁')) parts.push('위탁');
+    if (on('파스')) parts.push('파스');
+    if (dates.length && on('현체')) parts.push('현체');
+    if (dates.length && on('학교행사')) parts.push('행사');
+    return parts.join(', ');
   },
 
   /**
@@ -2833,30 +2921,35 @@ export const RollbookModel = {
     if (!this.isStudentEnrolledOnDate(student, dateStr)) {
       return { text: pRemark || '제외', isShaded: true, is50Dark: true, isPresent: false, category: 'drop', isExcludedByEnrollment: true };
     }
-    if (pRemark.includes('위탁') && !/자퇴|전출|유예/.test(pRemark)) {
-      return { text: pRemark, isShaded: true, is50Dark: true, isPresent: false, category: 'drop' };
+    if (this.hasStudentMark(student, '위탁', dateStr)) {
+      return { text: Array.isArray(student.notes) ? '위탁' : pRemark, isShaded: true, is50Dark: true, isPresent: false, category: 'drop' };
     }
 
     // 2. 특수 -> '특' (10% tint) (showSpecialStudent가 true일 때만 '특'으로 표시)
-    if (showSpecialStudent && pRemark.includes('특수')) {
+    if (showSpecialStudent && this.hasStudentMark(student, '특수', dateStr)) {
       return { text: '특', isShaded: true, is50Dark: false, isPresent: false, category: 'special' };
     }
 
-    // 3. 파스 -> '파' (10% tint) - 9/22(화) ~ 11/17(화) 운영 기간 중에만 적용
-    if (pRemark.includes('파스') || pRemark.includes('패스')) {
-      const isPassActive = !dateStr || (dateStr >= AcademicConfig.passStartDate && dateStr <= AcademicConfig.passEndDate);
-      if (isPassActive) {
-        return { text: '파', isShaded: true, is50Dark: false, isPresent: false, category: 'special' };
-      }
+    // 3. 파스 -> '파' (10% tint) - 참여 기간(예전 시트: 학교 운영 기간) 중에만 적용
+    if (this.hasStudentMark(student, '파스', dateStr)) {
+      return { text: '파', isShaded: true, is50Dark: false, isPresent: false, category: 'special' };
     }
 
     // 4. 순회 -> '순' (10% tint)
-    if (pRemark.includes('순회')) {
+    if (this.hasStudentMark(student, '순회', dateStr)) {
       return { text: '순', isShaded: true, is50Dark: false, isPresent: false, category: 'special' };
     }
 
-    // 5. Weekly recurring absence/early departure ('출결사항' 시트 연동)
-    const att = student.weeklyAtt ? student.weeklyAtt[dayOfWeek] : null;
+    // 4-1. 개인별 특기사항의 현체·학교행사 기간 (출결기록·대장이 있으면 getEffectiveStudentPeriodStatus 에서 그 기록이 우선)
+    if (dateStr && this.hasStudentMark(student, '현체', dateStr)) {
+      return { text: '체', isShaded: true, is50Dark: false, isPresent: false, category: 'cheheom', isNoteScheduled: true };
+    }
+    if (dateStr && this.hasStudentMark(student, '학교행사', dateStr)) {
+      return { text: this.getStatusDisplayText('인(공결)') || '공', isShaded: true, is50Dark: false, isPresent: false, category: 'gonggyeol', isNoteScheduled: true };
+    }
+
+    // 5. Weekly recurring absence/early departure ('출결사항' 시트 / 개인별 특기사항 정기출결)
+    const att = this.getWeeklyAttOn(student, dayOfWeek, dateStr);
     if (att && att.type) {
       const type = att.type.trim();
       const time = (att.time || '').trim();
@@ -2934,7 +3027,9 @@ export const RollbookModel = {
    * @param {string|Object|Array} dateOrDays - 'YYYY-MM-DD', dayInfo object, or array of days
    * @param {boolean} showSpecialStudent - Whether to display '특수' mark in remarks
    */
-  getDisplayRemark(pRemark, dateOrDays, showSpecialStudent = false) {
+  getDisplayRemark(pRemark, dateOrDays, showSpecialStudent = false, student = null) {
+    // 새 방식 학생: 그 날짜(들)에 걸린 특기사항으로 비고를 만듦
+    if (student && Array.isArray(student.notes)) return this._remarkFromNotesOn(student, dateOrDays, showSpecialStudent);
     if (!pRemark) return '';
     let result = pRemark;
 
@@ -3028,7 +3123,7 @@ export const RollbookModel = {
    * Get effective display remark
    */
   getEffectiveDisplayRemark(pRemark, studentId, dateOrDays, overridesMap = null, showSpecialStudent = false, student = null, registryMap = null) {
-    const base = this.getDisplayRemark(pRemark, dateOrDays, showSpecialStudent);
+    const base = this.getDisplayRemark(pRemark, dateOrDays, showSpecialStudent, student);
     if (!studentId || !dateOrDays) return base;
 
     const dayList = Array.isArray(dateOrDays)
@@ -3069,8 +3164,8 @@ export const RollbookModel = {
       }
 
       // Check weekly recurring attendance for remark text ('생리', '체험', '경조사', '전염병')
-      if (student && student.weeklyAtt && dayOfWeek) {
-        const att = student.weeklyAtt[dayOfWeek];
+      if (student && dayOfWeek) {
+        const att = this.getWeeklyAttOn(student, dayOfWeek, dStr);
         if (att && att.type) {
           const rText = this.getStatusRemarkText(att.type);
           if (rText) extraRemarks.add(rText);
@@ -3090,17 +3185,16 @@ export const RollbookModel = {
    * Check if a student is eligible for lunch on a specific day
    */
   isStudentEatingLunch(student, dayOfWeek, dateStr = null) {
-    const pRemark = student.pRemark;
     if (!this.isStudentEnrolledOnDate(student, dateStr)) {
       return false;
     }
 
     // 순회, 위탁 -> Always excluded from lunch
-    if (pRemark.includes('순회') || (pRemark.includes('위탁') && !/자퇴|전출|유예/.test(pRemark))) {
+    if (this.hasStudentMark(student, '순회', dateStr) || this.hasStudentMark(student, '위탁', dateStr)) {
       return false;
     }
 
-    const att = student.weeklyAtt[dayOfWeek];
+    const att = this.getWeeklyAttOn(student, dayOfWeek, dateStr);
     // If lunch is explicitly 'X', excluded regardless of absence type
     if (att && att.lunch && att.lunch.trim().toUpperCase() === 'X') {
       return false;
@@ -3753,9 +3847,10 @@ export const RollbookModel = {
       });
     }
 
-    // 고정 주간 체험학습이 시트에 있는 경우 해당 요일 날짜들도 후보에 포함
+    // 고정 주간 체험학습(시트 / 정기출결 특기사항)과 개인별 특기사항 현체 기간의 날짜들도 후보에 포함
     const studentsWithWeeklyExp = filteredStudents.filter(st =>
-      st.weeklyAtt && Object.values(st.weeklyAtt).some(w => w && w.type && w.type.includes('체험'))
+      (st.weeklyAtt && Object.values(st.weeklyAtt).some(w => w && w.type && w.type.includes('체험')))
+      || (Array.isArray(st.notes) && st.notes.some(n => n.kind === '현체'))
     );
     if (studentsWithWeeklyExp.length > 0 && calcStart <= calcEnd) {
       const dayNames = ['일', '월', '화', '수', '목', '금', '토'];
@@ -3770,7 +3865,7 @@ export const RollbookModel = {
             const dd = String(cur.getDate()).padStart(2, '0');
             const dStr = `${yyyy}-${mm}-${dd}`;
             studentsWithWeeklyExp.forEach(st => {
-              if (st.weeklyAtt[dow]?.type?.includes('체험')) {
+              if (this.getWeeklyAttOn(st, dow, dStr)?.type?.includes('체험') || this.hasStudentMark(st, '현체', dStr)) {
                 addCandidate(st.studentId, dStr);
               }
             });
@@ -4062,7 +4157,7 @@ export const RollbookModel = {
             const dd = String(cur.getDate()).padStart(2, '0');
             const dStr = `${yyyy}-${mm}-${dd}`;
             studentsWithWeeklyRetention.forEach(st => {
-              if (this.classifyRetentionAttendanceType(st.weeklyAtt[dow]?.type)) {
+              if (this.classifyRetentionAttendanceType(this.getWeeklyAttOn(st, dow, dStr)?.type)) {
                 addCandidate(st.studentId, dStr);
               }
             });

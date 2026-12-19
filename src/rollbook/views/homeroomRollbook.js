@@ -140,7 +140,9 @@ export const HomeroomRollbookView = {
     );
 
     const rowsHtml = activeStudents.map((st, idx) => {
-      const isSimpleEntrusted = st.pRemark.includes('위탁') && !/자퇴|전출|유예/.test(st.pRemark);
+      const isSimpleEntrusted = Array.isArray(st.notes)
+        ? days.length > 0 && days.every(d => RollbookModel.hasStudentMark(st, '위탁', d.dateStr))
+        : (st.pRemark.includes('위탁') && !/자퇴|전출|유예/.test(st.pRemark));
       const isDarkRow = isSimpleEntrusted;
       const darkClass = isDarkRow ? 'row-dark-50' : '';
 
@@ -328,7 +330,7 @@ export const HomeroomRollbookView = {
           </td>`;
       });
 
-      const baseRemark = RollbookModel.getDisplayRemark(st.pRemark, days, showSpecialStudents);
+      const baseRemark = RollbookModel.getDisplayRemark(st.pRemark, days, showSpecialStudents, st);
 
       return `
         <tr class="homeroom-student-row ${darkClass}">

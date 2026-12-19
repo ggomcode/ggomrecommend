@@ -1,6 +1,7 @@
 import { supabase } from '../utils/supabaseClient.js';
 import { decryptText } from '../utils/cryptoUtils.js';
 import { fetchSchoolEventRows, schoolEventsToCsv } from '../api/scheduleApi.js';
+import { fetchRollbookAttendanceCsv } from '../api/rollbookRosterApi.js';
 
 function getRollbookSecretToken() {
   try {
@@ -641,9 +642,22 @@ export const SheetAPI = {
     }
   },
 
+  /**
+   * 명단·개인별 시간표·개인별 출결특기사항: Supabase 에서 예전 '출결사항' 탭과 같은 모양의 CSV 로.
+   * 시간표를 아직 안 올렸거나 조회 실패면 null → 예전 '출결사항' 시트 탭을 읽음
+   */
+  async fetchRosterCsv() {
+    try {
+      return await fetchRollbookAttendanceCsv(getRollbookSecretToken() || null);
+    } catch (e) {
+      console.warn('명단·시간표(rollbook_timetables) 조회 실패 → 시트 사용:', e);
+      return null;
+    }
+  },
+
   async fetchFreshSheetsAndUpdateCache() {
     const [attData, holData] = await Promise.all([
-      this.fetchSheetCsv(this.gidAttendance),
+      this.fetchRosterCsv().then(csv => csv ?? this.fetchSheetCsv(this.gidAttendance)),
       this.fetchSchoolEventsCsv().then(csv => csv ?? this.fetchSheetCsv(this.gidHolidays))
     ]);
     this._writeSheetCache(attData, holData);

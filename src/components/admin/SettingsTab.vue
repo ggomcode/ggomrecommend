@@ -543,6 +543,12 @@
                 </button>
               </div>
             </div>
+
+            <!-- 출석부 명단·개인별 시간표·개인별 출결특기사항 (예전 '시간표'·'출결사항' 탭 대신 Supabase) -->
+            <div class="pt-3 border-t border-slate-200/60 dark:border-slate-800 space-y-3">
+              <RollbookTimetablePanel @changed="rollbookNotesPanel?.reload()" />
+              <RollbookStudentNotesPanel ref="rollbookNotesPanel" />
+            </div>
           </div>
         </div>
       </div>
@@ -1477,6 +1483,8 @@ import { getCurrentAcademicYear, compileComprehensiveStatPayload, loadComprehens
 import { extractSheetId } from '../../api/statApi.js'
 import AdmissionSchedulePanel from './AdmissionSchedulePanel.vue'
 import SchoolEventsPanel from './SchoolEventsPanel.vue'
+import RollbookTimetablePanel from './RollbookTimetablePanel.vue'
+import RollbookStudentNotesPanel from './RollbookStudentNotesPanel.vue'
 import { dialog } from '../common/dialog.js'
 import { archiveBeforeReset, getDefaultArchiveYear } from '../../api/yearArchiveApi.js'
 import YearArchivePanel from '../common/YearArchivePanel.vue'
@@ -1619,6 +1627,7 @@ const isGeneratingAllAi = ref(false)
 const allAiProgressMessage = ref('')
 
 
+const rollbookNotesPanel = ref(null) // 시간표를 새로 올리면 특기사항 칸의 학생 목록도 다시 읽음
 const googleSheetRollbookId = ref('')
 const realGoogleSheetRollbookId = ref('')
 const hasGoogleSheetRollbookId = ref(false)
