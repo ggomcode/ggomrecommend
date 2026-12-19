@@ -94,8 +94,6 @@
     <!-- 진급명렬 (구글 시트 '진급명렬' 탭 대체) -->
     <KcuePromotionRosterPanel class="mb-5" />
 
-    <!-- 출석부 개인별 시간표 (구글 시트 '시간표' 탭 대체) · 개인별 출결특기사항은 학년 출석관리 > 출결 관리 & 부가기능 으로 옮김 -->
-    <RollbookTimetablePanel class="mb-5" />
 
     <!-- 학생 추가 폼 -->
     <div v-if="showAddForm" class="mb-5 rounded-xl"
@@ -586,7 +584,6 @@ import { getSeniorSchoolYear } from '../../utils/academicYear'
 import HelpBox from '../common/HelpBox.vue'
 import KcueStudentAuthPanel from './KcueStudentAuthPanel.vue'
 import KcuePromotionRosterPanel from './KcuePromotionRosterPanel.vue'
-import RollbookTimetablePanel from './RollbookTimetablePanel.vue'
 import { dialog } from '../common/dialog.js'
 import { confirmNameChanges } from './nameChangeConfirm.js'
 

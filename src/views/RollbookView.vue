@@ -67,44 +67,6 @@
           </div>
         </div>
 
-        <!-- 그룹 2: 출결 관리 & 부가기능 -->
-        <div>
-          <div v-if="!collapsed" class="text-[11px] font-bold text-slate-400 uppercase tracking-wider px-3 mb-1.5">
-            출결 관리 &amp; 부가기능
-          </div>
-          <div class="space-y-1">
-            <button
-              v-for="item in visibleServiceMenus"
-              :key="item.key"
-              :id="item.id"
-              :data-view="item.key"
-              @click="handleMenuClick(item.key)"
-              :title="item.label + (item.sub ? ' (' + item.sub + ')' : '')"
-              :class="[
-                'nav-btn rb-sidebar-nav-btn w-full flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm transition-all duration-150 cursor-pointer border-none text-left',
-                activeView === item.key
-                  ? 'active bg-teal-600 text-white font-bold shadow-sm'
-                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 font-medium',
-                collapsed ? 'justify-center px-0' : 'justify-start'
-              ]"
-            >
-              <span class="text-base shrink-0">{{ item.icon }}</span>
-              <span v-if="!collapsed" class="truncate flex-1">{{ item.label }}</span>
-              <span
-                v-if="!collapsed && item.sub"
-                :class="[
-                  'text-[10px] font-semibold px-1.5 py-0.5 rounded',
-                  activeView === item.key
-                    ? 'bg-teal-700/80 text-teal-100'
-                    : (item.highlight ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-500')
-                ]"
-              >
-                {{ item.sub }}
-              </span>
-            </button>
-          </div>
-        </div>
-
         <!-- 그룹 3: 출석 통계 -->
         <div>
           <div v-if="!collapsed" class="text-[11px] font-bold text-slate-400 uppercase tracking-wider px-3 mb-1.5">
@@ -143,12 +105,68 @@
           </div>
         </div>
 
-        <!-- 빠른 실행 도구 (Quick Tools) -->
+        <!-- 그룹: 환경설정 (개인별 출결특기사항은 모두 · 교사는 보기 전용 / 개인별 시간표·출석부 계산 기준은 관리자만) -->
         <div>
           <div v-if="!collapsed" class="text-[11px] font-bold text-slate-400 uppercase tracking-wider px-3 mb-1.5">
-            빠른 실행 도구
+            환경설정
           </div>
           <div class="space-y-1">
+            <button
+              v-for="item in visibleSettingsMenus"
+              :key="item.key"
+              :id="item.id"
+              :data-view="item.key"
+              @click="handleMenuClick(item.key)"
+              :title="item.label"
+              :class="[
+                'nav-btn rb-sidebar-nav-btn w-full flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm transition-all duration-150 cursor-pointer border-none text-left',
+                activeView === item.key
+                  ? 'active bg-teal-600 text-white font-bold shadow-sm'
+                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 font-medium',
+                collapsed ? 'justify-center px-0' : 'justify-start'
+              ]"
+            >
+              <span class="text-base shrink-0">{{ item.icon }}</span>
+              <span v-if="!collapsed" class="truncate flex-1">{{ item.label }}</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- 부가 기능: 급식 캘린더 · 학생 검색 · 인쇄 · NEIS 마감 집계 · 새로고침 -->
+        <div>
+          <div v-if="!collapsed" class="text-[11px] font-bold text-slate-400 uppercase tracking-wider px-3 mb-1.5">
+            부가 기능
+          </div>
+          <div class="space-y-1">
+            <button
+              v-for="item in serviceMenus"
+              :key="item.key"
+              :id="item.id"
+              :data-view="item.key"
+              @click="handleMenuClick(item.key)"
+              :title="item.label + (item.sub ? ' (' + item.sub + ')' : '')"
+              :class="[
+                'nav-btn rb-sidebar-nav-btn w-full flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm transition-all duration-150 cursor-pointer border-none text-left',
+                activeView === item.key
+                  ? 'active bg-teal-600 text-white font-bold shadow-sm'
+                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 font-medium',
+                collapsed ? 'justify-center px-0' : 'justify-start'
+              ]"
+            >
+              <span class="text-base shrink-0">{{ item.icon }}</span>
+              <span v-if="!collapsed" class="truncate flex-1">{{ item.label }}</span>
+              <span
+                v-if="!collapsed && item.sub"
+                :class="[
+                  'text-[10px] font-semibold px-1.5 py-0.5 rounded',
+                  activeView === item.key
+                    ? 'bg-teal-700/80 text-teal-100'
+                    : (item.highlight ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-500')
+                ]"
+              >
+                {{ item.sub }}
+              </span>
+            </button>
             <!-- 출석부 인쇄 버튼 -->
             <button
               id="printBtn"
@@ -180,19 +198,6 @@
             >
               <span class="text-sm refresh-icon">🔄</span>
               <span v-if="!collapsed" class="truncate">새로고침</span>
-            </button>
-
-            <!-- 관리자 전용: 명단·시간표·특기사항 관리 (학생 관리 바로가기) -->
-            <button
-              v-if="auth.isAdmin"
-              type="button"
-              @click="$router.push('/system-settings?tab=students')"
-              class="w-full flex items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-semibold text-slate-500 hover:bg-slate-100 hover:text-slate-800 transition-all cursor-pointer border-none bg-transparent"
-              :class="collapsed ? 'justify-center px-0' : 'justify-start'"
-              title="관리자 > 학생 관리 (명단·개인별 시간표)으로 이동합니다"
-            >
-              <span class="text-sm">⚙️</span>
-              <span v-if="!collapsed" class="truncate">명단·시간표 (관리자)</span>
             </button>
 
           </div>
@@ -334,16 +339,18 @@
 
         <!-- Main Content Area -->
                 <!-- Dynamic Control Toolbar -->
-        <section v-show="activeView !== 'notes'" class="app-toolbar no-print" id="toolbarControls"></section>
+        <section v-show="!isPanelView" class="app-toolbar no-print" id="toolbarControls"></section>
 
         <!-- Main Output Area -->
-        <main v-show="activeView !== 'notes'" class="content-area" id="appOutput" role="main">
+        <main v-show="!isPanelView" class="content-area" id="appOutput" role="main">
           <div class="empty-state">출석부 데이터를 불러오는 중입니다...</div>
         </main>
 
-        <!-- 개인별 출결특기사항 (관리자 전용, Vue 화면 · 출석부 본문 대신 보임) -->
-        <main v-if="activeView === 'notes'" class="content-area no-print" role="main" style="padding: 16px;">
-          <RollbookStudentNotesPanel :readonly="!auth.isAdmin" :secret-token="getRollbookSecretToken()" />
+        <!-- Vue 화면 (출석부 본문 대신 보임): 개인별 출결특기사항 · 개인별 시간표 · 출석부 계산 기준 -->
+        <main v-if="isPanelView" class="content-area no-print" role="main" style="padding: 16px;">
+          <RollbookStudentNotesPanel v-if="activeView === 'notes'" :readonly="!auth.isAdmin" :secret-token="getRollbookSecretToken()" />
+          <RollbookTimetablePanel v-else-if="activeView === 'timetable' && auth.isAdmin" />
+          <RollbookCalcSettingsPanel v-else-if="activeView === 'calcSettings' && auth.isAdmin" />
         </main>
 
 
@@ -779,6 +786,8 @@ import { schoolName, fetchSchoolName } from '../utils/schoolConfig'
 import { BookOpen, ChevronRight, ChevronDown, Menu, Home, LogOut, User } from 'lucide-vue-next'
 import App from '../rollbook/app.js'
 import RollbookStudentNotesPanel from '../components/admin/RollbookStudentNotesPanel.vue'
+import RollbookTimetablePanel from '../components/admin/RollbookTimetablePanel.vue'
+import RollbookCalcSettingsPanel from '../components/admin/RollbookCalcSettingsPanel.vue'
 import { getRollbookSecretToken } from '../rollbook/api.js'
 import '../rollbook/rollbook.css'
 
@@ -823,8 +832,16 @@ const statsMenus = [
   { key: 'audit', id: 'navAuditBtn', label: '출결기록 점검사항', sub: '점검사항', highlight: false, icon: '🔎', desc: '사유 누락·미입력·세부 구분 의심·전교시 지각/조퇴/결과 등 확인이 필요한 출결 기록 점검' },
 ]
 
-const visibleServiceMenus = [notesMenu, ...serviceMenus]
-const allMenus = [...rollbookMenus, notesMenu, ...serviceMenus, ...statsMenus]
+// 환경설정 (관리자 전용): 예전 관리자 환경설정의 '개인별 시간표'(학생 관리)·'5) 학년 출석관리'
+const settingsMenus = [
+  { key: 'timetable', id: 'navTimetableBtn', label: '개인별 시간표 (학년도별)', icon: '🗓️', desc: '학교 배포 개인별 시간표 xlsx 올리기 · 명단 점검 · 되돌리기' },
+  { key: 'calcSettings', id: 'navCalcSettingsBtn', label: '출석부 계산 기준', icon: '⚙️', desc: '교외체험학습 허용일수 · 학사일수(유급 기준) · 결석계 근거 조항' },
+]
+// app.js 가 그리는 출석부 화면이 아니라 Vue 화면으로 보여 주는 메뉴
+const visibleSettingsMenus = computed(() => (auth.isAdmin ? [notesMenu, ...settingsMenus] : [notesMenu]))
+const PANEL_VIEWS = new Set(['notes', 'timetable', 'calcSettings'])
+const isPanelView = computed(() => PANEL_VIEWS.has(activeView.value))
+const allMenus = [...rollbookMenus, ...statsMenus, notesMenu, ...settingsMenus, ...serviceMenus]
 
 const currentViewInfo = computed(() => {
   return allMenus.find(m => m.key === activeView.value) || rollbookMenus[0]
@@ -834,12 +851,12 @@ const DEFERRED_QUERY_VIEWS = new Set(['stats', 'unexcused', 'audit'])
 
 async function handleMenuClick(key) {
   if (activeView.value === key && !isViewSwitching.value) return
-  if (key === 'notes') {   // 출석부 app 화면이 아니라 Vue 패널 (app 의 현재 화면은 그대로 둠)
+  if (PANEL_VIEWS.has(key)) {   // 출석부 app 화면이 아니라 Vue 패널 (app 의 현재 화면은 그대로 둠)
     activeView.value = key
     isViewSwitching.value = false
     return
   }
-  const fromNotes = activeView.value === 'notes'
+  const fromNotes = PANEL_VIEWS.has(activeView.value)
   activeView.value = key
   // 특기사항 화면에서 돌아올 때 app 이 이미 같은 화면이면 다시 그릴 필요 없음 (가려 두었던 화면이 그대로 보임)
   if (fromNotes && appInstance?.state?.view === key) return
@@ -904,7 +921,7 @@ onMounted(async () => {
     const hash = window.location.hash
     if (hash.startsWith('#v=')) {
       const v = hash.replace('#v=', '').split('&')[0]
-      if (v && v !== 'notes' && allMenus.some(m => m.key === v)) {
+      if (v && !PANEL_VIEWS.has(v) && allMenus.some(m => m.key === v)) {
         activeView.value = v
       }
     }
