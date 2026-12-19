@@ -136,7 +136,7 @@
 </template>
 
 <script setup>
-// 관리자 환경설정: 개인별 출결특기사항 (서버 scratch/rollbook_roster_supabase.sql, 관리 계정만)
+// 학년 출석관리 > 출결 관리 & 부가기능: 개인별 출결특기사항 (서버 scratch/rollbook_roster_supabase.sql, 관리 계정만)
 import { ref, computed, onMounted } from 'vue'
 import {
   DAYS, NOTE_KINDS, noteKindInfo, listNotes, saveNote, deleteNote,
@@ -210,7 +210,7 @@ async function loadRoster() {
       warn: !hasTt || issues > 0,
       text: `학생 목록: ${r.basisReason || '명단 없음'} ${r.roster.length}명`
         + (hasTt ? '' : ` · ${year.value}학년도 개인별 시간표가 아직 없음 (출석부 이동수업 칸이 비어 있음)`)
-        + (issues ? ` · 명단과 시간표가 다른 곳 ${issues}건 (위 시간표 칸의 '명단 점검'으로 확인)` : ''),
+        + (issues ? ` · 명단과 시간표가 다른 곳 ${issues}건 (관리자 환경설정 > 학생 관리의 시간표 칸 '명단 점검'으로 확인)` : ''),
     }
   } catch (e) {
     roster.value = []

@@ -3523,21 +3523,43 @@ export const RollbookModel = {
    * Used by 담임교사 to close monthly attendance in NEIS without manual counting
    */
   calculateNeisMonthlySummary(allStudents, banNum, year, month, overridesMap = null, showSpecialStudents = false, holidaysMap = null) {
-    const banStudents = (allStudents || []).filter(s => s.ban === banNum);
-    banStudents.sort((a, b) => a.num - b.num);
+    const mm = String(month).padStart(2, '0');
+    const lastDay = new Date(year, month, 0).getDate();
+    const r = this.calculateNeisSummary(allStudents, [banNum], `${year}-${mm}-01`, `${year}-${mm}-${String(lastDay).padStart(2, '0')}`,
+      overridesMap, showSpecialStudents, holidaysMap);
+    return { ...r, banNum, year, month };
+  },
 
-    // Generate all dates in the selected month
-    const daysInMonth = new Date(year, month, 0).getDate();
+  /**
+   * NEIS 출결 누계 (학급 여러 개 · 임의 기간)
+   * @param bans 학급 번호 배열 (여러 개면 반·번호 순으로 이어서 집계)
+   * @param startStr/endStr 'YYYY-MM-DD' (양 끝 포함)
+   * - 수업일수: 기간 안의 평일 중 공휴일·휴업일(행사및휴일)을 뺀 날
+   */
+  calculateNeisSummary(allStudents, bans, startStr, endStr, overridesMap = null, showSpecialStudents = false, holidaysMap = null) {
+    const banSet = new Set((bans || []).map(Number));
+    const banStudents = (allStudents || []).filter(s => banSet.has(Number(s.ban)));
+    banStudents.sort((a, b) => (Number(a.ban) - Number(b.ban)) || (a.num - b.num));
+    const multiMonth = startStr.slice(0, 7) !== endStr.slice(0, 7);
+
+    // 기간 안의 평일
     const dates = [];
-    for (let d = 1; d <= daysInMonth; d++) {
-      const dayStr = String(d).padStart(2, '0');
-      const mStr = String(month).padStart(2, '0');
-      const dateStr = `${year}-${mStr}-${dayStr}`;
+    const cur = new Date(`${startStr}T00:00:00`);
+    const end = new Date(`${endStr}T00:00:00`);
+    while (cur <= end) {
+      const dateStr = `${cur.getFullYear()}-${String(cur.getMonth() + 1).padStart(2, '0')}-${String(cur.getDate()).padStart(2, '0')}`;
       const dayOfWeek = AcademicConfig.getDayOfWeek(dateStr);
       if (dayOfWeek !== '토' && dayOfWeek !== '일') {
-        dates.push({ dateStr, dayOfWeek, d });
+        // 상세 사유 날짜 표기: 한 달이면 '5일', 여러 달이면 '3/5'
+        const label = multiMonth ? `${cur.getMonth() + 1}/${cur.getDate()}` : `${cur.getDate()}일`;
+        dates.push({ dateStr, dayOfWeek, d: cur.getDate(), label });
       }
+      cur.setDate(cur.getDate() + 1);
     }
+    const grade = banStudents.length ? this.getStudentGrade(banStudents[0]) : String(AcademicConfig.targetGrade || 3);
+    const schoolDaysCount = holidaysMap
+      ? dates.filter(d => !this.isNonSchoolHoliday(holidaysMap, d.dateStr, grade)).length
+      : dates.length;
 
     const classifyReason = (reason) => {
       const r = (reason || '').trim();
@@ -3549,6 +3571,7 @@ export const RollbookModel = {
 
     const studentsSummary = banStudents.map(st => {
       const summary = {
+        ban: st.ban,
         num: st.num,
         studentId: st.studentId,
         name: st.name,
@@ -3567,25 +3590,25 @@ export const RollbookModel = {
           const type = classifyReason(analysis.absenceReason);
           summary.absence[type]++;
           summary.absence.total++;
-          summary.details.push(`${dInfo.d}일:결석(${analysis.absenceReason})`);
+          summary.details.push(`${dInfo.label}:결석(${analysis.absenceReason})`);
         } else {
           if (analysis.isLate) {
             const type = classifyReason(analysis.lateReason);
             summary.late[type]++;
             summary.late.total++;
-            summary.details.push(`${dInfo.d}일:지각(${analysis.lateReason})`);
+            summary.details.push(`${dInfo.label}:지각(${analysis.lateReason})`);
           }
           if (analysis.isEarlyLeave) {
             const type = classifyReason(analysis.earlyLeaveReason);
             summary.earlyLeave[type]++;
             summary.earlyLeave.total++;
-            summary.details.push(`${dInfo.d}일:조퇴(${analysis.earlyLeaveReason})`);
+            summary.details.push(`${dInfo.label}:조퇴(${analysis.earlyLeaveReason})`);
           }
           if (analysis.isClassSkipped) {
             const type = classifyReason(analysis.skipReason);
             summary.classSkipped[type]++;
             summary.classSkipped.total++;
-            summary.details.push(`${dInfo.d}일:결과(${analysis.skipReason})`);
+            summary.details.push(`${dInfo.label}:결과(${analysis.skipReason})`);
           }
         }
       });
@@ -3610,10 +3633,10 @@ export const RollbookModel = {
     });
 
     return {
-      banNum,
-      year,
-      month,
-      datesCount: dates.length,
+      bans: [...banSet],
+      startStr,
+      endStr,
+      datesCount: schoolDaysCount,
       studentCount: banStudents.length,
       studentsData: studentsSummary,
       totals

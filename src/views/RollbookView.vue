@@ -74,7 +74,7 @@
           </div>
           <div class="space-y-1">
             <button
-              v-for="item in serviceMenus"
+              v-for="item in visibleServiceMenus"
               :key="item.key"
               :id="item.id"
               :data-view="item.key"
@@ -189,10 +189,10 @@
               @click="$router.push('/system-settings?tab=students')"
               class="w-full flex items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-semibold text-slate-500 hover:bg-slate-100 hover:text-slate-800 transition-all cursor-pointer border-none bg-transparent"
               :class="collapsed ? 'justify-center px-0' : 'justify-start'"
-              title="관리자 > 학생 관리 (개인별 시간표·개인별 출결특기사항)으로 이동합니다"
+              title="관리자 > 학생 관리 (명단·개인별 시간표)으로 이동합니다"
             >
               <span class="text-sm">⚙️</span>
-              <span v-if="!collapsed" class="truncate">명단·특기사항 (관리자)</span>
+              <span v-if="!collapsed" class="truncate">명단·시간표 (관리자)</span>
             </button>
 
           </div>
@@ -334,11 +334,16 @@
 
         <!-- Main Content Area -->
                 <!-- Dynamic Control Toolbar -->
-        <section class="app-toolbar no-print" id="toolbarControls"></section>
+        <section v-show="activeView !== 'notes'" class="app-toolbar no-print" id="toolbarControls"></section>
 
         <!-- Main Output Area -->
-        <main class="content-area" id="appOutput" role="main">
+        <main v-show="activeView !== 'notes'" class="content-area" id="appOutput" role="main">
           <div class="empty-state">출석부 데이터를 불러오는 중입니다...</div>
+        </main>
+
+        <!-- 개인별 출결특기사항 (관리자 전용, Vue 화면 · 출석부 본문 대신 보임) -->
+        <main v-if="activeView === 'notes'" class="content-area no-print" role="main" style="padding: 16px;">
+          <RollbookStudentNotesPanel />
         </main>
 
 
@@ -423,7 +428,7 @@
                   <select id="neisBanSelect" class="styled-select"></select>
                 </div>
                 <div class="neis-filter-group">
-                  <label for="neisMonthSelect"><strong>대상 월:</strong></label>
+                  <label for="neisMonthSelect"><strong>대상 기간:</strong></label>
                   <select id="neisMonthSelect" class="styled-select"></select>
                 </div>
                 <div class="neis-summary-badges" id="neisSummaryBadges"></div>
@@ -773,6 +778,7 @@ import { useAuthStore } from '../stores/auth'
 import { schoolName, fetchSchoolName } from '../utils/schoolConfig'
 import { BookOpen, ChevronRight, ChevronDown, Menu, Home, LogOut, User } from 'lucide-vue-next'
 import App from '../rollbook/app.js'
+import RollbookStudentNotesPanel from '../components/admin/RollbookStudentNotesPanel.vue'
 import '../rollbook/rollbook.css'
 
 const router = useRouter()
@@ -803,6 +809,8 @@ const rollbookMenus = [
   { key: 'today', id: 'navTodayBtn', label: '오늘의 출결 현황', sub: '실시간', icon: '📢', desc: '전체 학급 실시간 출결 집계 및 조회' },
 ]
 
+// 개인별 출결특기사항: 관리 계정 전용 (서버 rollbook_staff_note_* 가 관리 계정만 허용) → 관리자에게만 메뉴 표시
+const notesMenu = { key: 'notes', id: 'navNotesBtn', label: '개인별 출결특기사항', sub: '관리자', icon: '📝', desc: '학적변동·특수·순회·위탁·파스·현체·정기출결 등 학생별 기간 특기사항 (출석부 표시·체험학습·유급 계산에 반영)' }
 const serviceMenus = [
   { key: 'lunch', id: 'navLunchBtn', label: '급식 캘린더', sub: '', icon: '🍱', desc: '월간 급식 식단표 및 영양 정보' },
   { key: 'finder', id: 'navFinderBtn', label: '학생 검색', sub: '', icon: '🔍', desc: '학생 선택과목 반 및 시간표 빠른 검색' },
@@ -814,7 +822,8 @@ const statsMenus = [
   { key: 'audit', id: 'navAuditBtn', label: '출결기록 점검사항', sub: '점검사항', highlight: false, icon: '🔎', desc: '사유 누락·미입력·세부 구분 의심·전교시 지각/조퇴/결과 등 확인이 필요한 출결 기록 점검' },
 ]
 
-const allMenus = [...rollbookMenus, ...serviceMenus, ...statsMenus]
+const visibleServiceMenus = computed(() => (auth.isAdmin ? [notesMenu, ...serviceMenus] : serviceMenus))
+const allMenus = [...rollbookMenus, notesMenu, ...serviceMenus, ...statsMenus]
 
 const currentViewInfo = computed(() => {
   return allMenus.find(m => m.key === activeView.value) || rollbookMenus[0]
@@ -824,7 +833,15 @@ const DEFERRED_QUERY_VIEWS = new Set(['stats', 'unexcused', 'audit'])
 
 async function handleMenuClick(key) {
   if (activeView.value === key && !isViewSwitching.value) return
+  if (key === 'notes') {   // 출석부 app 화면이 아니라 Vue 패널 (app 의 현재 화면은 그대로 둠)
+    activeView.value = key
+    isViewSwitching.value = false
+    return
+  }
+  const fromNotes = activeView.value === 'notes'
   activeView.value = key
+  // 특기사항 화면에서 돌아올 때 app 이 이미 같은 화면이면 다시 그릴 필요 없음 (가려 두었던 화면이 그대로 보임)
+  if (fromNotes && appInstance?.state?.view === key) return
   if (DEFERRED_QUERY_VIEWS.has(key)) {
     isViewSwitching.value = false
     await nextTick()
@@ -886,7 +903,7 @@ onMounted(async () => {
     const hash = window.location.hash
     if (hash.startsWith('#v=')) {
       const v = hash.replace('#v=', '').split('&')[0]
-      if (v && allMenus.some(m => m.key === v)) {
+      if (v && v !== 'notes' && allMenus.some(m => m.key === v)) {
         activeView.value = v
       }
     }

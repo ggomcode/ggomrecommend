@@ -746,24 +746,29 @@ class App {
     const modal = document.getElementById('neisReportModal');
     if (!modal) return;
 
-    // 1. Populate Ban Select (1~11반)
+    // 1. 학급: 전체 학급 + 각 반 (담임 출석부를 보고 있으면 그 반, 아니면 전체)
     const banSelect = document.getElementById('neisBanSelect');
     if (banSelect && banSelect.children.length === 0) {
-      banSelect.innerHTML = this.allBans.map(b => `<option value="${b}">${b}반</option>`).join('');
-      if (this.state.view === 'homeroom' && this.state.selectedBans.length > 0) {
-        banSelect.value = String(this.state.selectedBans[0]);
-      }
+      banSelect.innerHTML = `<option value="all">전체 학급</option>`
+        + this.allBans.map(b => `<option value="${b}">${b}반</option>`).join('');
+      banSelect.value = (this.state.view === 'homeroom' && this.state.selectedBans.length === 1)
+        ? String(this.state.selectedBans[0]) : 'all';
     }
 
-    // 2. Populate Month Select (3월 ~ 8월 1학기)
+    // 2. 대상 기간: 전체 기간(기본) · 3~7월 · 1학기 · 8~2월 · 2학기 (선택한 학년도 기준, 학년도가 바뀌면 다시 만듦)
     const monthSelect = document.getElementById('neisMonthSelect');
-    if (monthSelect && monthSelect.children.length === 0) {
-      const currentYear = this.todayInfo.year || 2026;
-      const currentMonth = this.todayInfo.month || 3;
-      const months = [3, 4, 5, 6, 7, 8];
-      monthSelect.innerHTML = months.map(m =>
-        `<option value="${currentYear}-${m}" ${m === currentMonth ? 'selected' : ''}>${currentYear}년 ${m}월</option>`
-      ).join('');
+    const ay = Number(this.state.selectedAcademicYear) || this.autoAcademicYear || this.todayInfo.year || new Date().getFullYear();
+    if (monthSelect && monthSelect.dataset.ay !== String(ay)) {
+      const opt = (v, t) => `<option value="${v}">${t}</option>`;
+      const monthOpt = (y, m) => opt(`m-${y}-${m}`, `${y}년 ${m}월`);
+      monthSelect.innerHTML = opt('all', `${ay}학년도 전체 기간`)
+        + [3, 4, 5, 6, 7].map(m => monthOpt(ay, m)).join('')
+        + opt('sem1', `${ay}학년도 1학기 (3~7월)`)
+        + [8, 9, 10, 11, 12].map(m => monthOpt(ay, m)).join('')
+        + [1, 2].map(m => monthOpt(ay + 1, m)).join('')
+        + opt('sem2', `${ay}학년도 2학기 (8~2월)`);
+      monthSelect.value = 'all';
+      monthSelect.dataset.ay = String(ay);
     }
 
     this.renderNeisReportTable();
@@ -805,15 +810,11 @@ class App {
     const monthSelect = document.getElementById('neisMonthSelect');
     if (!container || !banSelect || !monthSelect) return;
 
-    const banNum = parseInt(banSelect.value, 10) || 1;
-    const [yearStr, monthStr] = monthSelect.value.split('-');
-    const year = parseInt(yearStr, 10);
-    const month = parseInt(monthStr, 10);
-
-    const mm = String(month).padStart(2, '0');
-    const lastDay = new Date(year, month, 0).getDate();
-    const mStart = `${year}-${mm}-01`;
-    const mEnd = `${year}-${mm}-${String(lastDay).padStart(2, '0')}`;
+    const isAllBans = banSelect.value === 'all';
+    const bans = isAllBans ? [...this.allBans] : [parseInt(banSelect.value, 10) || this.allBans[0]];
+    const period = this.resolveNeisPeriod(monthSelect.value, Number(monthSelect.dataset.ay));
+    const mStart = period.start;
+    const mEnd = period.end;
     if (!this.isDateRangeLoaded(mStart, mEnd)) {
       this.ensureDateRangeLoaded(mStart, mEnd).then(() => {
         const modal = document.getElementById('neisReportModal');
@@ -823,17 +824,21 @@ class App {
       });
     }
 
-    const report = RollbookModel.calculateNeisMonthlySummary(
+    const report = RollbookModel.calculateNeisSummary(
       this.state.allStudents,
-      banNum,
-      year,
-      month,
+      bans,
+      mStart,
+      mEnd,
       this.state.attendanceOverrides,
       this.state.showSpecialStudents,
       this.state.holidaysMap
     );
+    report.isAllBans = isAllBans;
+    report.banLabel = isAllBans ? '전체 학급' : `${bans[0]}반`;
+    report.periodLabel = period.label;
 
     this._lastNeisReport = report;
+    const banCol = isAllBans;   // 전체 학급이면 반 칸을 더 보여 줌
 
     // Badges summary
     if (badgesContainer) {
@@ -843,7 +848,7 @@ class App {
       const totSkip = report.totals.classSkipped.total;
       badgesContainer.innerHTML = `
         <span class="badge-item">재적: <strong>${report.studentCount}명</strong></span>
-        <span class="badge-item">수업일수(평일): <strong>${report.datesCount}일</strong></span>
+        <span class="badge-item">수업일수: <strong>${report.datesCount}일</strong></span>
         <span class="badge-item ${totAbs > 0 ? 'badge-highlight' : ''}">총 결석: <strong>${totAbs}건</strong></span>
         <span class="badge-item ${totLate > 0 ? 'badge-highlight' : ''}">총 지각: <strong>${totLate}건</strong></span>
         <span class="badge-item ${totEarly > 0 ? 'badge-highlight' : ''}">총 조퇴: <strong>${totEarly}건</strong></span>
@@ -859,6 +864,7 @@ class App {
 
       return `
         <tr class="${rowClass}">
+          ${banCol ? `<td class="col-num">${s.ban}</td>` : ''}
           <td class="col-num">${s.num}</td>
           <td class="col-id">${escapeHtml(s.studentId)}</td>
           <td class="col-name">${escapeHtml(s.name)}</td>
@@ -898,6 +904,7 @@ class App {
       <table class="neis-report-table">
         <thead>
           <tr>
+            ${banCol ? '<th rowspan="2" class="th-fixed">반</th>' : ''}
             <th rowspan="2" class="th-fixed">번호</th>
             <th rowspan="2" class="th-fixed">학번</th>
             <th rowspan="2" class="th-fixed">이름</th>
@@ -923,7 +930,7 @@ class App {
         </tbody>
         <tfoot>
           <tr class="neis-total-row">
-            <th colspan="3">학급 합계</th>
+            <th colspan="${banCol ? 4 : 3}">${banCol ? '전체 합계' : '학급 합계'}</th>
             <td>${t.absence.ill || '0'}</td><td>${t.absence.unrec || '0'}</td><td>${t.absence.rec || '0'}</td><td>${t.absence.etc || '0'}</td><td class="subtotal">${t.absence.total}</td>
             <td>${t.late.ill || '0'}</td><td>${t.late.unrec || '0'}</td><td>${t.late.rec || '0'}</td><td>${t.late.etc || '0'}</td><td class="subtotal">${t.late.total}</td>
             <td>${t.earlyLeave.ill || '0'}</td><td>${t.earlyLeave.unrec || '0'}</td><td>${t.earlyLeave.rec || '0'}</td><td>${t.earlyLeave.etc || '0'}</td><td class="subtotal">${t.earlyLeave.total}</td>
@@ -935,15 +942,30 @@ class App {
     `;
   }
 
+  /** NEIS 집계 기간 값 → { start, end, label, fileLabel } (학년도: 3월 ~ 다음 해 2월) */
+  resolveNeisPeriod(value, academicYear) {
+    const ay = Number(academicYear) || new Date().getFullYear();
+    const ymd = (y, m, d) => `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    const febEnd = ymd(ay + 1, 2, new Date(ay + 1, 2, 0).getDate());
+    if (value === 'sem1') return { start: ymd(ay, 3, 1), end: ymd(ay, 7, 31), label: `${ay}학년도 1학기`, fileLabel: `${ay}학년도1학기` };
+    if (value === 'sem2') return { start: ymd(ay, 8, 1), end: febEnd, label: `${ay}학년도 2학기`, fileLabel: `${ay}학년도2학기` };
+    const m = /^m-(\d{4})-(\d{1,2})$/.exec(String(value || ''));
+    if (m) {
+      const y = Number(m[1]), mo = Number(m[2]);
+      return { start: ymd(y, mo, 1), end: ymd(y, mo, new Date(y, mo, 0).getDate()), label: `${y}년 ${mo}월`, fileLabel: `${y}년${mo}월` };
+    }
+    return { start: ymd(ay, 3, 1), end: febEnd, label: `${ay}학년도 전체`, fileLabel: `${ay}학년도전체` };
+  }
+
   copyNeisClipboard() {
     if (!this._lastNeisReport) return;
     const r = this._lastNeisReport;
-    const header = ['번호', '학번', '이름', '결석(질병)', '결석(미인정)', '결석(인정)', '결석(기타)', '결석(계)', '지각(질병)', '지각(미인정)', '지각(인정)', '지각(기타)', '지각(계)', '조퇴(질병)', '조퇴(미인정)', '조퇴(인정)', '조퇴(기타)', '조퇴(계)', '결과(질병)', '결과(미인정)', '결과(인정)', '결과(기타)', '결과(계)', '특기사항'];
+    const header = [...(r.isAllBans ? ['반'] : []), '번호', '학번', '이름', '결석(질병)', '결석(미인정)', '결석(인정)', '결석(기타)', '결석(계)', '지각(질병)', '지각(미인정)', '지각(인정)', '지각(기타)', '지각(계)', '조퇴(질병)', '조퇴(미인정)', '조퇴(인정)', '조퇴(기타)', '조퇴(계)', '결과(질병)', '결과(미인정)', '결과(인정)', '결과(기타)', '결과(계)', '특기사항'];
     const lines = [header.join('\t')];
 
     r.studentsData.forEach(s => {
       const row = [
-        s.num, s.studentId, s.name,
+        ...(r.isAllBans ? [s.ban] : []), s.num, s.studentId, s.name,
         s.absence.ill, s.absence.unrec, s.absence.rec, s.absence.etc, s.absence.total,
         s.late.ill, s.late.unrec, s.late.rec, s.late.etc, s.late.total,
         s.earlyLeave.ill, s.earlyLeave.unrec, s.earlyLeave.rec, s.earlyLeave.etc, s.earlyLeave.total,
@@ -964,13 +986,13 @@ class App {
   downloadNeisCsv() {
     if (!this._lastNeisReport) return;
     const r = this._lastNeisReport;
-    const header = ['번호', '학번', '이름', '결석(질병)', '결석(미인정)', '결석(인정)', '결석(기타)', '결석(계)', '지각(질병)', '지각(미인정)', '지각(인정)', '지각(기타)', '지각(계)', '조퇴(질병)', '조퇴(미인정)', '조퇴(인정)', '조퇴(기타)', '조퇴(계)', '결과(질병)', '결과(미인정)', '결과(인정)', '결과(기타)', '결과(계)', '특기사항'];
+    const header = [...(r.isAllBans ? ['반'] : []), '번호', '학번', '이름', '결석(질병)', '결석(미인정)', '결석(인정)', '결석(기타)', '결석(계)', '지각(질병)', '지각(미인정)', '지각(인정)', '지각(기타)', '지각(계)', '조퇴(질병)', '조퇴(미인정)', '조퇴(인정)', '조퇴(기타)', '조퇴(계)', '결과(질병)', '결과(미인정)', '결과(인정)', '결과(기타)', '결과(계)', '특기사항'];
     const lines = [header.join(',')];
 
     r.studentsData.forEach(s => {
       const detailsEscaped = `"${s.details.join(', ').replace(/"/g, '""')}"`;
       const row = [
-        s.num, s.studentId, `"${s.name}"`,
+        ...(r.isAllBans ? [s.ban] : []), s.num, s.studentId, `"${s.name}"`,
         s.absence.ill, s.absence.unrec, s.absence.rec, s.absence.etc, s.absence.total,
         s.late.ill, s.late.unrec, s.late.rec, s.late.etc, s.late.total,
         s.earlyLeave.ill, s.earlyLeave.unrec, s.earlyLeave.rec, s.earlyLeave.etc, s.earlyLeave.total,
@@ -985,7 +1007,8 @@ class App {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `NEIS_출결마감_3학년${r.banNum}반_${r.year}년${r.month}월.csv`;
+    const period = this.resolveNeisPeriod(document.getElementById('neisMonthSelect')?.value, Number(document.getElementById('neisMonthSelect')?.dataset.ay));
+    a.download = `NEIS_출결마감_${r.isAllBans ? '전체학급' : r.banLabel}_${period.fileLabel}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   }
@@ -1005,7 +1028,7 @@ class App {
       <div class="print-page a4-landscape neis-print-page">
         <div class="page-header">
           <div class="page-title-group">
-            <h2 class="page-title">[3학년 ${r.banNum}반] NEIS 출결 마감 집계표 (${r.year}년 ${r.month}월)</h2>
+            <h2 class="page-title">[${escapeHtml(r.banLabel)}] NEIS 출결 마감 집계표 (${escapeHtml(r.periodLabel)})</h2>
             <span class="page-period-tag">수업일수: ${r.datesCount}일 / 재적: ${r.studentCount}명</span>
           </div>
           <div class="page-meta">
