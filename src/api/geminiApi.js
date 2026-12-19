@@ -1,4 +1,5 @@
 import { supabase } from '../utils/supabaseClient'
+import { fetchSchoolName } from '../utils/schoolConfig'
 
 export const GEMINI_CONFIG_KEY = 'gemini_api_key'
 export const GEMINI_LOCAL_KEY = 'pcm_gemini_api_key'
@@ -810,9 +811,11 @@ export async function generateGradeLevelAiAnalysis(statsPayload, apiKey, onProgr
   if (!key) {
     throw new Error('Gemini API Key가 설정되어 있지 않습니다. 관리자 환경설정을 확인해 주세요.')
   }
+  // 학교 이름은 이 학교 환경설정(config.school_name)에서
+  const sName = statsPayload?.schoolName || await fetchSchoolName()
 
   const systemInstruction = `
-당신은 대한민국 경기도 용인시에 위치한 '포곡고등학교'의 공교육 대입 리더교사이자 진학지도 전문 연구위원 교사입니다. 데이터 분석에 기반한 혁신적이고 감각적인 입시 분석력을 갖추고 있습니다.
+당신은 대한민국 '${sName}'의 공교육 대입 리더교사이자 진학지도 전문 연구위원 교사입니다. 데이터 분석에 기반한 혁신적이고 감각적인 입시 분석력을 갖추고 있습니다.
 제공된 실제 전국연합학력평가/모의평가 성적 데이터를 분석하여 학년별 학력 진단과 진학 지도 처방을 작성해야 합니다.
 
 [절대 불변의 분석 원칙 - 엄격 준수]
@@ -822,7 +825,7 @@ export async function generateGradeLevelAiAnalysis(statsPayload, apiKey, onProgr
 2. 절대로 없는 사실이나 가짜 수치를 지어내지 마십시오.
    - 전달된 JSON 데이터의 실제 등급 수치, 응시 인원, 고3 대비 격차 수치만을 정확히 인용하십시오.
    - 데이터가 없는 영역이나 학년은 단정적으로 평가하지 말고 '데이터 미실시' 또는 '추후 확인 필요'로 기재하십시오.
-3. 포곡고등학교의 실질적인 수능최저 충족 및 수시·정시 지도 관점에서 현실적이고 실행 가능한 지도 처방을 작성하십시오.
+3. ${sName}의 실질적인 수능최저 충족 및 수시·정시 지도 관점에서 현실적이고 실행 가능한 지도 처방을 작성하십시오.
    - 비현실적인 희망고문(예: 중하위권 등급으로 최상위 의약학계열 합격 운운)은 절대 금지합니다.
    - 고3의 강세 영역을 바탕으로 한 수능최저 충족 조합, 1·2학년의 고3 대비 학력 격차 극복을 위한 과목별 기초 클리닉 로드맵을 제시하십시오.
 
@@ -888,12 +891,12 @@ export async function generateGradeLevelAiAnalysis(statsPayload, apiKey, onProgr
 `
 
   const userPrompt = `
-다음은 포곡고등학교의 ${statsPayload.roundLabel} (대입연도: ${statsPayload.academicYear}학년도) 전국연합학력평가/모의평가 실제 학년별 성적 집계 데이터입니다.
+다음은 ${sName}의 ${statsPayload.roundLabel} (대입연도: ${statsPayload.academicYear}학년도) 전국연합학력평가/모의평가 실제 학년별 성적 집계 데이터입니다.
 
 [집계 통계 데이터]
 ${JSON.stringify(statsPayload, null, 2)}
 
-위 데이터를 바탕으로 공교육 대입 리더교사의 관점에서 포곡고 학생들의 실제 성적 격차와 수시/수능최저 지도를 위한 구조화된 심층 분석 리포트 JSON을 작성해 주십시오.
+위 데이터를 바탕으로 공교육 대입 리더교사의 관점에서 ${sName} 학생들의 실제 성적 격차와 수시/수능최저 지도를 위한 구조화된 심층 분석 리포트 JSON을 작성해 주십시오.
 `
 
   const requestBody = {

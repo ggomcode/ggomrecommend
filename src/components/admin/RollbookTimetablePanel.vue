@@ -22,7 +22,7 @@
           <span class="text-slate-500">{{ info.rows }}명</span>
           <span class="text-slate-400">{{ fmt(info.updated_at) }}</span>
         </template>
-        <span v-else class="text-slate-400">아직 없음 (출석부는 예전 '출결사항' 시트를 읽는 중)</span>
+        <span v-else class="text-slate-400">아직 없음 (출석부는 재학생 명단만으로 나오고 이동수업 칸은 비어 있음)</span>
         <span class="ml-auto flex flex-wrap gap-1">
           <button type="button" :disabled="!info?.rows || busy" @click="downloadCurrent" class="px-2 py-1 rounded border border-slate-300 bg-white dark:bg-slate-800 font-bold text-slate-700 dark:text-slate-200 disabled:opacity-40">지금 내용 받기</button>
           <button type="button" :disabled="busy" @click="checkRoster" class="px-2 py-1 rounded border border-indigo-300 bg-indigo-50 font-bold text-indigo-700 disabled:opacity-40">{{ check ? '명단 점검 닫기' : '명단 점검' }}</button>

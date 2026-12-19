@@ -592,7 +592,7 @@ try {
 
 // 2027년도 기본 원자료 기반 5개년 통계 자동 보정 (의치한약수 1건, 설카포연고, 과기원 정합성 보장)
 try {
-  const init2027 = computeYearMultiYearStats('2027', rawAppsData, 334)
+  const init2027 = computeYearMultiYearStats('2027', rawAppsData, null)
   if (init2027) {
     reactiveMultiYearStats.byYear['2027'] = {
       ...reactiveMultiYearStats.byYear['2027'],
@@ -658,8 +658,8 @@ async function saveMultiYearStats() {
 function updateOfficialStats(strYear, appsList) {
   const basic = basicSchoolStats.value?.[strYear]
   const yData = reactiveMultiYearStats.byYear[strYear]
-  // 기본통계 시트 값 우선, 없으면 reactiveMultiYearStats 또는 기본값 334
-  const baselineTotalStudents = basic?.totalStudents || yData?.totalStudents || 334
+  // 학교 설정(학년도별 3학년 학생 수) 값 우선, 없으면 reactiveMultiYearStats. 둘 다 없으면 비움 ('-')
+  const baselineTotalStudents = Number(basic?.totalStudents || yData?.totalStudents) || null
 
   if (appsList && appsList.length > 0) {
     const studentKeys = new Set(appsList.map(a => a.studentKey))
@@ -667,15 +667,27 @@ function updateOfficialStats(strYear, appsList) {
     const applicantStudents = studentKeys.size
     const metroApps = appsList.filter(a => a.isMetro).length
     const metroRate = totalApps > 0 ? Number(((metroApps / totalApps) * 100).toFixed(1)) : 0
-    const applicantRate = baselineTotalStudents > 0 
+    const applicantRate = baselineTotalStudents > 0
       ? Number(((applicantStudents / baselineTotalStudents) * 100).toFixed(1))
-      : 0
+      : null
+    const regionCounts = {}
+    for (const a of appsList) if (a.region) regionCounts[a.region] = (regionCounts[a.region] || 0) + 1
+    const regionalBreakdown = REGION_ORDER
+      .map(region => ({
+        region,
+        count: regionCounts[region] || 0,
+        rate: totalApps > 0 ? Number((((regionCounts[region] || 0) / totalApps) * 100).toFixed(2)) : 0,
+        metro: METRO_REGIONS.has(region)
+      }))
+      .filter(r => r.count > 0)
+      .sort((x, y) => y.count - x.count)
 
     officialStats.value = {
       ...officialStatsData,
       academicYear: Number(strYear),
-      totalStudents: baselineTotalStudents, // 항상 3학년 재학생 총원! (334 등)
-      applicantStudents: applicantStudents, // 실제 원서접수 학생 수 (246 등)
+      totalStudents: baselineTotalStudents, // 3학년 재학생 총원 (학교 설정 값, 없으면 null)
+      applicantStudents: applicantStudents, // 실제 원서접수 학생 수
+      regionalBreakdown,
       applicantRate: applicantRate,
       totalApplications: totalApps,
       avgApplicationsPerStudent: applicantStudents > 0 ? Number((totalApps / applicantStudents).toFixed(1)) : 0,
@@ -1432,19 +1444,8 @@ export const TOP_TIER_TARGET_UNIVS = [
   '광주과학기술원', '한국에너지공과대학교'
 ]
 
-export const CLASS_STUDENT_COUNTS = {
-  1: 31,
-  2: 31,
-  3: 29,
-  4: 30,
-  5: 31,
-  6: 26,
-  7: 27,
-  8: 29,
-  9: 30,
-  10: 28,
-  11: 31
-}
+// 반별 학생 수 (학교마다 다르므로 기본값 없음 → 반별 총원은 '-' 로 표시)
+export const CLASS_STUDENT_COUNTS = {}
 
 export const REGION_ORDER = ['경기', '서울', '충남', '강원', '충북', '대전', '전북', '인천', '경북', '세종', '대구', '울산', '광주', '경남', '전남', '부산', '제주']
 export const METRO_REGIONS = new Set(['경기', '서울', '인천'])
@@ -1518,13 +1519,14 @@ export function useStatData() {
   const currentTargetTotalStudents = computed(() => {
     if (!applications.value || applications.value.length === 0) return '-'
     const cls = Number(selectedClass.value)
-    if (!isNaN(cls) && cls >= 1 && cls <= 11) {
-      return CLASS_STUDENT_COUNTS[cls] || 30
+    if (!isNaN(cls) && cls >= 1 && cls <= 30) {
+      return CLASS_STUDENT_COUNTS[cls] || '-'
     }
     if (selectedClass.value === '졸업생' || selectedClass.value === 'GRADUATE') {
       return currentStats.value.totalStudents
     }
     const enrolled = currentEnrolledTotal.value
+    if (!enrolled) return '-'   // 학교 설정에 3학년 학생 수가 없으면 비율을 계산하지 않음
     if (selectedClass.value === 'ALL') {
       return enrolled + scopeGraduateCount.value
     }
@@ -1537,17 +1539,17 @@ export function useStatData() {
     if (basic && basic.totalStudents) {
       return Number(basic.totalStudents)
     }
-    return Number(officialStats.value?.totalStudents) || 334
+    return Number(officialStats.value?.totalStudents) || 0
   })
 
   // Dynamic label for enrolled card
   const enrolledLabel = computed(() => {
     const cls = Number(selectedClass.value)
-    if (!isNaN(cls) && cls >= 1 && cls <= 11) {
+    if (!isNaN(cls) && cls >= 1 && cls <= 30) {
       return `${cls}반 재학생`
     }
     if (selectedClass.value === 'ENROLLED') {
-      return '3학년 재학생 (1~11반)'
+      return '3학년 재학생 (전체 반)'
     }
     if (selectedClass.value === '졸업생' || selectedClass.value === 'GRADUATE') {
       return '졸업생 지원자'
@@ -1577,7 +1579,7 @@ export function useStatData() {
     if (!applications.value || applications.value.length === 0) return '데이터 미등록'
     const sName = (schoolName.value && schoolName.value !== '우리학교') ? schoolName.value : '우리고'
     const cls = Number(selectedClass.value)
-    if (!isNaN(cls) && cls >= 1 && cls <= 11) {
+    if (!isNaN(cls) && cls >= 1 && cls <= 30) {
       return `${sName} 3학년 ${cls}반 총원`
     }
     if (selectedClass.value === '졸업생' || selectedClass.value === 'GRADUATE') {
@@ -1922,8 +1924,9 @@ export function useStatData() {
     const gpaPassRate = gpaCount > 0 ? Number((gpaPassRateSum / gpaCount).toFixed(1)) : '-'
 
     const curYear = String(selectedAcademicYear.value || '2027')
-    const yearStats = MULTI_YEAR_STATS.byYear[curYear]
-    const schoolPassRate = (yearStats && yearStats.csatMinPassRate) ? yearStats.csatMinPassRate : 37.4
+    const yearStats = reactiveMultiYearStats.byYear[curYear]
+    // 자료가 없으면 이번 지원 자료의 실충족률, 그것도 없으면 '-'
+    const schoolPassRate = (yearStats && yearStats.csatMinPassRate != null) ? yearStats.csatMinPassRate : avgRealRate
 
     return {
       totalMinApps: minApps.length,

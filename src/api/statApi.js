@@ -682,7 +682,7 @@ export async function fetchBasicSchoolStats(sheetId = null, forceReload = false)
     return cachedBasicStats
   }
 
-  // 1) Supabase: 관리자 환경설정 > 학급 현황 설정의 '학년도별 3학년 학급 수·학생 수' (21단계). 값이 있으면 이것만 씀
+  // 1) Supabase: 관리자 > 학교 설정의 '학년도별 학급 수·학생 수' 3학년 값 (21단계, school_classes_supabase.sql 과 같이 저장). 값이 있으면 이것만 씀
   if (supabase) {
     try {
       const { data, error } = await supabase.rpc('kcue_school_year_stats')

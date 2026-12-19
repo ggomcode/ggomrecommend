@@ -3,10 +3,9 @@
  * - 대학별 공식 수시 모집요강 및 대학입학전형시행계획 기준 전수 검증 반영
  * - 고교별 추천 제한 정원 (quota / raw_quota)
  * - 졸업년도 지원 자격 조건 (grad_condition)
- * - 포곡고등학교 3학년 재적 인원: 334명 기준
+ * - % 정원(예: 한양대 11%)은 학교마다 다르므로 여기서 계산하지 않음 → quota null, 학교 설정의 정보공시 재학생 수로 환산
  */
 
-export const HIGH_SCHOOL_ENROLLED_COUNT = 334;
 
 export function cleanUnivName(name) {
   if (!name) return '';
@@ -50,7 +49,7 @@ export const RECOMMENDATION_MASTER_DATA = {
     grad_condition: '2027년 2월 졸업예정자 (재학생만)'
   },
   '한양대학교': {
-    quota: Math.ceil(HIGH_SCHOOL_ENROLLED_COUNT * 0.11), // 37명 (3학년 재적의 11%)
+    quota: null, // 11% → 정보공시 재학생 수로 환산 (학교 설정 › % 인원 재계산 동기화)
     raw_quota: '11%',
     grad_condition: '2026년 2월 이후 졸업자 (재수생 이하)'
   },

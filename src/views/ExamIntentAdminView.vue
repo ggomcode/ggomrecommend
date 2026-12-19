@@ -1140,7 +1140,7 @@ function handlePrintElectiveStats() {
     filterLabel: label,
     stats: electiveStats.value,
     studentRecords: electiveStudentList.value,
-    schoolName: schoolName.value || '포곡고등학교',
+    schoolName: schoolName.value,
     batchTime: formatBatchTime(latestBatchTime.value),
     maskName
   })

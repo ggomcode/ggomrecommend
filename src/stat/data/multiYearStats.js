@@ -1,6 +1,6 @@
 /**
- * 최근 5개년 (2023 ~ 2027학년도) 대교협 수시 지원 및 입결 비교 분석 데이터
- * 실제 데이터가 등록되지 않은 연도는 null로 보관하며, UI에서 '-'로 정직하게 표시합니다.
+ * 최근 5개년 (2023 ~ 2027학년도) 대교협 수시 지원 및 입결 비교 분석 데이터 틀
+ * 학교마다 다르므로 숫자 기본값은 두지 않음. 자료가 없는 연도는 null 로 보관하며, UI에서 '-'로 정직하게 표시합니다.
  */
 
 import { isMedicalDept } from '../utils/medicalDept.js'
@@ -36,14 +36,14 @@ function judgeCsatMinRow(r, minText) {
 export const MULTI_YEAR_STATS = {
   // 연도 목록 (오름차순)
   years: ['2023', '2024', '2025', '2026', '2027'],
-  
-  // 5개년 연도별 요약 데이터 (미등록 연도는 hasData: false 및 null 처리)
+
+  // 연도별 요약 (학교마다 다르므로 기본값 없음: 자료를 올리면 원자료·저장값으로 채워짐, 없으면 '-')
   byYear: {
     '2023': {
       year: 2023,
       academicYear: '2023학년도',
       hasData: false,
-      totalStudents: 303,
+      totalStudents: null,
       applicantStudents: null,
       applicantRate: null,
       totalApplications: null,
@@ -73,7 +73,7 @@ export const MULTI_YEAR_STATS = {
       year: 2024,
       academicYear: '2024학년도',
       hasData: false,
-      totalStudents: 273,
+      totalStudents: null,
       applicantStudents: null,
       applicantRate: null,
       totalApplications: null,
@@ -103,7 +103,7 @@ export const MULTI_YEAR_STATS = {
       year: 2025,
       academicYear: '2025학년도',
       hasData: false,
-      totalStudents: 284,
+      totalStudents: null,
       applicantStudents: null,
       applicantRate: null,
       totalApplications: null,
@@ -132,126 +132,102 @@ export const MULTI_YEAR_STATS = {
     '2026': {
       year: 2026,
       academicYear: '2026학년도',
-      hasData: true,
-      totalStudents: 352,
-      applicantStudents: 274,
-      applicantRate: 77.8,
-      totalApplications: 1488,
-      avgAppsPerStudent: 5.43,
-      avgGrade: 4.00,
-      bestGrade: 1.00,
-      worstGrade: 8.29,
-      metroRate: 64.5,
-      nonMetroRate: 35.5,
-      topTierApps: 73,
-      topTierStudents: 45,
-      medicalApps: 17,
-      recommendationApps: 72,
-      ruralApps: 189,
-      essayApps: 37,
-      essayPassApps: 4,
-      essayPassRate: 10.8,
-      csatMinApps: 245,
-      csatMinPassApps: 82,
-      csatMinPassRate: 33.5,
-      finalPassRate: 32.9,
-      registerRate: 8.4,
-      gradeDistribution: {
-        '1~2등급': 88,
-        '2~3등급': 260,
-        '3~4등급': 407,
-        '4~5등급': 387,
-        '5~6등급': 227,
-        '6등급이하': 109
-      },
-      admissionTypes: {
-        '학생부교과': 714,
-        '학생부종합': 566,
-        '논술위주': 37,
-        '실기/실적': 170
-      }
+      hasData: false,
+      totalStudents: null,
+      applicantStudents: null,
+      applicantRate: null,
+      totalApplications: null,
+      avgAppsPerStudent: null,
+      avgGrade: null,
+      bestGrade: null,
+      worstGrade: null,
+      metroRate: null,
+      nonMetroRate: null,
+      topTierApps: null,
+      topTierStudents: null,
+      medicalApps: null,
+      recommendationApps: null,
+      ruralApps: null,
+      essayApps: null,
+      essayPassApps: null,
+      essayPassRate: null,
+      csatMinApps: null,
+      csatMinPassApps: null,
+      csatMinPassRate: null,
+      finalPassRate: null,
+      registerRate: null,
+      gradeDistribution: null,
+      admissionTypes: null
     },
     '2027': {
       year: 2027,
       academicYear: '2027학년도',
-      hasData: true,
-      totalStudents: 334,
-      applicantStudents: 246,
-      applicantRate: 73.7,
-      totalApplications: 1376,
-      avgAppsPerStudent: 5.59,
-      avgGrade: 3.96,
-      bestGrade: 1.00,
-      worstGrade: 8.71,
-      metroRate: 61.4,
-      nonMetroRate: 38.6,
-      topTierApps: 101,
-      topTierStudents: 26,
-      medicalApps: 1,
-      recommendationApps: 144,
-      ruralApps: 137,
-      essayApps: 41,
+      hasData: false,
+      totalStudents: null,
+      applicantStudents: null,
+      applicantRate: null,
+      totalApplications: null,
+      avgAppsPerStudent: null,
+      avgGrade: null,
+      bestGrade: null,
+      worstGrade: null,
+      metroRate: null,
+      nonMetroRate: null,
+      topTierApps: null,
+      topTierStudents: null,
+      medicalApps: null,
+      recommendationApps: null,
+      ruralApps: null,
+      essayApps: null,
       essayPassApps: null,
       essayPassRate: null,
-      csatMinApps: 230,
-      csatMinPassApps: 86,
-      csatMinPassRate: 37.4,
-      finalPassRate: null, // 대입 전형 진행 중 (미발표 -> '-')
-      registerRate: null,  // 미발표 -> '-'
-      gradeDistribution: {
-        '1~2등급': 141,
-        '2~3등급': 178,
-        '3~4등급': 360,
-        '4~5등급': 396,
-        '5~6등급': 200,
-        '6등급이하': 101
-      },
-      admissionTypes: {
-        '학생부교과': 632,
-        '학생부종합': 503,
-        '논술위주': 41,
-        '실기/실적': 121
-      }
+      csatMinApps: null,
+      csatMinPassApps: null,
+      csatMinPassRate: null,
+      finalPassRate: null,
+      registerRate: null,
+      gradeDistribution: null,
+      admissionTypes: null
     }
   },
 
-  // 주요 대학군별 5개년 지원 건수 비교 데이터 (데이터 없는 연도는 null)
+  // 주요 대학군별 5개년 지원 건수 비교 (기본값 없음 — 자료가 있는 연도만 채워짐)
   targetUnivComparison: [
     {
       groupName: '의·치·한·약·수',
       note: '의학·치의학·한의학·약학·수의학',
-      data: { '2023': null, '2024': null, '2025': null, '2026': 19, '2027': 1 },
-      avgGrade: { '2023': null, '2024': null, '2025': null, '2026': 1.59, '2027': 1.52 }
+      data: { '2023': null, '2024': null, '2025': null, '2026': null, '2027': null },
+      avgGrade: { '2023': null, '2024': null, '2025': null, '2026': null, '2027': null }
     },
     {
       groupName: '설·카·포·연·고',
       note: '서울대, KAIST, 포항공대, 연세대, 고려대',
-      data: { '2023': null, '2024': null, '2025': null, '2026': 14, '2027': 33 },
-      avgGrade: { '2023': null, '2024': null, '2025': null, '2026': 1.89, '2027': 1.69 }
+      data: { '2023': null, '2024': null, '2025': null, '2026': null, '2027': null },
+      avgGrade: { '2023': null, '2024': null, '2025': null, '2026': null, '2027': null }
     },
     {
       groupName: '서·성·한·이',
       note: '서강대, 성균관대, 한양대, 이화여대',
-      data: { '2023': null, '2024': null, '2025': null, '2026': 53, '2027': 44 },
-      avgGrade: { '2023': null, '2024': null, '2025': null, '2026': 2.11, '2027': 1.79 }
+      data: { '2023': null, '2024': null, '2025': null, '2026': null, '2027': null },
+      avgGrade: { '2023': null, '2024': null, '2025': null, '2026': null, '2027': null }
     },
     {
       groupName: '과기원',
       note: 'GIST, UNIST, DGIST, 한국에너지공대 (KAIST제외)',
-      data: { '2023': null, '2024': null, '2025': null, '2026': 6, '2027': 24 },
-      avgGrade: { '2023': null, '2024': null, '2025': null, '2026': 1.68, '2027': 1.60 }
+      data: { '2023': null, '2024': null, '2025': null, '2026': null, '2027': null },
+      avgGrade: { '2023': null, '2024': null, '2025': null, '2026': null, '2027': null }
     },
     {
       groupName: '수도권 주요 15개대',
       note: '중앙·경희·외대·시립·건국·동국·홍익·국민·숭실·세종 등',
-      data: { '2023': null, '2024': null, '2025': null, '2026': 299, '2027': 213 },
-      avgGrade: { '2023': null, '2024': null, '2025': null, '2026': 3.35, '2027': 3.26 }
+      data: { '2023': null, '2024': null, '2025': null, '2026': null, '2027': null },
+      avgGrade: { '2023': null, '2024': null, '2025': null, '2026': null, '2027': null }
     },
     {
       groupName: '경기권 거점/선호대',
       note: '아주대·인하대·한양대(에리카)·경기대·가천대·강남대·명지대·수원대·용인대 등',
-      data: { '2023': null, '2024': null, '2025': null, '2026': 408, '2027': 315 },
-      avgGrade: { '2023': null, '2024': null, '2025': null, '2026': 4.07, '2027': 3.85 }
+      data: { '2023': null, '2024': null, '2025': null, '2026': null, '2027': null },
+      avgGrade: { '2023': null, '2024': null, '2025': null, '2026': null, '2027': null }
     }
   ]
 }

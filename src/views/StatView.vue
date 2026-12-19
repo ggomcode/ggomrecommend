@@ -330,6 +330,7 @@ import {
   BookOpen
 } from 'lucide-vue-next'
 import { hasRuralSheetConfigured } from '../api/statApi'
+import { supabase } from '../utils/supabaseClient'
 
 const router = useRouter()
 const auth = useAuthStore()
@@ -360,9 +361,25 @@ async function checkRuralSheetConfig() {
   }
 }
 
+// 고입 설명회 탭: 학교 설정에서 켠 학교만 표시 (config 'stat_show_hs_admission_tab' = 'true')
+const HS_ADMISSION_LS = 'pcm_show_hs_admission_tab'
+const showAdmissionTab = ref(typeof window !== 'undefined' && localStorage.getItem(HS_ADMISSION_LS) === 'true')
+
+async function checkAdmissionTabConfig() {
+  if (!supabase) return
+  try {
+    const { data, error } = await supabase.from('config').select('value').eq('key', 'stat_show_hs_admission_tab').maybeSingle()
+    if (error) return
+    showAdmissionTab.value = String(data?.value ?? '').trim() === 'true'
+    localStorage.setItem(HS_ADMISSION_LS, showAdmissionTab.value ? 'true' : 'false')
+  } catch (e) { /* 이전 값 유지 */ }
+  if (!showAdmissionTab.value && currentTab.value === 'admission') currentTab.value = 'university'
+}
+
 onMounted(() => {
   ensureStatDataInitialized()
   checkRuralSheetConfig()
+  checkAdmissionTabConfig()
 })
 
 // 아코디언 그룹 접기/펼치기 상태 관리
@@ -403,7 +420,7 @@ const menuGroups = computed(() => [
       { id: 'grade2Analysis', name: '고2 성적분석', iconComponent: Award, badge: '고2' },
       { id: 'grade1Analysis', name: '고1 성적분석', iconComponent: BookOpen, badge: '고1' },
       { id: 'gradeComparison', name: '학년별 성적비교', iconComponent: BarChart3, badge: '비교' },
-      { id: 'admission', name: '고입 설명회 특화', iconComponent: GraduationCap, badge: '중3' }
+      ...(showAdmissionTab.value ? [{ id: 'admission', name: '고입 설명회 특화', iconComponent: GraduationCap, badge: '중3' }] : [])
     ]
   },
   {
@@ -438,7 +455,7 @@ const activeTabComponent = computed(() => {
   switch (currentTab.value) {
     case 'overview': return OverviewTab
     case 'csatTarget': return CsatTargetSimulatorTab
-    case 'admission': return HighSchoolAdmissionTab
+    case 'admission': return showAdmissionTab.value ? HighSchoolAdmissionTab : UniversityTab
     case 'counsel': return ParentCounselTab
     case 'scatter': return PassFailScatterTab
     case 'schoolRec': return SchoolRecommendationTab

@@ -33,7 +33,7 @@
     </div>
 
     <!-- ========================================================================================= -->
-    <!-- [SLIDE 1] 대문 & 인트로: 2028 대입 대격변, 왜 지금 '포곡고'인가? -->
+    <!-- [SLIDE 1] 대문 & 인트로: 2028 대입 대격변, 왜 지금 '{{ shortSchoolName }}'인가? -->
     <!-- ========================================================================================= -->
     <section id="slide-1" class="presentation-slide a4-landscape-page bg-linear-to-br from-slate-900 via-indigo-950 to-slate-900 text-white rounded-3xl p-6 sm:p-10 shadow-xl relative overflow-hidden flex flex-col justify-between">
       <div class="absolute -top-32 -right-32 w-96 h-96 bg-indigo-500/20 rounded-full blur-3xl pointer-events-none"></div>
@@ -43,7 +43,7 @@
       <div class="relative z-10">
         <div class="flex flex-wrap items-center gap-2 mb-3">
           <span class="px-3 py-1 rounded-full text-xs font-black bg-amber-400 text-slate-950 shadow-xs">
-            🎓 2026학년도 포곡고등학교 고입 설명회
+            🎓 2026학년도 {{ schoolName }} 고입 설명회
           </span>
           <span class="px-3 py-1 rounded-full text-xs font-bold bg-white/10 text-indigo-200 border border-white/20">
             예비 고1(현 중3) 학생·학부모님을 위한 맞춤 나침반
@@ -52,12 +52,12 @@
         <h1 class="text-2xl sm:text-4xl font-black tracking-tight text-white m-0 leading-tight">
           2028 대입 대격변의 시대,<br />
           <span class="text-transparent bg-clip-text bg-linear-to-r from-amber-300 via-sky-300 to-indigo-300">
-            왜 가장 확실한 해답은 포곡고등학교인가?
+            왜 가장 확실한 해답은 {{ schoolName }}인가?
           </span>
         </h1>
         <p class="text-xs sm:text-sm text-slate-300 mt-3 max-w-3xl leading-relaxed m-0">
           내신 5등급제 전환, 2028 통합형 수능, 고교학점제 전면 도입까지. 입시 판도가 완전히 바뀝니다.<br class="hidden sm:inline" />
-          포곡고는 <strong>과학중점학교의 압도적 탐구 역량</strong>과 <strong>2027년 3월 혁신자치예비학교</strong>라는 강력한 날개를 달고 수시와 정시 모두에서 최상의 입시 경쟁력을 보장합니다.
+          {{ shortSchoolName }}는 <strong>과학중점학교의 압도적 탐구 역량</strong>과 <strong>2027년 3월 혁신자치예비학교</strong>라는 강력한 날개를 달고 수시와 정시 모두에서 최상의 입시 경쟁력을 보장합니다.
         </p>
       </div>
 
@@ -67,7 +67,7 @@
           <div class="text-2xl mb-1">🎯</div>
           <div class="text-xs font-bold text-amber-300">내신 5등급제 전환</div>
           <div class="text-base font-black text-white mt-0.5">1등급 10% 확대</div>
-          <p class="text-[11px] text-slate-300 mt-1 m-0">포곡고에서 상위 10% 1등급 선점의 기회가 2.5배 넓어집니다.</p>
+          <p class="text-[11px] text-slate-300 mt-1 m-0">{{ shortSchoolName }}에서 상위 10% 1등급 선점의 기회가 2.5배 넓어집니다.</p>
         </div>
 
         <div class="bg-white/10 backdrop-blur-md rounded-2xl p-4 border border-white/15">
@@ -94,13 +94,13 @@
 
       <!-- Bottom Banner Footnote -->
       <div class="relative z-10 pt-3 border-t border-white/15 flex items-center justify-between text-[11px] text-slate-300">
-        <span>📍 경기도 용인시 처인구 포곡읍 | 포곡고등학교 진로진학상담부</span>
+        <span>📍 {{ schoolName }} 진로진학상담부</span>
         <span class="font-bold text-amber-300">SLIDE 01 / 10</span>
       </div>
     </section>
 
     <!-- ========================================================================================= -->
-    <!-- [SLIDE 2] 2028 대입 개편안 완벽 해부 & 포곡고 유불리 진단 -->
+    <!-- [SLIDE 2] 2028 대입 개편안 완벽 해부 & {{ shortSchoolName }} 유불리 진단 -->
     <!-- ========================================================================================= -->
     <section id="slide-2" class="presentation-slide a4-landscape-page bg-white rounded-3xl p-6 sm:p-10 border border-slate-200 shadow-sm flex flex-col justify-between">
       <div>
@@ -114,7 +114,7 @@
               </span>
             </div>
             <h2 class="text-xl sm:text-2xl font-black text-slate-900 mt-1 m-0">
-              내신 5등급제 개편 & 2028 통합수능, 포곡고가 완벽한 기회인 이유
+              내신 5등급제 개편 & 2028 통합수능, {{ shortSchoolName }}가 완벽한 기회인 이유
             </h2>
           </div>
           <span class="text-xs font-bold text-slate-400">SLIDE 02 / 10</span>
@@ -356,7 +356,7 @@
 
             <!-- Bottom Slide Anchor Footnote -->
             <div class="mt-2 text-[10px] text-slate-400 flex items-center justify-between">
-              <span>* 포곡고 1개 학년 약 334명 기준 등급별 인원 산출</span>
+              <span>* {{ shortSchoolName }} 1개 학년 약 334명 기준 등급별 인원 산출</span>
               <span class="font-bold text-slate-500">교육부 2028 개편안</span>
             </div>
           </div>
@@ -451,7 +451,7 @@
             <!-- Interactive Guidance Footer -->
             <div class="mt-3 pt-2.5 border-t border-indigo-100 flex items-center justify-between text-[10px] text-slate-400 font-medium">
               <span>* 좌측 그래프의 등급 블록 클릭/호버 시 분석 전환</span>
-              <span class="text-indigo-600 font-bold">포곡고 진학 맞춤 가이드</span>
+              <span class="text-indigo-600 font-bold">{{ shortSchoolName }} 진학 맞춤 가이드</span>
             </div>
           </div>
         </div>
@@ -459,13 +459,13 @@
 
       <!-- Slide Footer -->
       <div class="pt-3 border-t border-slate-100 text-[11px] text-slate-400 flex items-center justify-between">
-        <span>* 포곡고 1개 학년 약 334명 기준 등급별 인원 산출 | 교육부 2028 개편안</span>
-        <span class="font-semibold text-slate-600">포곡고등학교</span>
+        <span>* {{ shortSchoolName }} 1개 학년 약 334명 기준 등급별 인원 산출 | 교육부 2028 개편안</span>
+        <span class="font-semibold text-slate-600">{{ schoolName }}</span>
       </div>
     </section>
 
     <!-- ========================================================================================= -->
-    <!-- [SLIDE 3] 중3 내신 기반 2028 5등급제 진단기 & 포곡고 진학/목표 대학 시뮬레이터 -->
+    <!-- [SLIDE 3] 중3 내신 기반 2028 5등급제 진단기 & {{ shortSchoolName }} 진학/목표 대학 시뮬레이터 -->
     <!-- ========================================================================================= -->
     <section id="slide-3" class="presentation-slide a4-landscape-page bg-white rounded-3xl p-6 sm:p-10 border border-slate-200 shadow-sm flex flex-col justify-between">
       <div>
@@ -479,15 +479,15 @@
               </span>
             </div>
             <h2 class="text-xl sm:text-2xl font-black text-slate-900 mt-1 m-0">
-              중3 내신 백분율별 2028 5등급제 예측 & 포곡고 진학 시 목표 대학 진단
+              중3 내신 백분율별 2028 5등급제 예측 & {{ shortSchoolName }} 진학 시 목표 대학 진단
             </h2>
           </div>
           <span class="text-xs font-bold text-slate-400">SLIDE 03 / 10</span>
         </div>
 
         <p class="text-xs text-slate-600 mt-2 max-w-3xl leading-relaxed m-0">
-          포곡고는 학년당 약 330여 명의 넉넉한 학생 수를 보유하여 <strong>1등급(상위 10%) 약 33명</strong>을 확보합니다.<br class="hidden sm:inline" />
-          중학교 성적 백분율에 따라 포곡고 입학 후 예상 등급과 추천 대학군, 맞춤 진학 전략을 실시간으로 시뮬레이션합니다.
+          {{ shortSchoolName }}는 학년당 약 330여 명의 넉넉한 학생 수를 보유하여 <strong>1등급(상위 10%) 약 33명</strong>을 확보합니다.<br class="hidden sm:inline" />
+          중학교 성적 백분율에 따라 {{ shortSchoolName }} 입학 후 예상 등급과 추천 대학군, 맞춤 진학 전략을 실시간으로 시뮬레이션합니다.
         </p>
 
         <!-- Top: Interactive Simulator Panel -->
@@ -568,8 +568,9 @@
                   </span>
                 </div>
                 <div class="flex items-center justify-between">
-                  <span class="text-slate-500 text-[11px]">포곡고 진학 시 예상 석차:</span>
-                  <span class="font-bold text-slate-800">334명 중 약 {{ Math.max(1, Math.round(334 * (simPercent / 100))) }}등</span>
+                  <span class="text-slate-500 text-[11px]">{{ shortSchoolName }} 진학 시 예상 석차:</span>
+                  <span v-if="gradeSize" class="font-bold text-slate-800">{{ gradeSize }}명 중 약 {{ Math.max(1, Math.round(gradeSize * (simPercent / 100))) }}등</span>
+                  <span v-else class="font-bold text-slate-800">상위 약 {{ simPercent }}%</span>
                 </div>
                 <div class="pt-1 border-t border-slate-100">
                   <span class="text-slate-500 text-[10px] block">대입 추천 목표 대학군:</span>
@@ -578,7 +579,7 @@
               </div>
               <div class="p-3 rounded-xl bg-indigo-600 text-white text-[11px] leading-relaxed flex flex-col justify-center shadow-2xs">
                 <div>
-                  <strong class="text-amber-300 block mb-0.5 text-xs font-black">📢 포곡고 전략 가이드</strong>
+                  <strong class="text-amber-300 block mb-0.5 text-xs font-black">📢 {{ shortSchoolName }} 전략 가이드</strong>
                   <span class="leading-snug block text-white/95 text-[11px]">{{ simResult.advice }}</span>
                 </div>
               </div>
@@ -590,7 +591,7 @@
         <div class="mt-4">
           <div class="text-xs font-bold text-slate-800 mb-2 flex items-center gap-1.5">
             <span>🗺️</span>
-            <span>2028 5등급제 등급별 포곡고 인원 & 추천 대입 진학 로드맵</span>
+            <span>2028 5등급제 등급별 {{ shortSchoolName }} 인원 & 추천 대입 진학 로드맵</span>
           </div>
           <div class="grid grid-cols-1 sm:grid-cols-5 gap-2 text-xs">
             <!-- 1등급 -->
@@ -600,7 +601,7 @@
                   <span class="font-black text-emerald-800 text-xs">1등급</span>
                   <span class="text-[10px] font-mono font-bold text-emerald-700 bg-emerald-100/80 px-1.5 py-0.2 rounded">상위 10%</span>
                 </div>
-                <span class="text-[11px] text-slate-500 block">포곡고 약 33명</span>
+                <span class="text-[11px] text-slate-500 block">{{ shortSchoolName }} 약 33명</span>
                 <p class="font-bold text-slate-800 text-[11px] mt-1.5 m-0 leading-tight">서울대·카이스트·의약학·연고대</p>
                 <p class="text-[10px] text-slate-600 mt-1 m-0 leading-snug">학교장추천 우선 배정 및 과중 심화 세특 학종 합격</p>
               </div>
@@ -613,7 +614,7 @@
                   <span class="font-black text-indigo-800 text-xs">2등급</span>
                   <span class="text-[10px] font-mono font-bold text-indigo-700 bg-indigo-100/80 px-1.5 py-0.2 rounded">~34%</span>
                 </div>
-                <span class="text-[11px] text-slate-500 block">포곡고 약 80명</span>
+                <span class="text-[11px] text-slate-500 block">{{ shortSchoolName }} 약 80명</span>
                 <p class="font-bold text-slate-800 text-[11px] mt-1.5 m-0 leading-tight">서성한·중경외시·과기원·이대</p>
                 <p class="text-[10px] text-slate-600 mt-1 m-0 leading-snug">농어촌 정원 외 + 수도권 지균 교과 수능최저 충족</p>
               </div>
@@ -626,7 +627,7 @@
                   <span class="font-black text-sky-800 text-xs">3등급</span>
                   <span class="text-[10px] font-mono font-bold text-sky-700 bg-sky-100/80 px-1.5 py-0.2 rounded">~66%</span>
                 </div>
-                <span class="text-[11px] text-slate-500 block">포곡고 약 107명</span>
+                <span class="text-[11px] text-slate-500 block">{{ shortSchoolName }} 약 107명</span>
                 <p class="font-bold text-slate-800 text-[11px] mt-1.5 m-0 leading-tight">건동홍·국숭세단·거점국립대</p>
                 <p class="text-[10px] text-slate-600 mt-1 m-0 leading-snug">농어촌 특별전형 역전 및 경기권 선호대 교과 안정 지원</p>
               </div>
@@ -639,7 +640,7 @@
                   <span class="font-black text-slate-700 text-xs">4등급</span>
                   <span class="text-[10px] font-mono font-bold text-slate-600 bg-slate-200 px-1.5 py-0.2 rounded">~90%</span>
                 </div>
-                <span class="text-[11px] text-slate-500 block">포곡고 약 80명</span>
+                <span class="text-[11px] text-slate-500 block">{{ shortSchoolName }} 약 80명</span>
                 <p class="font-bold text-slate-800 text-[11px] mt-1.5 m-0 leading-tight">광명상가·경기권 주요 4년제</p>
                 <p class="text-[10px] text-slate-600 mt-1 m-0 leading-snug">학생부 면접 전형 및 진로 특성화 학과 전략 지원</p>
               </div>
@@ -652,7 +653,7 @@
                   <span class="font-black text-zinc-700 text-xs">5등급</span>
                   <span class="text-[10px] font-mono font-bold text-zinc-600 bg-zinc-200 px-1.5 py-0.2 rounded">~100%</span>
                 </div>
-                <span class="text-[11px] text-slate-500 block">포곡고 약 33명</span>
+                <span class="text-[11px] text-slate-500 block">{{ shortSchoolName }} 약 33명</span>
                 <p class="font-bold text-slate-800 text-[11px] mt-1.5 m-0 leading-tight">수도권 전문대 유망학과</p>
                 <p class="text-[10px] text-slate-600 mt-1 m-0 leading-snug">취업률 우수 보건/IT/항공/호텔 특성화 전형 연계</p>
               </div>
@@ -664,7 +665,7 @@
       <!-- Slide Footer -->
       <div class="pt-3 border-t border-slate-100 text-[11px] text-slate-400 flex items-center justify-between">
         <span>교육부 2028 대입제도 개편 확정안 기준 (내신 5등급 절대평가·상대평가 병기, 수능 국수탐 공통 응시)</span>
-        <span class="font-semibold text-slate-600">포곡고등학교</span>
+        <span class="font-semibold text-slate-600">{{ schoolName }}</span>
       </div>
     </section>
 
@@ -791,7 +792,7 @@
           <div class="flex items-center gap-3">
             <span class="text-2xl">✨</span>
             <div>
-              <h4 class="text-xs font-black text-slate-900 m-0">포곡고만의 문·이과 균형 성장 특화 시스템</h4>
+              <h4 class="text-xs font-black text-slate-900 m-0">{{ shortSchoolName }}만의 문·이과 균형 성장 특화 시스템</h4>
               <p class="text-[11px] text-slate-600 m-0 mt-0.5">이공계는 과학중점과정으로 심화 역량 극대화, 인문·사회계열은 혁신자치 아카데미로 학생부 종합 우위 확보!</p>
             </div>
           </div>
@@ -804,12 +805,12 @@
       <!-- Slide Footer -->
       <div class="pt-3 border-t border-slate-100 text-[11px] text-slate-400 flex items-center justify-between">
         <span>경기도교육청 과학중점학교 지정교 및 혁신자치예비학교 선정</span>
-        <span class="font-semibold text-slate-600">포곡고등학교</span>
+        <span class="font-semibold text-slate-600">{{ schoolName }}</span>
       </div>
     </section>
 
     <!-- ========================================================================================= -->
-    <!-- [SLIDE 5] 포곡고 3개년 대입 성공 로드맵: 학년별 수시·정시 필승 전략 (독립 분할 슬라이드) -->
+    <!-- [SLIDE 5] {{ shortSchoolName }} 3개년 대입 성공 로드맵: 학년별 수시·정시 필승 전략 (독립 분할 슬라이드) -->
     <!-- ========================================================================================= -->
     <section id="slide-5" class="presentation-slide a4-landscape-page bg-white rounded-3xl p-6 sm:p-10 border border-slate-200 shadow-sm flex flex-col justify-between">
       <div>
@@ -823,7 +824,7 @@
               </span>
             </div>
             <h2 class="text-xl sm:text-2xl font-black text-slate-900 mt-1 m-0">
-              포곡고 3개년 대입 성공 로드맵: 1학년 입학부터 3학년 수시 합격까지
+              {{ shortSchoolName }} 3개년 대입 성공 로드맵: 1학년 입학부터 3학년 수시 합격까지
             </h2>
           </div>
           <span class="text-xs font-bold text-slate-400">SLIDE 05 / 10</span>
@@ -966,13 +967,13 @@
 
       <!-- Slide Footer -->
       <div class="pt-3 border-t border-slate-100 text-[11px] text-slate-400 flex items-center justify-between">
-        <span>포곡고등학교 진로진학상담부 3개년 대입 지도 체계</span>
-        <span class="font-semibold text-slate-600">포곡고등학교</span>
+        <span>{{ schoolName }} 진로진학상담부 3개년 대입 지도 체계</span>
+        <span class="font-semibold text-slate-600">{{ schoolName }}</span>
       </div>
     </section>
 
     <!-- ========================================================================================= -->
-    <!-- [SLIDE 6] 용인시 처인구 내 고교 지형도 & 포곡고의 독보적 비교 우위 -->
+    <!-- [SLIDE 6] 용인시 처인구 내 고교 지형도 & {{ shortSchoolName }}의 독보적 비교 우위 -->
     <!-- ========================================================================================= -->
     <section id="slide-6" class="presentation-slide a4-landscape-page bg-white rounded-3xl p-6 sm:p-10 border border-slate-200 shadow-sm flex flex-col justify-between">
       <div>
@@ -986,7 +987,7 @@
               </span>
             </div>
             <h2 class="text-xl sm:text-2xl font-black text-slate-900 mt-1 m-0">
-              용인시 처인구 내 고교 지형도, 왜 포곡고가 가장 안정적인 선택인가?
+              용인시 처인구 내 고교 지형도, 왜 {{ shortSchoolName }}가 가장 안정적인 선택인가?
             </h2>
           </div>
           <span class="text-xs font-bold text-slate-400">SLIDE 06 / 10</span>
@@ -1002,7 +1003,7 @@
             <thead>
               <tr class="bg-slate-100 text-slate-700 font-bold border-b border-slate-200">
                 <th class="py-3 px-3">비교 영역</th>
-                <th class="py-3 px-3 bg-indigo-50/80 text-indigo-900 font-black border-x border-indigo-200">포곡고등학교 (본교)</th>
+                <th class="py-3 px-3 bg-indigo-50/80 text-indigo-900 font-black border-x border-indigo-200">{{ schoolName }} (본교)</th>
                 <th class="py-3 px-3 text-slate-600">처인구 소규모 일반고 A군</th>
                 <th class="py-3 px-3 text-slate-600">타 읍면 대형 일반고 B군</th>
               </tr>
@@ -1104,7 +1105,7 @@
       <!-- Slide Footer -->
       <div class="pt-3 border-t border-slate-100 text-[11px] text-slate-400 flex items-center justify-between">
         <span>용인시 처인구 고교 현황 및 학교알리미 공시자료 종합</span>
-        <span class="font-semibold text-slate-600">포곡고등학교</span>
+        <span class="font-semibold text-slate-600">{{ schoolName }}</span>
       </div>
     </section>
 
@@ -1130,8 +1131,8 @@
         </div>
 
         <p class="text-xs text-slate-600 mt-2 max-w-3xl leading-relaxed m-0">
-          많은 학부모님들께서 "농어촌 자격이 없으면 포곡고에 가서 손해를 보지 않을까?" 걱정하십니다.<br class="hidden sm:inline" />
-          포곡고 재학생의 <strong>약 30~40%는 농어촌 전형 대상자가 아니며</strong>, 이 학생들은 다른 방식으로 최상위권 대입에 성공하고 있습니다.
+          많은 학부모님들께서 "농어촌 자격이 없으면 {{ shortSchoolName }}에 가서 손해를 보지 않을까?" 걱정하십니다.<br class="hidden sm:inline" />
+          {{ shortSchoolName }} 재학생의 <strong>약 30~40%는 농어촌 전형 대상자가 아니며</strong>, 이 학생들은 다른 방식으로 최상위권 대입에 성공하고 있습니다.
         </p>
 
         <!-- Interactive Track Toggle Bar (화면 인터랙션) -->
@@ -1165,7 +1166,7 @@
           <div class="flex items-center justify-between mb-3">
             <h3 class="text-sm font-black text-indigo-950 flex items-center gap-2 m-0">
               <span class="w-2.5 h-2.5 rounded-full bg-indigo-600"></span>
-              농어촌 혜택이 없어도 포곡고가 압도적으로 유리한 3대 이유!
+              농어촌 혜택이 없어도 {{ shortSchoolName }}가 압도적으로 유리한 3대 이유!
             </h3>
             <span class="text-[11px] font-bold text-indigo-700 bg-white px-2 py-0.5 rounded-md border border-indigo-200">
               재학생의 30~40% 적용 트랙
@@ -1177,7 +1178,7 @@
               <div class="text-indigo-600 font-black text-sm mb-1">01. 학교장 추천 (지역균형) 독점</div>
               <strong class="text-slate-900 block mb-1">인서울 주요 15개대 지균 전형</strong>
               <p class="text-[11px] text-slate-600 m-0 leading-relaxed">
-                서울대 지균(2명), 고대 학교추천, 연대 추천형 등 주요 대학은 고교별 추천 인원을 제한합니다. 포곡고에서 안정된 1등급을 확보하면 농어촌 전형보다 상위권 대학 학교장추천을 우선 배정받습니다.
+                서울대 지균(2명), 고대 학교추천, 연대 추천형 등 주요 대학은 고교별 추천 인원을 제한합니다. {{ shortSchoolName }}에서 안정된 1등급을 확보하면 농어촌 전형보다 상위권 대학 학교장추천을 우선 배정받습니다.
               </p>
             </div>
 
@@ -1193,7 +1194,7 @@
               <div class="text-emerald-600 font-black text-sm mb-1">03. 2028 1등급 선점의 교과 파워</div>
               <strong class="text-slate-900 block mb-1">10% 1등급 안착 후 수능 최저 충족</strong>
               <p class="text-[11px] text-slate-600 m-0 leading-relaxed">
-                서울 및 분당/수지 학군지에서 3~4등급에 머물 수 있는 학생도 포곡고에서는 1~2등급을 안정적으로 선점하여 교과전형으로 인서울 명문대에 직행합니다.
+                서울 및 분당/수지 학군지에서 3~4등급에 머물 수 있는 학생도 {{ shortSchoolName }}에서는 1~2등급을 안정적으로 선점하여 교과전형으로 인서울 명문대에 직행합니다.
               </p>
             </div>
           </div>
@@ -1237,7 +1238,7 @@
       <!-- Slide Footer -->
       <div class="pt-3 border-t border-slate-100 text-[11px] text-slate-400 flex items-center justify-between">
         <span>농어촌학생 특별전형 지원 자격(유형1: 6년 / 유형2: 12년) 대입 요강 기준</span>
-        <span class="font-semibold text-slate-600">포곡고등학교</span>
+        <span class="font-semibold text-slate-600">{{ schoolName }}</span>
       </div>
     </section>
 
@@ -1256,7 +1257,7 @@
               </span>
             </div>
             <h2 class="text-xl sm:text-2xl font-black text-slate-900 mt-1 m-0">
-              수치로 입증된 포곡고의 수시 경쟁력, 최상위권부터 수도권까지!
+              수치로 입증된 {{ shortSchoolName }}의 수시 경쟁력, 최상위권부터 수도권까지!
             </h2>
           </div>
           <span class="text-xs font-bold text-slate-400">SLIDE 08 / 10</span>
@@ -1352,7 +1353,7 @@
       <!-- Slide Footer -->
       <div class="pt-3 border-t border-slate-100 text-[11px] text-slate-400 flex items-center justify-between">
         <span>대교협 수시 원서접수 전수 데이터(1,376건) 집계 기준</span>
-        <span class="font-semibold text-slate-600">포곡고등학교</span>
+        <span class="font-semibold text-slate-600">{{ schoolName }}</span>
       </div>
     </section>
 
@@ -1421,7 +1422,7 @@
       <!-- Slide Footer -->
       <div class="pt-3 border-t border-slate-100 text-[11px] text-slate-400 flex items-center justify-between">
         <span>설명회 현장 및 1:1 상담 다빈도 질의 기반 작성 [Part 1]</span>
-        <span class="font-semibold text-slate-600">포곡고등학교</span>
+        <span class="font-semibold text-slate-600">{{ schoolName }}</span>
       </div>
     </section>
 
@@ -1490,7 +1491,7 @@
       <!-- Slide Footer -->
       <div class="pt-3 border-t border-slate-100 text-[11px] text-slate-400 flex items-center justify-between">
         <span>설명회 현장 및 1:1 상담 다빈도 질의 기반 작성 [Part 2]</span>
-        <span class="font-semibold text-slate-600">포곡고등학교</span>
+        <span class="font-semibold text-slate-600">{{ schoolName }}</span>
       </div>
     </section>
   </div>
@@ -1499,6 +1500,24 @@
 <script setup>
 import { ref, computed } from 'vue'
 import { useAuthStore } from '../../../stores/auth'
+import { schoolName } from '../../../utils/schoolConfig'
+import { useStatData } from '../../composables/useStatData'
+
+// 한 학년 학생 수: 학교 설정의 학년도별 3학년 학생 수 중 가장 최근 값 (없으면 석차 대신 % 로 표시)
+const { basicSchoolStats } = useStatData()
+const gradeSize = computed(() => {
+  const m = basicSchoolStats.value || {}
+  const ys = Object.keys(m).sort()
+  for (let i = ys.length - 1; i >= 0; i--) {
+    const n = Number(m[ys[i]]?.totalStudents)
+    if (n > 0) return n
+  }
+  return null
+})
+
+// 학교 이름은 이 학교 환경설정(config.school_name)에서. 아래 글 속 '〔학교〕'를 '○○고'로 바꿔 보여줌
+const shortSchoolName = computed(() => String(schoolName.value || '우리학교').trim().replace(/고등학교$/, '고'))
+const withSchool = (data) => JSON.parse(JSON.stringify(data).split('〔학교〕').join(shortSchoolName.value))
 
 const auth = useAuthStore()
 
@@ -1578,7 +1597,7 @@ const gradeAnalysisMap = {
   '5-1': {
     title: '2028 개편 5등급제 - 1등급',
     range: '상위 0% ~ 10%',
-    rangeDetail: '포곡고 약 33명 (기존 12명 대비 2.7배 대폭 확대)',
+    rangeDetail: '〔학교〕 약 33명 (기존 12명 대비 2.7배 대폭 확대)',
     badge: '🏆 최대 수혜 & 최상위 변별력 격변',
     badgeClass: 'bg-emerald-100 text-emerald-800 border-emerald-300',
     comparison: '현행 9등급제의 1등급(4%) + 2등급 상위(4~10%)가 하나로 통합',
@@ -1597,14 +1616,14 @@ const gradeAnalysisMap = {
       }
     ],
     cautionTitle: '1등급 학생이 반드시 유의하고 대비해야 할 핵심 포인트',
-    cautionText: '대학들은 1등급이 10%로 흔해진 만큼 단순 내신 등급만으로 학생을 변별할 수 없습니다. ① 과학중점학교 실험·과제연구 등 심화 학생부 세특, ② 수능 최저학력기준(3합/4합) 충족, ③ 대학별 심층 면접이 실질 당락을 결정합니다. 포곡고의 과학중점 탐구 인프라와 수능최저 관리반이 최상위권의 필수 무기입니다.'
+    cautionText: '대학들은 1등급이 10%로 흔해진 만큼 단순 내신 등급만으로 학생을 변별할 수 없습니다. ① 과학중점학교 실험·과제연구 등 심화 학생부 세특, ② 수능 최저학력기준(3합/4합) 충족, ③ 대학별 심층 면접이 실질 당락을 결정합니다. 〔학교〕의 과학중점 탐구 인프라와 수능최저 관리반이 최상위권의 필수 무기입니다.'
   },
 
   // 5등급제 2등급 (10~34%)
   '5-2': {
     title: '2028 개편 5등급제 - 2등급',
     range: '상위 10% ~ 34%',
-    rangeDetail: '포곡고 약 80명 (누적 113명까지)',
+    rangeDetail: '〔학교〕 약 80명 (누적 113명까지)',
     badge: '⚡ 10~11% 요주의 경계선 & 거대 통합',
     badgeClass: 'bg-amber-100 text-amber-800 border-amber-300',
     comparison: '9등급제의 2등급 끝(10~11%) + 3등급 전체(11~23%) + 4등급 초반(23~34%)',
@@ -1636,7 +1655,7 @@ const gradeAnalysisMap = {
   '5-3': {
     title: '2028 개편 5등급제 - 3등급',
     range: '상위 34% ~ 66%',
-    rangeDetail: '포곡고 약 107명 (누적 220명까지)',
+    rangeDetail: '〔학교〕 약 107명 (누적 220명까지)',
     badge: '중위권 대통합 허리 구간',
     badgeClass: 'bg-blue-100 text-blue-800 border-blue-300',
     comparison: '9등급제의 4등급 중하위(34~40%) + 5등급 전체(40~60%) + 6등급 초반(60~66%)',
@@ -1649,14 +1668,14 @@ const gradeAnalysisMap = {
       }
     ],
     cautionTitle: '3등급 학생의 진학 전략 주의사항',
-    cautionText: '3등급 내에서는 등급 자체보다 과목별 원점수 관리와 비교과 스토리, 포곡고 특화 학교장추천 및 농어촌 전형, 약술형 논술 전형 등을 적극 결합하여 경기권 거점 4년제 및 국립대 진학을 전략적으로 공략해야 합니다.'
+    cautionText: '3등급 내에서는 등급 자체보다 과목별 원점수 관리와 비교과 스토리, 〔학교〕 특화 학교장추천 및 농어촌 전형, 약술형 논술 전형 등을 적극 결합하여 경기권 거점 4년제 및 국립대 진학을 전략적으로 공략해야 합니다.'
   },
 
   // 5등급제 4등급 (66~90%)
   '5-4': {
     title: '2028 개편 5등급제 - 4등급',
     range: '상위 66% ~ 90%',
-    rangeDetail: '포곡고 약 80명 (누적 300명까지)',
+    rangeDetail: '〔학교〕 약 80명 (누적 300명까지)',
     badge: '하위-중하위권 통합 구간',
     badgeClass: 'bg-slate-100 text-slate-800 border-slate-300',
     comparison: '9등급제의 6등급 중하위(66~77%) + 7등급 전체(77~89%) + 8등급 초반',
@@ -1669,14 +1688,14 @@ const gradeAnalysisMap = {
       }
     ],
     cautionTitle: '4등급 학생의 진학 전략 주의사항',
-    cautionText: '포곡고 맞춤형 진로 집중 상담을 통해 전공 실기/면접 위주 전형, 특성화 학과 또는 전문대 인기 유망 학과(보건·IT계열 등)를 타겟팅하여 취업 및 진로 경쟁력을 극대화합니다.'
+    cautionText: '〔학교〕 맞춤형 진로 집중 상담을 통해 전공 실기/면접 위주 전형, 특성화 학과 또는 전문대 인기 유망 학과(보건·IT계열 등)를 타겟팅하여 취업 및 진로 경쟁력을 극대화합니다.'
   },
 
   // 5등급제 5등급 (90~100%)
   '5-5': {
     title: '2028 개편 5등급제 - 5등급',
     range: '상위 90% ~ 100%',
-    rangeDetail: '포곡고 하위 약 34명',
+    rangeDetail: '〔학교〕 하위 약 34명',
     badge: '최하 등급 (하위 10%)',
     badgeClass: 'bg-rose-100 text-rose-800 border-rose-300',
     comparison: '현행 9등급제의 8등급 중후반 + 9등급 전체(96~100%)',
@@ -1696,7 +1715,7 @@ const gradeAnalysisMap = {
   '9-1': {
     title: '현행 9등급제 - 1등급',
     range: '상위 0% ~ 4%',
-    rangeDetail: '포곡고 약 13명 (초극상위권)',
+    rangeDetail: '〔학교〕 약 13명 (초극상위권)',
     badge: '극소수 최상위권',
     badgeClass: 'bg-emerald-100 text-emerald-800 border-emerald-300',
     comparison: '2028 개편 5등급제에서는 10%까지 확대된 1등급의 전반부에 해당',
@@ -1716,7 +1735,7 @@ const gradeAnalysisMap = {
   '9-2': {
     title: '현행 9등급제 - 2등급',
     range: '상위 4% ~ 11%',
-    rangeDetail: '포곡고 약 24명 (누적 37명까지)',
+    rangeDetail: '〔학교〕 약 24명 (누적 37명까지)',
     badge: '⚡ 명암이 극명하게 갈리는 분수령 구간',
     badgeClass: 'bg-amber-100 text-amber-800 border-amber-300',
     comparison: '4~10%는 5등급제 1등급으로 승격! / 10~11%는 5등급제 2등급으로 전락!',
@@ -1735,14 +1754,14 @@ const gradeAnalysisMap = {
       }
     ],
     cautionTitle: '4~11% 구간 학생의 필독 주의사항',
-    cautionText: '포곡고에서 1~2문제 실수 차이로 10% 컷오프(33등) 안팎이 결정됩니다. 10% 이내 진입을 철저히 준비해야 하며, 만약 10~11%에 머물더라도 세특과 원점수, 수능최저로 최상위 실력을 입증해야 합니다.'
+    cautionText: '〔학교〕에서 1~2문제 실수 차이로 10% 컷오프(33등) 안팎이 결정됩니다. 10% 이내 진입을 철저히 준비해야 하며, 만약 10~11%에 머물더라도 세특과 원점수, 수능최저로 최상위 실력을 입증해야 합니다.'
   },
 
   // 9등급제 3등급 (11~23%)
   '9-3': {
     title: '현행 9등급제 - 3등급',
     range: '상위 11% ~ 23%',
-    rangeDetail: '포곡고 약 40명 (누적 77명까지)',
+    rangeDetail: '〔학교〕 약 40명 (누적 77명까지)',
     badge: '5등급제 2등급으로 상향 표기',
     badgeClass: 'bg-indigo-100 text-indigo-800 border-indigo-300',
     comparison: '2028 개편 5등급제에서는 2등급(10~34%)의 중심부에 해당',
@@ -1762,7 +1781,7 @@ const gradeAnalysisMap = {
   '9-4': {
     title: '현행 9등급제 - 4등급',
     range: '상위 23% ~ 40%',
-    rangeDetail: '포곡고 약 57명 (누적 134명까지)',
+    rangeDetail: '〔학교〕 약 57명 (누적 134명까지)',
     badge: '2등급과 3등급으로 분기되는 구간',
     badgeClass: 'bg-blue-100 text-blue-800 border-blue-300',
     comparison: '23~34%는 5등급제 2등급 편입 / 34~40%는 5등급제 3등급 배정',
@@ -1782,7 +1801,7 @@ const gradeAnalysisMap = {
   '9-5': {
     title: '현행 9등급제 - 5등급',
     range: '상위 40% ~ 60%',
-    rangeDetail: '포곡고 약 66명 (정중앙 20%)',
+    rangeDetail: '〔학교〕 약 66명 (정중앙 20%)',
     badge: '5등급제 3등급 정중앙에 편입',
     badgeClass: 'bg-slate-100 text-slate-800 border-slate-300',
     comparison: '2028 개편 5등급제 3등급(34~66%)의 핵심 구간에 통합',
@@ -1802,7 +1821,7 @@ const gradeAnalysisMap = {
   '9-6': {
     title: '현행 9등급제 - 6등급',
     range: '상위 60% ~ 77%',
-    rangeDetail: '포곡고 약 57명',
+    rangeDetail: '〔학교〕 약 57명',
     badge: '3등급 말단(60~66%) vs 4등급(66~77%)',
     badgeClass: 'bg-slate-100 text-slate-800 border-slate-300',
     comparison: '66% 기준으로 5등급제 3등급과 4등급으로 분리',
@@ -1822,7 +1841,7 @@ const gradeAnalysisMap = {
   '9-7': {
     title: '현행 9등급제 - 7등급',
     range: '상위 77% ~ 89%',
-    rangeDetail: '포곡고 약 40명',
+    rangeDetail: '〔학교〕 약 40명',
     badge: '5등급제 4등급(66~90%)에 통합',
     badgeClass: 'bg-slate-100 text-slate-800 border-slate-300',
     comparison: '2028 5등급제 4등급(66~90%)에 안착',
@@ -1842,7 +1861,7 @@ const gradeAnalysisMap = {
   '9-8': {
     title: '현행 9등급제 - 8등급',
     range: '상위 89% ~ 96%',
-    rangeDetail: '포곡고 약 24명',
+    rangeDetail: '〔학교〕 약 24명',
     badge: '4등급 말단(89~90%) vs 5등급(90~96%)',
     badgeClass: 'bg-rose-100 text-rose-800 border-rose-300',
     comparison: '90% 기준으로 5등급제 4등급과 최하 5등급으로 갈림',
@@ -1862,7 +1881,7 @@ const gradeAnalysisMap = {
   '9-9': {
     title: '현행 9등급제 - 9등급',
     range: '상위 96% ~ 100%',
-    rangeDetail: '포곡고 하위 13명 (최하위 4%)',
+    rangeDetail: '〔학교〕 하위 13명 (최하위 4%)',
     badge: '5등급제 5등급(하위 10%)에 흡수',
     badgeClass: 'bg-slate-100 text-slate-800 border-slate-300',
     comparison: '2028 5등급제의 최하 등급인 5등급에 편입',
@@ -1880,18 +1899,18 @@ const gradeAnalysisMap = {
 }
 
 const currentAnalysis = computed(() => {
-  return gradeAnalysisMap[selectedGradeKey.value] || gradeAnalysisMap['5-1']
+  return withSchool(gradeAnalysisMap[selectedGradeKey.value] || gradeAnalysisMap['5-1'])
 })
 const simPercent = ref(15) // Default: Middle school top 15%
 
-const simResult = computed(() => {
-  const p = simPercent.value
+const simResult = computed(() => withSchool(simResultRaw(simPercent.value)))
+function simResultRaw(p) {
   if (p <= 10) {
     return {
       gradeText: '1등급 (상위 10% 이내)',
       badgeClass: 'bg-emerald-600',
       targetUniv: '서울대, 연세대, 고려대, KAIST/과기원, 의약학계열',
-      advice: '포곡고 입학 시 압도적인 최상위 1등급을 획득할 확률이 매우 높습니다. 과학중점학교 실험 세특과 결합하여 서울대 지균 및 SKY 학종을 최우선 목표로 공략할 수 있습니다.'
+      advice: '〔학교〕 입학 시 압도적인 최상위 1등급을 획득할 확률이 매우 높습니다. 과학중점학교 실험 세특과 결합하여 서울대 지균 및 SKY 학종을 최우선 목표로 공략할 수 있습니다.'
     }
   } else if (p <= 34) {
     return {
@@ -1905,7 +1924,7 @@ const simResult = computed(() => {
       gradeText: '3등급 (상위 35% ~ 66%)',
       badgeClass: 'bg-sky-600',
       targetUniv: '아주대, 인하대, 경기대, 가천대, 강남대, 지거국 본교',
-      advice: '포곡고의 체계적인 진학 관리와 학교장추천/농어촌 전형을 병행하여 경기권 거점 대학 및 국립대 진학을 매우 안정적으로 완성할 수 있는 튼튼한 중위권입니다.'
+      advice: '〔학교〕의 체계적인 진학 관리와 학교장추천/농어촌 전형을 병행하여 경기권 거점 대학 및 국립대 진학을 매우 안정적으로 완성할 수 있는 튼튼한 중위권입니다.'
     }
   } else {
     return {
@@ -1915,7 +1934,7 @@ const simResult = computed(() => {
       advice: '고교 진학 후 교과 내신 역전 및 전공 특화 동아리 활동을 통해 수도권 4년제 진학을 목표로 1:1 맞춤 진로 컨설팅을 집중 지원합니다.'
     }
   }
-})
+}
 
 // -------------------------------------------------------------
 // Track Toggle State: Non-Rural (30~40%) vs Rural
@@ -1927,13 +1946,13 @@ const activeTrackTab = ref('nonRural') // Default show Non-Rural 30~40% strategy
 // -------------------------------------------------------------
 const faqList = ref([
   {
-    q: '중학교 성적이 15~20% 정도인데, 포곡고에 오면 1등급을 받을 수 있을까요?',
-    a: '충분히 가능합니다! 2028 대입 개편으로 1등급 비율이 상위 4%에서 상위 10%로 2.5배 확대됩니다. 포곡고는 학년당 약 330여 명의 넉넉한 학생 수를 보유하여 약 33명까지 1등급을 받습니다. 중학교 때 10~20%였던 학생이 포곡고에 와서 성실하게 학습 습관을 다지면 1등급에 안착하여 주요 명문대 수시 티켓을 선점할 수 있습니다.',
+    q: '중학교 성적이 15~20% 정도인데, 〔학교〕에 오면 1등급을 받을 수 있을까요?',
+    a: '충분히 가능합니다! 2028 대입 개편으로 1등급 비율이 상위 4%에서 상위 10%로 2.5배 확대됩니다. 〔학교〕는 학년당 약 330여 명의 넉넉한 학생 수를 보유하여 약 33명까지 1등급을 받습니다. 중학교 때 10~20%였던 학생이 〔학교〕에 와서 성실하게 학습 습관을 다지면 1등급에 안착하여 주요 명문대 수시 티켓을 선점할 수 있습니다.',
     isOpen: true
   },
   {
     q: '우리 아이는 농어촌 전형 자격이 전혀 없는데, 입학하면 불리하지 않나요?',
-    a: '전혀 불리하지 않습니다! 포곡고 재학생의 약 30~40%는 농어촌 비대상자입니다. 이 학생들은 농어촌 대신 ① 학교장 추천(지역균형) 전형, ② 과학중점학교 심화 세특을 활용한 일반 학생부종합전형, ③ 우수한 교과 내신을 통한 인서울 주요 15개대 일반전형으로 진학합니다. 소규모 학교보다 학생 수가 많아 내신 등급 확보에 훨씬 유리합니다.',
+    a: '전혀 불리하지 않습니다! 〔학교〕 재학생의 약 30~40%는 농어촌 비대상자입니다. 이 학생들은 농어촌 대신 ① 학교장 추천(지역균형) 전형, ② 과학중점학교 심화 세특을 활용한 일반 학생부종합전형, ③ 우수한 교과 내신을 통한 인서울 주요 15개대 일반전형으로 진학합니다. 소규모 학교보다 학생 수가 많아 내신 등급 확보에 훨씬 유리합니다.',
     isOpen: true
   },
   {
@@ -1943,12 +1962,12 @@ const faqList = ref([
   },
   {
     q: '2028 통합수능(통합사회·통합과학) 대비와 수능 최저는 어떻게 준비하나요?',
-    a: '포곡고는 과학중점학교로서 1학년 때부터 통합과학 및 과학 탐구 실험을 체계적으로 이수하여 통합과학 수능 대비의 최고 인프라를 갖추고 있습니다. 또한 방과후 수능 최저 대비반, EBS 연계 심화 자습 관리, 맞춤형 모의고사 피드백을 통해 수시 수능최저 충족률을 극대화합니다.',
+    a: '〔학교〕는 과학중점학교로서 1학년 때부터 통합과학 및 과학 탐구 실험을 체계적으로 이수하여 통합과학 수능 대비의 최고 인프라를 갖추고 있습니다. 또한 방과후 수능 최저 대비반, EBS 연계 심화 자습 관리, 맞춤형 모의고사 피드백을 통해 수시 수능최저 충족률을 극대화합니다.',
     isOpen: false
   },
   {
     q: '고교학점제에서 우리 아이가 원하는 소인수 선택 과목이 잘 개설될까요?',
-    a: '포곡고는 330여 명 규모의 대형 일반고이자 교육청 지정 과학중점학교이므로 학생들의 선택 과목 개설 역량이 처인구 최고 수준입니다. 고급물리학, 고급화학, 인공지능 기초, 심화영어 등 소인수 과목도 교육과정 클러스터 및 주문형 강좌를 통해 폭넓게 개설·운영됩니다.',
+    a: '〔학교〕는 330여 명 규모의 대형 일반고이자 교육청 지정 과학중점학교이므로 학생들의 선택 과목 개설 역량이 처인구 최고 수준입니다. 고급물리학, 고급화학, 인공지능 기초, 심화영어 등 소인수 과목도 교육과정 클러스터 및 주문형 강좌를 통해 폭넓게 개설·운영됩니다.',
     isOpen: false
   },
   {
@@ -1958,8 +1977,8 @@ const faqList = ref([
   }
 ])
 
-const faqListPart1 = computed(() => faqList.value.slice(0, 3))
-const faqListPart2 = computed(() => faqList.value.slice(3, 6))
+const faqListPart1 = computed(() => withSchool(faqList.value.slice(0, 3)))
+const faqListPart2 = computed(() => withSchool(faqList.value.slice(3, 6)))
 </script>
 
 <style scoped>

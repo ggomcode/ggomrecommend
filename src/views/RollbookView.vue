@@ -171,32 +171,30 @@
               <span v-if="!collapsed" class="truncate">NEIS 마감 집계</span>
             </button>
 
-            <!-- 시트 새로고침 버튼 -->
+            <!-- 새로고침 버튼 (명단·시간표·특기사항·학사일정·출결기록을 다시 읽음) -->
             <button
               id="refreshBtn"
               class="w-full flex items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-semibold text-slate-700 bg-slate-50 hover:bg-slate-100 hover:text-slate-900 border border-slate-200 transition-all cursor-pointer"
               :class="collapsed ? 'justify-center px-0' : 'justify-start'"
-              title="구글 시트 실시간 데이터 새로고침"
+              title="명단·시간표·특기사항·학사일정·출결기록 새로 읽기"
             >
               <span class="text-sm refresh-icon">🔄</span>
-              <span v-if="!collapsed" class="truncate">시트 새로고침</span>
+              <span v-if="!collapsed" class="truncate">새로고침</span>
             </button>
 
-            <!-- 관리자 전용: 시트 연동 관리 (관리자 설정 바로가기) -->
+            <!-- 관리자 전용: 명단·시간표·특기사항 관리 (학생 관리 바로가기) -->
             <button
               v-if="auth.isAdmin"
               type="button"
-              @click="$router.push('/admin?tab=settings')"
+              @click="$router.push('/admin?tab=students')"
               class="w-full flex items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-semibold text-slate-500 hover:bg-slate-100 hover:text-slate-800 transition-all cursor-pointer border-none bg-transparent"
               :class="collapsed ? 'justify-center px-0' : 'justify-start'"
-              title="관리자 설정 > 환경 설정 > 구글 스프레드시트 DB 연동 설정으로 이동합니다"
+              title="관리자 > 학생 관리 (개인별 시간표·개인별 출결특기사항)으로 이동합니다"
             >
               <span class="text-sm">⚙️</span>
-              <span v-if="!collapsed" class="truncate">시트 연동 (관리자)</span>
+              <span v-if="!collapsed" class="truncate">명단·특기사항 (관리자)</span>
             </button>
 
-            <!-- 결석계 관리 바로가기 리스너 연결용 숨김 태그 -->
-            <button id="absenceReportBtn" style="display: none;"></button>
           </div>
         </div>
       </div>
@@ -645,7 +643,6 @@
           <div class="context-menu-section-card">
             <div class="context-menu-section-label" style="color: #1d4ed8;">📑 결석계 공식 양식 연동</div>
             <div class="context-menu-item context-menu-action context-menu-highlight" id="generateAbsenceReportItem"><span>📑</span> <strong>출석부 기반 결석계 인쇄 / 확인</strong></div>
-            <div class="context-menu-item context-menu-action" id="viewAbsenceReportPdfItem" style="display: none;"><span>📄</span> <span id="viewAbsenceReportPdfText" style="color: #4A86E8; font-weight: bold;">결석계 원본 PDF 보기</span></div>
           </div>
         </div>
 
@@ -750,10 +747,7 @@
             <div class="modal-footer" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
               <button type="button" class="btn btn-secondary" id="cancelAqeModalBtn">취소</button>
               <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
-                <a :href="printSheetUrl" target="_blank" rel="noopener noreferrer" class="btn btn-secondary" style="font-size: 13px; text-decoration: none; display: inline-flex; align-items: center; gap: 4px;" title="구글 스프레드시트 공식 인쇄 양식 열기">
-                  📑 인쇄 시트 원본
-                </a>
-                <button type="button" class="btn btn-primary" id="printAqeBtn">🖨️ 포곡고 공식 양식 즉시 인쇄</button>
+                <button type="button" class="btn btn-primary" id="printAqeBtn">🖨️ {{ schoolName }} 공식 양식 즉시 인쇄</button>
               </div>
             </div>
           </div>
@@ -778,7 +772,6 @@ import { useRouter } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
 import { schoolName, fetchSchoolName } from '../utils/schoolConfig'
 import { BookOpen, ChevronRight, ChevronDown, Menu, Home, LogOut, User } from 'lucide-vue-next'
-import { SheetAPI } from '../rollbook/api.js'
 import App from '../rollbook/app.js'
 import '../rollbook/rollbook.css'
 
@@ -799,12 +792,9 @@ const viewLabelMap = {
   stats: '교외체험학습 통계 데이터를 집계하는 중입니다...',
   unexcused: '결석 일수(질병·미인정·기타) 및 유급 기준 현황을 집계하는 중입니다...',
   audit: '출결기록 점검사항 데이터를 불러오는 중입니다...',
-  absence: '결석계 접수 대장 데이터를 조회하는 중입니다...',
   lunch: '급식 식단표 데이터를 불러오는 중입니다...',
   finder: '학생 시간표 검색 인덱스를 구성하는 중입니다...'
 }
-// 학교별 시트 ID 는 onMounted 에서 config 로딩 후 채워짐 (SheetAPI 는 반응형이 아니므로 ref 로 보관)
-const printSheetUrl = ref('#')
 
 // 사이드바 메뉴 정의 (전체 테마와 일치하는 효율적 구조)
 const rollbookMenus = [
@@ -814,7 +804,6 @@ const rollbookMenus = [
 ]
 
 const serviceMenus = [
-  { key: 'absence', id: 'navAbsenceBtn', label: '결석계 관리', sub: '대장·인쇄', highlight: true, icon: '📑', desc: '온라인 결석계 접수 대장 조회 및 A4 공식서식 인쇄' },
   { key: 'lunch', id: 'navLunchBtn', label: '급식 캘린더', sub: '', icon: '🍱', desc: '월간 급식 식단표 및 영양 정보' },
   { key: 'finder', id: 'navFinderBtn', label: '학생 검색', sub: '', icon: '🔍', desc: '학생 선택과목 반 및 시간표 빠른 검색' },
 ]
@@ -905,12 +894,6 @@ onMounted(async () => {
   syncHashToView()
   window.addEventListener('hashchange', syncHashToView)
   window._rollbookHashHandler = syncHashToView
-
-  // 학교별 출석부 시트 ID·GAS URL·드라이브 폴더를 이 학교 Supabase config 에서 로딩
-  const hasSheet = await SheetAPI.loadSchoolConfig()
-  if (hasSheet) {
-    printSheetUrl.value = SheetAPI.getPrintSheetUrl()
-  }
 
   // Rollbook App 초기화
   try {

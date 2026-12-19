@@ -274,6 +274,7 @@ import { dialog } from '../components/common/dialog.js'
 import { LayoutGrid, UserPlus, Trophy, ChevronRight, LogOut, Menu, BookOpen, ExternalLink, UserCheck, Home, FileText, Building2 } from 'lucide-vue-next'
 import { supabase } from '../utils/supabaseClient'
 import { schoolName, fetchSchoolName } from '../utils/schoolConfig'
+import { getCurrentClassCounts } from '../api/schoolClassesApi'
 import { fetchRoundSchedulesMap, computeRoundDisplayStatus } from '../utils/roundSchedule.js'
 
 const router = useRouter()
@@ -303,6 +304,7 @@ const selectedClassNo = ref(initClass)
 const classes = ref([])
 const classesLoading = ref(false)
 const maxClassCount = ref(Number(localStorage.getItem('pcm_class_count')) || 11)
+const seniorCountKnown = ref(false)
 
 // 전체, 3학년, 졸업생(0) 드롭다운에 노출
 const availableGrades = computed(() => ['all', 3, 0])
@@ -317,7 +319,11 @@ const availableClassNos = computed(() => {
     .filter(Boolean)
     .sort((a, b) => a - b)
   
-  if (found.length > 0) return [...new Set(found)]
+  if (found.length > 0) {
+    // 학교 설정의 지금 학년도 학급 수가 있으면 그 반까지만 (줄어든 반은 숨김)
+    const limited = seniorCountKnown.value ? found.filter(n => n <= maxClassCount.value) : found
+    return [...new Set(limited)]
+  }
   
   // 관리자 설정 학급 수 (기본 11반)
   const list = []
@@ -348,6 +354,15 @@ async function fetchClasses() {
       maxClassCount.value = Number(countData.value) || 11
       localStorage.setItem('pcm_class_count', countData.value)
     }
+    // 학교 설정 > 학년도별 학급 수 (지금 학년도 3학년) 가 있으면 그것을 씀
+    try {
+      const counts = await getCurrentClassCounts()
+      if (counts[3]) {
+        maxClassCount.value = counts[3]
+        seniorCountKnown.value = true
+        localStorage.setItem('pcm_class_count', String(counts[3]))
+      }
+    } catch (e) { /* 서버 SQL 실행 전이면 예전 값 */ }
 
     const { data, error: err } = await supabase
       .from('enrolled_students')

@@ -1,0 +1,213 @@
+<template>
+  <div class="bg-white rounded-xl border border-slate-200/90 p-4 shadow-2xs space-y-3">
+    <div class="flex flex-wrap items-end justify-between gap-2">
+      <div>
+        <p class="text-sm font-bold text-slate-900 m-0">📊 학년도별 1·2·3학년 학급 수 · 학생 수</p>
+        <p class="text-[11px] text-slate-500 m-0 mt-0.5 leading-relaxed">
+          학년도는 <b>학교 학년도</b>입니다 (예: 2026학년도 3학년 = 2027 대입). 3학년 값은 대입 통계의 '전체 재학생'·지원율 분모로도 씁니다.<br>
+          저장하면 그 학년도의 학급 수만큼 반이 생기고, 아직 없는 반은 <b>교사 로그인 계정(teacher_학년_반)</b>을 새로 만듭니다.
+          학급 수가 줄어든 학년도에서는 넘치는 반이 보이지 않습니다 (계정은 다른 학년도를 위해 남겨 둠).
+        </p>
+      </div>
+      <button type="button" @click="addYear" class="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-bold text-slate-700 hover:bg-slate-50">＋ 학년도 추가</button>
+    </div>
+
+    <div class="flex flex-wrap items-center gap-2 p-2.5 rounded-lg bg-slate-50 border border-slate-200 text-xs">
+      <label for="new-teacher-pw" class="font-bold text-slate-700">새 교사 계정 초기 비밀번호</label>
+      <input id="new-teacher-pw" v-model="newPassword" type="password" autocomplete="new-password" placeholder="새 계정을 만들 때만 (4자 이상)"
+        class="w-56 px-2 py-1 rounded border border-slate-300 bg-white" />
+      <span class="text-slate-500">이미 있는 계정의 비밀번호는 바뀌지 않습니다.</span>
+    </div>
+
+    <p v-if="loadError" class="text-xs font-bold text-rose-600 m-0">{{ loadError }}</p>
+
+    <div v-else class="overflow-x-auto">
+      <table class="w-full text-xs border-collapse min-w-160">
+        <thead class="bg-slate-50 text-slate-600">
+          <tr>
+            <th rowspan="2" class="px-2 py-1.5 border border-slate-200 font-bold w-32">학년도</th>
+            <th v-for="g in GRADES" :key="g" colspan="2" class="px-2 py-1 border border-slate-200 font-bold">{{ g }}학년</th>
+            <th rowspan="2" class="px-2 py-1.5 border border-slate-200 font-bold w-36">저장</th>
+          </tr>
+          <tr>
+            <template v-for="g in GRADES" :key="`h${g}`">
+              <th class="px-1 py-1 border border-slate-200 font-semibold">학급 수</th>
+              <th class="px-1 py-1 border border-slate-200 font-semibold">학생 수</th>
+            </template>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-if="!rows.length">
+            <td colspan="8" class="px-2 py-4 text-center text-slate-400 border border-slate-200">{{ loading ? '불러오는 중…' : '등록된 학년도가 없습니다. [＋ 학년도 추가]를 누르세요.' }}</td>
+          </tr>
+          <tr v-for="r in rows" :key="r.key" :class="Number(r.year) === seniorYear ? 'bg-blue-50/40' : ''">
+            <td class="px-2 py-1 border border-slate-200 text-center">
+              <input v-if="r.isNew" v-model="r.year" type="text" inputmode="numeric" maxlength="4" placeholder="예: 2027"
+                class="w-20 px-1.5 py-1 rounded border border-slate-300 text-center font-mono" />
+              <b v-else>{{ r.year }}학년도</b>
+              <span class="block text-[10px] text-slate-400">{{ /^\d{4}$/.test(String(r.year)) ? `3학년 = ${Number(r.year) + 1} 대입` : '' }}</span>
+              <span v-if="Number(r.year) === seniorYear" class="block text-[10px] font-bold text-blue-600">지금 학년도</span>
+            </td>
+            <template v-for="g in GRADES" :key="`c${g}`">
+              <td class="px-1 py-1 border border-slate-200 text-center">
+                <input v-model="r.v[g].c" type="number" min="0" max="30" placeholder="반"
+                  class="w-14 px-1 py-1 rounded border border-slate-300 text-center" @keydown.enter="save(r)" />
+              </td>
+              <td class="px-1 py-1 border border-slate-200 text-center">
+                <input v-model="r.v[g].s" type="number" min="0" max="5000" placeholder="명"
+                  class="w-16 px-1 py-1 rounded border border-slate-300 text-center" @keydown.enter="save(r)" />
+              </td>
+            </template>
+            <td class="px-2 py-1 border border-slate-200 text-center whitespace-nowrap">
+              <button type="button" :disabled="!!busy" @click="save(r)"
+                class="px-2.5 py-1 rounded text-white font-bold disabled:opacity-40" :class="isDirty(r) ? 'bg-blue-600' : 'bg-slate-400'"
+                :title="isDirty(r) ? '' : '바뀐 값은 없지만, 다시 저장하면 빠진 교사 계정을 만듭니다'">{{ busy === r.key ? progress || '저장 중…' : '저장' }}</button>
+              <span v-if="savedKey === r.key" class="ml-1.5 text-emerald-600 font-bold">✓</span>
+              <span v-if="r.note" class="block text-[10px] text-emerald-700 whitespace-normal">{{ r.note }}</span>
+              <span v-if="r.error" class="block text-[10px] text-rose-600 whitespace-normal">{{ r.error }}</span>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+      <p class="text-[10px] text-slate-400 m-0 mt-1">한 학년의 학급 수·학생 수를 모두 비우고 저장하면 그 학년 값이 지워집니다 (그 학년도는 등록된 반을 모두 보여 줌).</p>
+    </div>
+  </div>
+</template>
+
+<script setup>
+// 관리자 > 학교 설정: 학년도별 1·2·3학년 학급 수·학생 수 (서버 school_grade_stats, 3학년은 대입 통계와 같이 저장)
+//  저장 → 그 학년도 학급 수만큼 교사 계정(teacher_학년_반)이 없으면 만듦 + 졸업생 학급 계정(teacher_0_0)
+import { ref, onMounted } from 'vue'
+import { supabase } from '../../utils/supabaseClient'
+import { getGradeStats, saveGradeStats } from '../../api/schoolClassesApi'
+import { getClasses, upsertClass } from '../../api/admin.js'
+import { getSeniorSchoolYear } from '../../utils/academicYear'
+
+const emit = defineEmits(['saved'])
+
+const GRADES = [3, 2, 1]
+const seniorYear = getSeniorSchoolYear()
+
+const rows = ref([])
+const loading = ref(false)
+const loadError = ref('')
+const busy = ref('')
+const progress = ref('')
+const savedKey = ref('')
+const newPassword = ref('')
+let seq = 0
+
+const emptyV = () => ({ 1: { c: '', s: '' }, 2: { c: '', s: '' }, 3: { c: '', s: '' } })
+const snap = (v) => JSON.stringify([1, 2, 3].map((g) => [String(v[g].c ?? ''), String(v[g].s ?? '')]))
+
+function toRows(list) {
+  const byYear = new Map()
+  for (const s of list || []) {
+    const y = String(s.school_year)
+    if (!byYear.has(y)) byYear.set(y, emptyV())
+    byYear.get(y)[s.grade] = { c: s.class_count ?? '', s: s.student_count ?? '' }
+  }
+  return [...byYear.entries()]
+    .sort((a, b) => Number(b[0]) - Number(a[0]))   // 최근 학년도가 위로
+    .map(([y, v]) => ({ key: `y${y}`, year: y, isNew: false, v, orig: snap(v), error: '', note: '' }))
+}
+const isDirty = (r) => r.isNew || snap(r.v) !== r.orig
+
+async function load() {
+  loading.value = true
+  loadError.value = ''
+  try {
+    rows.value = toRows(await getGradeStats())
+  } catch (e) {
+    loadError.value = e.message
+  } finally {
+    loading.value = false
+  }
+}
+onMounted(load)
+defineExpose({ reload: load })
+
+function addYear() {
+  const years = rows.value.map((r) => Number(r.year)).filter(Boolean)
+  const next = years.length ? Math.max(...years) + 1 : seniorYear
+  const v = emptyV()
+  // 바로 앞 학년도 값을 미리 채움 (대부분 비슷하므로)
+  const prev = rows.value.find((r) => Number(r.year) === next - 1)
+  if (prev) for (const g of [1, 2, 3]) v[g] = { ...prev.v[g] }
+  rows.value.unshift({ key: `n${++seq}`, year: String(next), isNew: true, v, orig: '', error: '', note: '' })
+}
+
+function countOf(val) {
+  if (val === '' || val == null) return 0
+  const n = Number(val)
+  return Number.isInteger(n) && n > 0 ? n : 0
+}
+
+async function save(r) {
+  r.error = ''
+  r.note = ''
+  if (!/^\d{4}$/.test(String(r.year))) { r.error = '학년도를 4자리로 입력하세요.'; return }
+  if (r.isNew && rows.value.some((x) => x !== r && !x.isNew && x.year === String(r.year))) { r.error = '이미 있는 학년도입니다.'; return }
+  for (const g of [1, 2, 3]) {
+    const c = r.v[g].c
+    if (c !== '' && c != null && !(Number.isInteger(Number(c)) && Number(c) >= 0 && Number(c) <= 30)) { r.error = `${g}학년 학급 수는 0~30 사이 정수로 입력하세요.`; return }
+  }
+
+  busy.value = r.key
+  progress.value = ''
+  try {
+    // 1) 새로 만들 교사 계정 확인 (비밀번호가 필요하므로 저장 전에)
+    const existing = await getClasses()
+    const have = new Set(existing.map((c) => `${Number(c.grade)}-${Number(c.class_no)}`))
+    const missing = []
+    for (const g of [1, 2, 3]) {
+      for (let c = 1; c <= countOf(r.v[g].c); c++) if (!have.has(`${g}-${c}`)) missing.push([g, c])
+    }
+    if (!have.has('0-0')) missing.push([0, 0])
+    const pw = String(newPassword.value || '').trim()
+    if (missing.length && pw.length < 4) {
+      r.error = `새로 만들 교사 계정이 ${missing.length}개 있습니다. 위 '새 교사 계정 초기 비밀번호'(4자 이상)를 입력한 뒤 다시 저장하세요.`
+      return
+    }
+
+    // 2) 학급 수·학생 수 저장
+    const list = await saveGradeStats(r.year, [1, 2, 3].map((g) => ({ grade: g, class_count: r.v[g].c, student_count: r.v[g].s })))
+
+    // 3) 교사 계정 만들기
+    let made = 0
+    const failed = []
+    for (const [g, c] of missing) {
+      progress.value = `계정 ${made + failed.length + 1}/${missing.length}…`
+      try {
+        await upsertClass(g, c, { teacher_name: g === 0 ? '졸업생 담당' : `${g}학년 ${c}반 담임`, password: pw })
+        made++
+      } catch (e) {
+        failed.push(g === 0 ? '졸업생' : `${g}-${c}`)
+      }
+    }
+
+    // 4) 지금 학년도면 예전 '3학년 학급 수'(교사 화면 반 목록)도 맞춤
+    if (Number(r.year) === seniorYear && countOf(r.v[3].c) > 0 && supabase) {
+      await supabase.from('config').upsert({ key: 'class_count', value: String(countOf(r.v[3].c)) })
+      localStorage.setItem('pcm_class_count', String(countOf(r.v[3].c)))
+    }
+
+    const keepNew = rows.value.filter((x) => x.isNew && x !== r)
+    rows.value = [...keepNew, ...toRows(list)]
+    const saved = rows.value.find((x) => x.key === `y${r.year}`)
+    if (saved) {
+      if (made) saved.note = `교사 계정 ${made}개를 새로 만들었습니다.`
+      if (failed.length) saved.error = `계정을 만들지 못한 반: ${failed.join(', ')} (다시 저장하면 재시도)`
+    }
+    if (made) newPassword.value = ''
+    savedKey.value = `y${r.year}`
+    setTimeout(() => { savedKey.value = '' }, 2000)
+    emit('saved', { schoolYear: Number(r.year), created: made })
+  } catch (e) {
+    r.error = e.message
+  } finally {
+    busy.value = ''
+    progress.value = ''
+  }
+}
+</script>

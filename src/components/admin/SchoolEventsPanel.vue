@@ -21,7 +21,7 @@
           <span class="text-slate-500">{{ info.rows.toLocaleString() }}줄 · {{ dot(info.first_date) }} ~ {{ dot(info.last_date) }}</span>
           <span class="text-slate-400">{{ fmt(info.updated_at) }}</span>
         </template>
-        <span v-else class="text-slate-400">아직 없음 (출석부는 예전 '행사및휴일' 시트를 읽는 중)</span>
+        <span v-else class="text-slate-400">아직 없음 (출석부에 휴일·행사가 표시되지 않음)</span>
         <span class="ml-auto flex flex-wrap gap-1">
           <button type="button" @click="downloadTemplate" class="px-2 py-1 rounded border border-slate-300 bg-white dark:bg-slate-800 font-bold text-slate-700 dark:text-slate-200">빈 양식</button>
           <button type="button" :disabled="!info || busy" @click="downloadCurrent" class="px-2 py-1 rounded border border-slate-300 bg-white dark:bg-slate-800 font-bold text-slate-700 dark:text-slate-200 disabled:opacity-40">지금 내용 받기</button>

@@ -4,6 +4,8 @@ import { formatScore } from '../utils/scorePreviewShared'
 import { fetchRoundSchedulesMap, computeRoundDisplayStatus, DEFAULT_SCHEDULES } from '../utils/roundSchedule'
 import { deleteApplicationStorageFiles } from '../utils/storageUtils'
 import { resolveTrackYear, withTrackYear } from './trackYearApi'
+import { getGraduateMemberIds } from './schoolClassesApi'
+import { getAdmissionYearNumber } from '../utils/academicYear'
 
 // 1. 현재 활성화된 라운드 조회
 export const getCurrentRound = async () => {
@@ -144,7 +146,14 @@ export const teacherGetStudents = async () => {
       .order('class_no', { ascending: true })
       .order('student_no', { ascending: true })
   } else if (targetGrade === 0) {
-    query = query.eq('is_enrolled', false).order('student_code', { ascending: true })
+    // 졸업생 학급 = 이번 대입 학년도에 로그인한 졸업생 (서버가 로그인 때 넣음). 서버 SQL 실행 전이면 졸업생 전체
+    query = query.eq('is_enrolled', false)
+    const memberIds = await getGraduateMemberIds(getAdmissionYearNumber())
+    if (memberIds) {
+      if (memberIds.length === 0) return []
+      query = query.in('id', memberIds)
+    }
+    query = query.order('student_code', { ascending: true })
   } else {
     query = query.eq('grade', targetGrade).eq('is_enrolled', true)
     if (targetClassNo > 0) {

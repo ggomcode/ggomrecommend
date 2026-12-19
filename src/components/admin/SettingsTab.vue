@@ -7,200 +7,6 @@
     </div>
 
     <div class="flex flex-col gap-6">
-      <!-- 0. 학교 이름 설정 -->
-      <div class="bg-white dark:bg-slate-800 border border-slate-200/60 dark:border-slate-700 rounded-xl p-6 shadow-sm">
-        <h2 class="text-base font-bold text-slate-800 dark:text-white mb-2 flex items-center gap-2">
-          <span class="w-1 h-3 bg-blue-600 rounded-full"></span>
-          학교 이름 설정
-        </h2>
-        <p class="text-xs text-slate-400 mb-4">
-          시스템 헤더 및 메인 타이틀 상단에 표시될 학교 이름을 지정합니다.
-        </p>
-        <form @submit.prevent="saveSchoolName" class="flex gap-3 w-full">
-          <input
-            v-model="inputSchoolName"
-            type="text"
-            placeholder="예: 우리고 또는 우리고등학교"
-            class="flex-1 text-sm bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg p-2.5 focus:outline-none focus:ring-2 focus:ring-blue-400 text-slate-800 dark:text-white"
-          />
-          <button
-            type="submit"
-            :disabled="schoolNameLoading"
-            class="text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 border-none rounded-lg px-5 py-2.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
-          >
-            {{ schoolNameLoading ? "저장 중…" : "학교 이름 저장" }}
-          </button>
-        </form>
-      </div>
-
-      <!-- 0-2. 로그인 화면 시스템 명칭 설정 -->
-      <div class="bg-white dark:bg-slate-800 border border-slate-200/60 dark:border-slate-700 rounded-xl p-6 shadow-sm">
-        <div class="flex items-center justify-between gap-3 mb-2">
-          <h2 class="text-base font-bold text-slate-800 dark:text-white flex items-center gap-2 m-0">
-            <span class="w-1 h-3 bg-blue-600 rounded-full"></span>
-            로그인 화면 시스템 명칭 설정
-          </h2>
-          <span class="text-[10px] font-bold px-2 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200">
-            대문 타이틀 연동
-          </span>
-        </div>
-        <p class="text-xs text-slate-400 mb-3">
-          처음 로그인 화면 중앙에 표시될 통합 시스템 명칭을 지정합니다. (기존의 길게 나열되던 개별 시스템명 대신 통일된 명칭으로 표시됩니다.)
-        </p>
-
-        <!-- 추천 이름 퀵 버튼들 -->
-        <div class="flex flex-wrap items-center gap-1.5 mb-3">
-          <span class="text-xs font-bold text-slate-500 mr-1">💡 추천 이름:</span>
-          <button
-            v-for="name in recommendedNames"
-            :key="name"
-            type="button"
-            @click="applyRecommendedName(name)"
-            class="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-slate-100 hover:bg-blue-50 hover:text-blue-700 hover:border-blue-200 text-slate-700 border border-slate-200 transition-colors cursor-pointer"
-            :class="{ 'bg-blue-600 text-white font-bold border-blue-600 hover:bg-blue-600 hover:text-white': inputLoginSystemName === name }"
-          >
-            {{ name }}
-          </button>
-        </div>
-
-        <form @submit.prevent="handleSaveLoginSystemName" class="flex gap-3 w-full">
-          <input
-            v-model="inputLoginSystemName"
-            type="text"
-            required
-            placeholder="예: 3학년 포털"
-            class="flex-1 text-sm bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg p-2.5 focus:outline-none focus:ring-2 focus:ring-blue-400 text-slate-800 dark:text-white font-semibold"
-          />
-          <button
-            type="submit"
-            :disabled="loginSystemNameLoading"
-            class="text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 border-none rounded-lg px-5 py-2.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
-          >
-            {{ loginSystemNameLoading ? '저장 중…' : '시스템 명칭 저장' }}
-          </button>
-        </form>
-
-        <div class="mt-3 p-3 rounded-lg bg-slate-50 dark:bg-slate-900/40 border border-slate-100 dark:border-slate-800 text-xs text-slate-600 dark:text-slate-300 flex items-center gap-2">
-          <span class="font-bold text-blue-600">미리보기:</span>
-          <span class="font-extrabold text-blue-700">[{{ inputSchoolName || '우리고등학교' }}]</span>
-          <span class="font-black text-slate-900 dark:text-white text-sm">{{ inputLoginSystemName || '시스템 명칭 미설정' }}</span>
-        </div>
-      </div>
-
-      <!-- 1. 학급 수 설정 (디폴트 11반) -->
-      <div class="bg-white dark:bg-slate-800 border border-slate-200/60 dark:border-slate-700 rounded-xl p-6 shadow-sm">
-        <h2 class="text-base font-bold text-slate-800 dark:text-white mb-2 flex items-center gap-2">
-          <span class="w-1 h-3 bg-blue-600 rounded-full"></span>
-          3학년 학급 수 설정 (기본 11반)
-        </h2>
-        <p class="text-xs text-slate-400 mb-4">교사 화면의 '조회 학급 선택' 드롭다운에 표시될 3학년 학급 수(반 개수)를 지정합니다.</p>
-
-        <form @submit.prevent="saveClassCount" class="flex gap-3 w-full">
-          <div class="flex items-center gap-2 flex-1">
-            <input
-              v-model.number="classCount"
-              type="number"
-              min="1"
-              max="30"
-              required
-              class="w-full text-sm bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg p-2.5 focus:outline-none focus:ring-2 focus:ring-blue-400 text-slate-800 dark:text-white"
-            />
-            <span class="text-sm text-slate-600 dark:text-slate-300 font-bold whitespace-nowrap">반</span>
-          </div>
-          <button
-            type="submit"
-            :disabled="classCountLoading"
-            class="text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 border-none rounded-lg px-5 py-2.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
-          >
-            {{ classCountLoading ? '저장 중…' : '학급 수 변경' }}
-          </button>
-        </form>
-      </div>
-
-      <!-- 1-2. 정보공시 재학생 수 설정 -->
-      <div class="bg-white dark:bg-slate-800 border border-slate-200/60 dark:border-slate-700 rounded-xl p-6 shadow-sm">
-        <h2 class="text-base font-bold text-slate-800 dark:text-white mb-2 flex items-center gap-2">
-          <span class="w-1 h-3 bg-blue-600 rounded-full"></span>
-          정보공시 재학생 수 (% 인원제한 환산 기준)
-        </h2>
-        <p class="text-xs text-slate-400 mb-4">
-          4월 1일 기준 학교 재학생 수(정보공시 자료)를 입력합니다.
-          대학별 인원제한이 <strong>3%</strong>, <strong>11%</strong>처럼 퍼센트로 표시된 경우, 이 인원을 기준으로 계산합니다.<br>
-          예: 재학생 수 325명, 인원제한 3% → 325 × 3% = 9.75 → <strong>10명</strong> (소수점 올림)
-        </p>
-
-        <form @submit.prevent="saveDisclosureCount" class="flex gap-3 w-full">
-          <div class="flex items-center gap-2 flex-1">
-            <input
-              v-model.number="disclosureCount"
-              type="number"
-              min="1"
-              max="9999"
-              placeholder="예: 325"
-              class="w-full text-sm bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg p-2.5 focus:outline-none focus:ring-2 focus:ring-blue-400 text-slate-800 dark:text-white"
-            />
-            <span class="text-sm text-slate-600 dark:text-slate-300 font-bold whitespace-nowrap">명</span>
-          </div>
-          <button
-            type="submit"
-            :disabled="disclosureCountLoading"
-            class="text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 border-none rounded-lg px-5 py-2.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
-          >
-            {{ disclosureCountLoading ? '저장 중…' : '저장' }}
-          </button>
-        </form>
-        <p v-if="disclosureCount" class="text-xs text-slate-500 mt-2">
-          현재 설정: <strong class="text-blue-600">{{ disclosureCount }}명</strong>
-        </p>
-        <p v-else class="text-xs text-amber-600 mt-2">
-          ⚠️ 미설정 상태입니다. % 인원제한이 있는 경우 무제한으로 처리됩니다.
-        </p>
-
-        <!-- % 인원 동기화 버튼 -->
-        <div class="mt-4 pt-4 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <p class="text-xs text-slate-500 m-0 flex-1">
-            재학생 수를 저장한 후, 아래 버튼으로 <strong>대학별 % 인원을 실제 명수로 재계산</strong>하여
-            대학 설정 탭과 결과 보고서에 <strong>10명 (3%)</strong> 형식으로 표시됩니다.
-          </p>
-          <button
-            type="button"
-            :disabled="syncLoading || !disclosureCount"
-            @click="doSyncPercentQuotas"
-            class="text-xs font-bold text-white border-none rounded-lg px-5 py-2.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
-            :class="syncLoading || !disclosureCount ? 'bg-slate-300 cursor-not-allowed' : 'bg-emerald-600 hover:bg-emerald-700'"
-          >
-            {{ syncLoading ? '재계산 중…' : '🔄 % 인원 재계산 동기화' }}
-          </button>
-        </div>
-        <p v-if="syncResult" class="text-xs mt-2 whitespace-pre-line" :class="syncResult.startsWith('❌') ? 'text-red-600' : 'text-emerald-700'">{{ syncResult }}</p>
-      </div>
-
-
-      <div class="bg-white dark:bg-slate-800 border border-slate-200/60 dark:border-slate-700 rounded-xl p-6 shadow-sm">
-        <h2 class="text-base font-bold text-slate-800 dark:text-white mb-2 flex items-center gap-2">
-          <span class="w-1 h-3 bg-blue-600 rounded-full"></span>
-          학생 회원가입 설정
-        </h2>
-        <p class="text-xs text-slate-400 mb-4">학생들이 가입할 때 인증을 위해 필요한 가입코드(registration code)를 지정합니다.</p>
-
-        <form @submit.prevent="saveRegCode" class="flex gap-3 w-full">
-          <input
-            v-model="regCode"
-            type="text"
-            required
-            placeholder="가입코드 입력"
-            class="flex-1 text-sm bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg p-2.5 focus:outline-none focus:ring-2 focus:ring-blue-400 text-slate-800 dark:text-white"
-          />
-          <button
-            type="submit"
-            :disabled="regCodeLoading"
-            class="text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 border-none rounded-lg px-5 py-2.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
-          >
-            {{ regCodeLoading ? '변경 중…' : '변경 적용' }}
-          </button>
-        </form>
-      </div>
-
       <!-- 3-3. 수시 원서 접수 마감일 설정 (포기원 제출 마감 기준) -->
       <div class="bg-white dark:bg-slate-800 border border-slate-200/60 dark:border-slate-700 rounded-xl p-6 shadow-sm">
         <h2 class="text-base font-bold text-slate-800 dark:text-white mb-2 flex items-center gap-2">
@@ -361,125 +167,14 @@
             <SchoolEventsPanel />
           </div>
 
-          <!-- 5. 학년 출석관리 구글 스프레드시트 ID -->
+          <!-- 5. 학년 출석관리 (출석부 계산 기준) — 명단·시간표·특기사항은 '학생 관리' 탭 -->
           <div class="p-4 bg-slate-50 dark:bg-slate-900/50 rounded-xl border border-slate-200/80 dark:border-slate-700 space-y-3">
-            <div class="flex items-center justify-between">
-              <label class="block text-xs font-bold text-slate-800 dark:text-slate-200">
-                5) 학년 출석관리 구글 스프레드시트 ID (고3 선택과목 · 원적학급 출석부) <span class="text-rose-500 font-extrabold">*필수</span>
-              </label>
-              <a
-                v-if="realGoogleSheetRollbookId"
-                :href="`https://docs.google.com/spreadsheets/d/${realGoogleSheetRollbookId}/edit`"
-                target="_blank"
-                class="text-xs text-indigo-600 hover:text-indigo-800 dark:text-indigo-400 font-semibold flex items-center gap-1 hover:underline"
-              >
-                <span>🔗 시트 바로 열기</span>
-              </a>
-            </div>
+            <label class="block text-xs font-bold text-slate-800 dark:text-slate-200">
+              5) 학년 출석관리 (출석부 계산 기준)
+            </label>
             <p class="text-[11px] text-slate-500 m-0 leading-relaxed">
-              출석관리 구글 시트 ID 또는 전체 URL을 입력하면 자동으로 ID만 추출하여 안전하게 저장됩니다.
+              출석부 명단·개인별 시간표·개인별 출결특기사항은 <b>학생 관리</b> 탭, 휴일·행사는 위 4) 학사일정에서 관리합니다.
             </p>
-            <div class="flex gap-2">
-              <input
-                v-model="googleSheetRollbookId"
-                type="text"
-                :placeholder="hasGoogleSheetRollbookId ? '저장된 ID (마스킹됨)' : 'ID 또는 전체 시트 URL 입력 (필수)'"
-                class="flex-1 text-xs font-mono bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg p-2.5 focus:outline-none focus:ring-2 focus:ring-indigo-400 text-slate-800 dark:text-white"
-              />
-              <button
-                type="button"
-                v-if="hasGoogleSheetRollbookId || realGoogleSheetRollbookId"
-                @click="toggleShowRollbookId"
-                class="text-xs font-semibold px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-50 cursor-pointer whitespace-nowrap"
-              >
-                {{ showRollbookId ? '숨김' : '보기' }}
-              </button>
-              <button
-                @click="saveGoogleSheetRollbookId"
-                :disabled="googleSheetRollbookLoading"
-                class="text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 border-none rounded-lg px-4 cursor-pointer transition-colors whitespace-nowrap"
-              >
-                {{ googleSheetRollbookLoading ? '저장 중…' : 'ID 저장' }}
-              </button>
-            </div>
-
-            <!-- 시트 실시간 쓰기 연동용 GAS Web App URL (선택사항) -->
-            <div class="pt-2 border-t border-slate-200/60 dark:border-slate-800 space-y-1.5">
-              <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-1 mb-1">
-                <span class="text-[11px] font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1">
-                  <span>⚡</span>
-                  <span>실시간 시트 쓰기 연동용 GAS Web App URL (선택사항)</span>
-                </span>
-                <div class="flex items-center gap-2">
-                  <a
-                    v-if="realGoogleSheetRollbookGasUrl"
-                    :href="realGoogleSheetRollbookGasUrl"
-                    target="_blank"
-                    class="text-[11px] text-indigo-600 hover:text-indigo-800 dark:text-indigo-400 font-semibold flex items-center gap-1 hover:underline"
-                  >
-                    <span>🔗 웹앱 응답 확인</span>
-                  </a>
-                  <span class="text-[10px] text-slate-400">구글 시트 '출결기록' 탭에 실시간 저장이 필요할 때 입력</span>
-                </div>
-              </div>
-              <div class="flex gap-2">
-                <input
-                  v-model="googleSheetRollbookGasUrl"
-                  type="text"
-                  @focus="handleRollbookGasFocus"
-                  @blur="handleRollbookGasBlur"
-                  :placeholder="hasGoogleSheetRollbookGasUrl ? '저장된 Web App URL (클릭하여 새로 입력)' : 'https://script.google.com/macros/s/.../exec'"
-                  class="flex-1 text-xs font-mono bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg p-2 focus:outline-none focus:ring-2 focus:ring-indigo-400 text-slate-800 dark:text-white"
-                />
-                <button
-                  type="button"
-                  v-if="hasGoogleSheetRollbookGasUrl"
-                  @click="toggleShowRollbookGasUrl"
-                  class="text-xs font-semibold px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-50 cursor-pointer whitespace-nowrap"
-                  :title="showRollbookGasUrl ? 'URL 마스킹' : '전체 URL 보기'"
-                >
-                  {{ showRollbookGasUrl ? '🙈 숨김' : '👁️ 전체보기' }}
-                </button>
-                <button
-                  @click="saveGoogleSheetRollbookGasUrl"
-                  :disabled="googleSheetRollbookGasLoading"
-                  class="text-xs font-bold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg px-3.5 cursor-pointer transition-colors whitespace-nowrap"
-                >
-                  {{ googleSheetRollbookGasLoading ? '저장 중…' : 'URL 저장' }}
-                </button>
-              </div>
-            </div>
-
-            <!-- 결석계 PDF·서명 이미지 저장용 구글 드라이브 폴더 (학교별) -->
-            <div class="pt-2 border-t border-slate-200/60 dark:border-slate-800 space-y-1.5">
-              <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-1 mb-1">
-                <span class="text-[11px] font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1">
-                  <span>📁</span>
-                  <span>결석계·서명 저장 구글 드라이브 폴더 ID</span>
-                </span>
-                <span class="text-[10px] text-slate-400">폴더 ID 또는 폴더 주소를 붙여넣으세요 (GAS 실행 계정이 쓰기 가능한 폴더)</span>
-              </div>
-              <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                <label v-for="f in [
-                    { key: 'folder', title: '결석계 PDF 저장 폴더' },
-                    { key: 'parent', title: '학부모 서명 이미지 폴더' },
-                    { key: 'student', title: '학생 서명 이미지 폴더' }
-                  ]" :key="f.key" class="flex flex-col gap-1 min-w-0">
-                  <span class="text-[11px] font-semibold text-slate-600 dark:text-slate-400">{{ f.title }}</span>
-                  <input v-model="rollbookDriveFolders[f.key]" type="text" :placeholder="`${f.title} ID 또는 주소`"
-                    class="text-xs font-mono bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg p-2 focus:outline-none focus:ring-2 focus:ring-indigo-400 text-slate-800 dark:text-white" />
-                </label>
-              </div>
-              <div class="flex justify-end">
-                <button
-                  @click="saveRollbookDriveFolders"
-                  :disabled="rollbookDriveFoldersLoading"
-                  class="text-xs font-bold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg px-3.5 py-1.5 cursor-pointer transition-colors whitespace-nowrap"
-                >
-                  {{ rollbookDriveFoldersLoading ? '저장 중…' : '폴더 저장' }}
-                </button>
-              </div>
-            </div>
 
             <!-- 연간 학교장허가 교외체험학습 허용일수 설정 -->
             <div class="pt-3 border-t border-slate-200/60 dark:border-slate-800 space-y-1.5">
@@ -540,6 +235,36 @@
                   class="text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 border-none rounded-lg px-3.5 py-2 cursor-pointer transition-colors whitespace-nowrap ml-auto"
                 >
                   {{ academicDaysLoading ? '저장 중…' : '학사일수 저장' }}
+                </button>
+              </div>
+            </div>
+
+            <!-- 결석계 본문의 학업성적관리규정 조항 -->
+            <div class="pt-3 border-t border-slate-200/60 dark:border-slate-800 space-y-1.5">
+              <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
+                <span class="text-[11px] font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1">
+                  <span>📝</span>
+                  <span>결석계 근거 조항 (학업성적관리규정)</span>
+                </span>
+                <span class="text-[10px] text-slate-400">비우면 조항 번호 없이 '학업성적관리규정'만 씁니다</span>
+              </div>
+              <div class="flex items-center flex-wrap gap-2">
+                <span class="text-xs text-slate-600 dark:text-slate-300">학업성적관리규정</span>
+                <input
+                  v-model="absenceRuleArticlesInput"
+                  type="text"
+                  maxlength="60"
+                  placeholder="예: 24조 및 25조"
+                  class="w-44 text-xs font-bold bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg p-2 focus:outline-none focus:ring-2 focus:ring-indigo-400 text-slate-800 dark:text-white"
+                />
+                <span class="text-xs text-slate-600 dark:text-slate-300">에 의거</span>
+                <button
+                  type="button"
+                  @click="saveRollbookAbsenceRuleArticles"
+                  :disabled="absenceRuleArticlesLoading"
+                  class="text-xs font-bold text-white bg-slate-700 hover:bg-slate-800 disabled:opacity-50 border-none rounded-lg px-3.5 py-2 cursor-pointer transition-colors whitespace-nowrap ml-auto"
+                >
+                  {{ absenceRuleArticlesLoading ? '저장 중…' : '조항 저장' }}
                 </button>
               </div>
             </div>
@@ -1459,8 +1184,6 @@
 <script setup>
 import { ref, computed, onMounted, watch } from 'vue'
 import { supabase } from '../../utils/supabaseClient'
-import { fetchSchoolName, setSchoolNameConfig } from '../../utils/schoolConfig'
-import { getDisclosureCount, setDisclosureCount, syncRegionalToUniversities } from '../../api/admin.js'
 import TrackXlsxUploadPanel from './TrackXlsxUploadPanel.vue'
 import { 
   getGeminiApiKey, 
@@ -1474,7 +1197,6 @@ import {
   fetchAvailableGeminiModels
 } from '../../api/geminiApi.js'
 import { getCurrentAcademicYear, compileComprehensiveStatPayload, loadComprehensiveAiReport } from '../../stat/composables/useStatData.js'
-import { extractSheetId } from '../../api/statApi.js'
 import AdmissionSchedulePanel from './AdmissionSchedulePanel.vue'
 import SchoolEventsPanel from './SchoolEventsPanel.vue'
 import { dialog } from '../common/dialog.js'
@@ -1486,8 +1208,6 @@ import KcueCompPanel from './KcueCompPanel.vue'
 import { useAuthStore } from '../../stores/auth'
 import { clearAllApplicationStorage, clearAllRuralStorage } from '../../utils/storageUtils'
 import {
-  fetchLoginSystemName,
-  saveLoginSystemName,
   fetchSuiteModules,
   saveSuiteModules,
   getModuleStatus,
@@ -1501,7 +1221,6 @@ import {
   parseExpireDateToTimestamp,
   getIsoDateFromTimestamp,
   MODULE_CODE_MAP,
-  RECOMMENDED_SYSTEM_NAMES,
   SUITE_TARGET_GROUPS,
   DEFAULT_SCA_CAFE_NAME,
   syncKcueGuestLinks
@@ -1521,63 +1240,8 @@ import {
 
 const auth = useAuthStore()
 
-function maskGoogleSheetId(id) {
-  if (!id) return ''
-  const str = String(id).trim()
-  if (!str) return ''
-  if (str.includes('•')) return str
-  if (str.length <= 8) {
-    return str.slice(0, 2) + '••••••••' + str.slice(-2)
-  }
-  return str.slice(0, 4) + '••••••••••••••••' + str.slice(-4)
-}
-
-/**
- * 구글 Apps Script Web App 배포 URL 전용 마스킹
- * 실제 Web App ID의 앞 4글자 및 뒷 4글자를 노출하여 올바른 등록 여부 확인 지원
- */
-function maskGasUrl(url) {
-  if (!url) return ''
-  const str = String(url).trim()
-  if (!str) return ''
-  if (str.includes('•')) return str
-
-  // https://script.google.com/macros/s/{DEPLOYMENT_ID}/exec
-  const match = str.match(/^(https?:\/\/script\.google\.com\/macros\/s\/)([^\/\?]+)(\/exec.*)?$/i)
-  if (match) {
-    const prefix = match[1]
-    const id = match[2]
-    const suffix = match[3] || '/exec'
-    const idHead = id.slice(0, 4)
-    const idTail = id.length > 8 ? id.slice(-4) : ''
-    return `${prefix}${idHead}••••••••${idTail}${suffix}`
-  }
-
-  // 배포 ID만 직접 입력된 경우
-  if (!str.startsWith('http')) {
-    if (str.length <= 8) return str.slice(0, 4) + '••••'
-    return str.slice(0, 4) + '••••••••' + str.slice(-4)
-  }
-
-  return str.slice(0, 10) + '••••••••' + str.slice(-6)
-}
-
-const inputSchoolName = ref('')
-const schoolNameLoading = ref(false)
-
 const resetAppLoading = ref(false)
 const resetAllLoading = ref(false)
-
-const classCount = ref(11)
-const classCountLoading = ref(false)
-
-const disclosureCount = ref(null)
-const disclosureCountLoading = ref(false)
-const syncLoading = ref(false)
-const syncResult = ref('')
-
-const regCode = ref('')
-const regCodeLoading = ref(false)
 
 const openaiKey = ref('')
 const openaiLoading = ref(false)
@@ -1619,55 +1283,12 @@ const isGeneratingAllAi = ref(false)
 const allAiProgressMessage = ref('')
 
 
-const googleSheetRollbookId = ref('')
-const realGoogleSheetRollbookId = ref('')
-const hasGoogleSheetRollbookId = ref(false)
-const showRollbookId = ref(false)
-const googleSheetRollbookLoading = ref(false)
-
-const googleSheetRollbookGasUrl = ref('')
-const realGoogleSheetRollbookGasUrl = ref('')
-const hasGoogleSheetRollbookGasUrl = ref(false)
-const googleSheetRollbookGasLoading = ref(false)
-const showRollbookGasUrl = ref(false)
-
 const experienceLimitDaysInput = ref('20')
 const experienceLimitLoading = ref(false)
-// 출석부 결석계·서명 저장용 구글 드라이브 폴더 (학교별 config)
-const rollbookDriveFolders = ref({ folder: '', parent: '', student: '' })
-const rollbookDriveFoldersLoading = ref(false)
-const ROLLBOOK_DRIVE_FOLDER_KEYS = {
-  folder: 'rollbook_drive_folder_id',
-  parent: 'rollbook_drive_parent_folder_id',
-  student: 'rollbook_drive_student_folder_id'
-}
-function extractDriveFolderId(input) {
-  const s = String(input || '').trim()
-  const m = s.match(/\/folders\/([a-zA-Z0-9-_]+)/) || s.match(/[?&]id=([a-zA-Z0-9-_]+)/)
-  return m ? m[1] : s
-}
-async function saveRollbookDriveFolders() {
-  rollbookDriveFoldersLoading.value = true
-  try {
-    const rows = Object.entries(ROLLBOOK_DRIVE_FOLDER_KEYS).map(([field, key]) => {
-      const id = extractDriveFolderId(rollbookDriveFolders.value[field])
-      rollbookDriveFolders.value[field] = id
-      return { key, value: id }
-    })
-    if (supabase) {
-      const { error } = await supabase.from('config').upsert(rows, { onConflict: 'key' })
-      if (error) throw error
-    }
-    alert('출석부 드라이브 폴더 ID가 저장되었습니다.')
-  } catch (e) {
-    console.error(e)
-    alert('드라이브 폴더 ID 저장 중 오류가 발생했습니다: ' + e.message)
-  } finally {
-    rollbookDriveFoldersLoading.value = false
-  }
-}
 const academicDaysInput = ref('190')
 const academicDaysLoading = ref(false)
+const absenceRuleArticlesInput = ref('')
+const absenceRuleArticlesLoading = ref(false)
 
 const allowAreaEdit = ref(false)
 const areaEditLoading = ref(false)
@@ -1682,9 +1303,6 @@ const enableJuniorCollegeSystem = ref(localStorage.getItem('pcm_enable_junior_co
 const juniorCollegeSystemLoading = ref(false)
 
 // ── ggomsuite 로그인 명칭 및 모듈 관리 상태 ───────────────────────────
-const inputLoginSystemName = ref('')
-const loginSystemNameLoading = ref(false)
-const recommendedNames = RECOMMENDED_SYSTEM_NAMES
 const targetGroupOptions = SUITE_TARGET_GROUPS
 
 async function toggleModuleEnabled(m) {
@@ -2244,29 +1862,6 @@ function getModuleStatusInfo(m) {
   return { ...status, badgeClass }
 }
 
-function applyRecommendedName(name) {
-  inputLoginSystemName.value = name
-}
-
-async function handleSaveLoginSystemName() {
-  loginSystemNameLoading.value = true
-  try {
-    await saveLoginSystemName(inputLoginSystemName.value)
-    await dialog.alert({
-      title: '시스템 명칭 저장 완료',
-      message: `로그인 화면 시스템 명칭이 '${inputLoginSystemName.value}'(으)로 저장되었습니다.`
-    })
-  } catch (e) {
-    await dialog.alert({
-      title: '저장 실패',
-      message: e.message || '저장 중 오류가 발생했습니다.',
-      level: 'error'
-    })
-  } finally {
-    loginSystemNameLoading.value = false
-  }
-}
-
 async function handleSaveSuiteModules() {
   suiteModules.value.forEach((m, idx) => {
     m.sortOrder = idx + 1
@@ -2333,13 +1928,10 @@ const susiPeriodStatus = computed(() => {
 const isSusiPeriodActive = computed(() => susiPeriodStatus.value === 'ACTIVE')
 
 async function loadConfig() {
-  inputSchoolName.value = await fetchSchoolName()
-  inputLoginSystemName.value = await fetchLoginSystemName()
   suiteModules.value = await fetchSuiteModules()
   await refreshModuleSecretUrls()
   const localEdit = localStorage.getItem('pcm_allow_area_edit') === 'true'
   allowAreaEdit.value = localEdit
-  disclosureCount.value = await getDisclosureCount()
 
   if (!supabase) return
   try {
@@ -2361,12 +1953,6 @@ async function loadConfig() {
       })
     }
 
-    if (configMap['class_count']) {
-      classCount.value = Number(configMap['class_count']) || 11
-    }
-    if (configMap['registration_code']) {
-      regCode.value = configMap['registration_code']
-    }
 
     const dbOpenAIKey = configMap['openai_api_key'] || ''
     const envOpenAIKey = import.meta.env.VITE_OPENAI_API_KEY
@@ -2399,27 +1985,6 @@ async function loadConfig() {
       handleFetchGeminiModels(true).catch(() => {})
     }
 
-    const dbRollbookId = configMap['google_sheet_rollbook_id'] || localStorage.getItem('pcm_google_sheet_rollbook_id') || ''
-    realGoogleSheetRollbookId.value = dbRollbookId
-    hasGoogleSheetRollbookId.value = !!dbRollbookId
-    googleSheetRollbookId.value = dbRollbookId ? maskGoogleSheetId(dbRollbookId) : ''
-    if (dbRollbookId) {
-      localStorage.setItem('pcm_google_sheet_rollbook_id', dbRollbookId)
-    } else {
-      localStorage.removeItem('pcm_google_sheet_rollbook_id')
-    }
-
-    const dbRollbookGasUrl = configMap['google_sheet_rollbook_gas_url'] || localStorage.getItem('ggom_gas_webapp_url') || ''
-    realGoogleSheetRollbookGasUrl.value = dbRollbookGasUrl
-    hasGoogleSheetRollbookGasUrl.value = !!dbRollbookGasUrl
-    googleSheetRollbookGasUrl.value = dbRollbookGasUrl ? maskGasUrl(dbRollbookGasUrl) : ''
-
-    rollbookDriveFolders.value = {
-      folder: configMap['rollbook_drive_folder_id'] || '',
-      parent: configMap['rollbook_drive_parent_folder_id'] || '',
-      student: configMap['rollbook_drive_student_folder_id'] || ''
-    }
-
     const dbExpLimit = configMap['rollbook_experience_limit_days'] || localStorage.getItem('pcm_rollbook_experience_limit_days') || '20'
     experienceLimitDaysInput.value = String(Number(dbExpLimit) > 0 ? Number(dbExpLimit) : 20)
     localStorage.setItem('pcm_rollbook_experience_limit_days', experienceLimitDaysInput.value)
@@ -2427,6 +1992,8 @@ async function loadConfig() {
     const dbAcademicDays = configMap['rollbook_academic_days'] || localStorage.getItem('pcm_rollbook_academic_days') || '190'
     academicDaysInput.value = String(Number(dbAcademicDays) > 0 ? Math.round(Number(dbAcademicDays)) : 190)
     localStorage.setItem('pcm_rollbook_academic_days', academicDaysInput.value)
+
+    absenceRuleArticlesInput.value = configMap['rollbook_absence_rule_articles'] || ''
 
     if (configMap['allow_area_edit']) {
       allowAreaEdit.value = configMap['allow_area_edit'] === 'true'
@@ -2461,55 +2028,6 @@ async function loadConfig() {
   }
 }
 
-function toggleShowRollbookId() {
-  showRollbookId.value = !showRollbookId.value
-  if (showRollbookId.value) {
-    googleSheetRollbookId.value = realGoogleSheetRollbookId.value
-  } else {
-    googleSheetRollbookId.value = maskGoogleSheetId(realGoogleSheetRollbookId.value)
-  }
-}
-
-async function saveGoogleSheetRollbookId() {
-  googleSheetRollbookLoading.value = true
-  try {
-    const inputVal = googleSheetRollbookId.value.trim()
-    let targetVal = inputVal
-    if (inputVal.includes('•')) {
-      targetVal = realGoogleSheetRollbookId.value
-    } else {
-      targetVal = extractSheetId(inputVal)
-      realGoogleSheetRollbookId.value = targetVal
-    }
-
-    if (!targetVal) {
-      alert('학년 출석관리 구글 스프레드시트 ID는 필수 입력 항목입니다. 시트 ID 또는 URL을 입력해 주세요.')
-      googleSheetRollbookLoading.value = false
-      return
-    }
-
-    if (supabase) {
-      const { error } = await supabase.from('config').upsert({ key: 'google_sheet_rollbook_id', value: targetVal }, { onConflict: 'key' })
-      if (error) throw error
-    }
-
-    if (targetVal) {
-      localStorage.setItem('pcm_google_sheet_rollbook_id', targetVal)
-    } else {
-      localStorage.removeItem('pcm_google_sheet_rollbook_id')
-    }
-
-    hasGoogleSheetRollbookId.value = !!targetVal
-    googleSheetRollbookId.value = targetVal ? (showRollbookId.value ? targetVal : maskGoogleSheetId(targetVal)) : ''
-    alert('학년 출석관리 구글 스프레드시트 ID가 저장되었습니다.')
-  } catch (e) {
-    console.error(e)
-    alert('출석관리 구글 시트 ID 저장 중 오류가 발생했습니다: ' + e.message)
-  } finally {
-    googleSheetRollbookLoading.value = false
-  }
-}
-
 async function saveRollbookExperienceLimitDays() {
   experienceLimitLoading.value = true
   try {
@@ -2532,6 +2050,25 @@ async function saveRollbookExperienceLimitDays() {
     alert('교외체험학습 허용일수 저장 중 오류가 발생했습니다: ' + e.message)
   } finally {
     experienceLimitLoading.value = false
+  }
+}
+
+async function saveRollbookAbsenceRuleArticles() {
+  absenceRuleArticlesLoading.value = true
+  try {
+    const v = String(absenceRuleArticlesInput.value || '').replace(/\s+/g, ' ').trim()
+    if (supabase) {
+      const { error } = await supabase.from('config').upsert({ key: 'rollbook_absence_rule_articles', value: v }, { onConflict: 'key' })
+      if (error) throw error
+    }
+    localStorage.setItem('pcm_rollbook_absence_rule_articles', v)
+    absenceRuleArticlesInput.value = v
+    alert(v ? `결석계 근거 조항이 '학업성적관리규정 ${v}'(으)로 저장되었습니다.` : '결석계 근거 조항을 비웠습니다. (학업성적관리규정만 표시)')
+  } catch (e) {
+    console.error(e)
+    alert('결석계 근거 조항 저장 중 오류가 발생했습니다: ' + e.message)
+  } finally {
+    absenceRuleArticlesLoading.value = false
   }
 }
 
@@ -2558,62 +2095,6 @@ async function saveRollbookAcademicDays() {
     alert('연간 학사일정 일수 저장 중 오류가 발생했습니다: ' + e.message)
   } finally {
     academicDaysLoading.value = false
-  }
-}
-
-async function saveGoogleSheetRollbookGasUrl() {
-  googleSheetRollbookGasLoading.value = true
-  try {
-    const inputVal = googleSheetRollbookGasUrl.value.trim()
-    let targetVal = inputVal
-    if (inputVal.includes('•')) {
-      targetVal = realGoogleSheetRollbookGasUrl.value
-    } else {
-      realGoogleSheetRollbookGasUrl.value = targetVal
-    }
-
-    if (supabase) {
-      const { error } = await supabase.from('config').upsert({ key: 'google_sheet_rollbook_gas_url', value: targetVal }, { onConflict: 'key' })
-      if (error) throw error
-    }
-
-    if (targetVal) {
-      localStorage.setItem('ggom_gas_webapp_url', targetVal)
-    } else {
-      localStorage.removeItem('ggom_gas_webapp_url')
-    }
-
-    hasGoogleSheetRollbookGasUrl.value = !!targetVal
-    googleSheetRollbookGasUrl.value = targetVal ? (showRollbookGasUrl.value ? targetVal : maskGasUrl(targetVal)) : ''
-    alert(targetVal ? '학년 출석관리 GAS Web App URL이 저장되었습니다.' : '출석관리 GAS URL이 삭제되었습니다.')
-  } catch (e) {
-    console.error(e)
-    alert('출석관리 GAS URL 저장 중 오류가 발생했습니다: ' + e.message)
-  } finally {
-    googleSheetRollbookGasLoading.value = false
-  }
-}
-
-function toggleShowRollbookGasUrl() {
-  showRollbookGasUrl.value = !showRollbookGasUrl.value
-  if (showRollbookGasUrl.value) {
-    googleSheetRollbookGasUrl.value = realGoogleSheetRollbookGasUrl.value
-  } else {
-    googleSheetRollbookGasUrl.value = maskGasUrl(realGoogleSheetRollbookGasUrl.value)
-  }
-}
-
-function handleRollbookGasFocus() {
-  if (googleSheetRollbookGasUrl.value.includes('•')) {
-    googleSheetRollbookGasUrl.value = realGoogleSheetRollbookGasUrl.value
-  }
-}
-
-function handleRollbookGasBlur() {
-  if (!showRollbookGasUrl.value && googleSheetRollbookGasUrl.value === realGoogleSheetRollbookGasUrl.value) {
-    googleSheetRollbookGasUrl.value = maskGasUrl(realGoogleSheetRollbookGasUrl.value)
-  } else if (!googleSheetRollbookGasUrl.value && realGoogleSheetRollbookGasUrl.value) {
-    googleSheetRollbookGasUrl.value = maskGasUrl(realGoogleSheetRollbookGasUrl.value)
   }
 }
 
@@ -2747,100 +2228,6 @@ async function toggleEnableJuniorCollegeSystem() {
     }
   } else {
     juniorCollegeSystemLoading.value = false
-  }
-}
-
-async function saveSchoolName() {
-  schoolNameLoading.value = true
-  try {
-    const finalName = await setSchoolNameConfig(inputSchoolName.value)
-    inputSchoolName.value = finalName
-    alert('학교 이름이 \'' + finalName + '\'(으)로 설정되었습니다.')
-  } catch (e) {
-    console.error(e)
-    alert('학교 이름 저장 도중 오류가 발생했습니다.')
-  } finally {
-    schoolNameLoading.value = false
-  }
-}
-
-async function saveClassCount() {
-  if (!supabase) return
-  classCountLoading.value = true
-  try {
-    const { error } = await supabase
-      .from('config')
-      .upsert({ key: 'class_count', value: String(classCount.value) })
-
-    if (error) throw error
-    localStorage.setItem('pcm_class_count', String(classCount.value))
-    alert('3학년 학급 수가 ' + classCount.value + '반으로 변경되었습니다.')
-  } catch (e) {
-    console.error(e)
-    alert('학급 수 변경 도중 오류가 발생했습니다.')
-  } finally {
-    classCountLoading.value = false
-  }
-}
-
-async function saveDisclosureCount() {
-  if (!disclosureCount.value || disclosureCount.value < 1) {
-    dialog.alert('재학생 수를 1명 이상으로 입력해 주세요.')
-    return
-  }
-  disclosureCountLoading.value = true
-  try {
-    await setDisclosureCount(disclosureCount.value)
-    syncResult.value = ''
-    dialog.alert(`정보공시 재학생 수가 ${disclosureCount.value}명으로 저장되었습니다.`)
-  } catch (e) {
-    console.error('saveDisclosureCount error:', e)
-    dialog.alert(`저장 도중 오류가 발생했습니다: ${e.message || e}`)
-  } finally {
-    disclosureCountLoading.value = false
-  }
-}
-
-async function doSyncPercentQuotas() {
-  if (!disclosureCount.value || disclosureCount.value < 1) {
-    alert('먼저 정보공시 재학생 수를 저장해 주세요.')
-    return
-  }
-  syncLoading.value = true
-  syncResult.value = ''
-  try {
-    const res = await syncRegionalToUniversities()
-    const updated = res.updatedCount || 0
-    const created = res.count || 0
-    if (updated > 0 || created > 0) {
-      syncResult.value = '✅ 완료: 신규 ' + created + '건 등록, 기존 ' + updated + '건 업데이트.\n대학 설정 탭과 결과 보고서를 새로고침하면 적용됩니다.'
-    } else {
-      syncResult.value = '업데이트할 항목이 없습니다. (엑셀 데이터가 없거나 이미 최신 상태)'
-    }
-    if (res.percentWarnings && res.percentWarnings.length > 0) {
-      syncResult.value += '\n⚠️ 처리 안된 항목:\n' + res.percentWarnings.join('\n')
-    }
-  } catch (e) {
-    syncResult.value = '❌ 오류: ' + (e.message || '동기화 중 오류 발생')
-  } finally {
-    syncLoading.value = false
-  }
-}
-async function saveRegCode() {
-  if (!supabase) return
-  regCodeLoading.value = true
-  try {
-    const { error } = await supabase
-      .from('config')
-      .upsert({ key: 'registration_code', value: regCode.value })
-
-    if (error) throw error
-    alert('학생 가입코드가 변경되었습니다.')
-  } catch (e) {
-    console.error(e)
-    alert('가입코드 변경 도중 오류가 발생했습니다.')
-  } finally {
-    regCodeLoading.value = false
   }
 }
 
@@ -3191,9 +2578,6 @@ async function resetAllSystemData() {
       }
     } catch {}
 
-    disclosureCount.value = null
-    classCount.value = 11
-    inputSchoolName.value = '우리고등학교'
     
     alert('시스템의 모든 설정 및 데이터베이스 초기화가 완료되었습니다.')
     window.location.reload()

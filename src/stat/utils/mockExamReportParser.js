@@ -119,7 +119,7 @@ export function extractMetaFromPdfContent(allRowCells = [], allTextItems = []) {
         const nextRow = allRowCells[idx + offset]
         const c = nextRow.cells || []
 
-        // c: ["3", "1", "포곡고등학교", "11", "11/255902", ..., "2026.10.20."]
+        // c: ["3", "1", "○○고등학교", "11", "11/255902", ..., "2026.10.20."]
         if (c.length >= 3 && /^[1-3]$/.test(c[0]) && /^\d{1,2}$/.test(c[1])) {
           meta.grade = Number(c[0])
           meta.classNum = String(parseInt(c[1], 10))
@@ -135,7 +135,7 @@ export function extractMetaFromPdfContent(allRowCells = [], allTextItems = []) {
   }
 
   // 3. 평가원 모의평가(6모/9모) 양식 감지 및 학교명·반 추출
-  // 예: '학교명(학원명):경기포곡고등학교1반'
+  // 예: '학교명(학원명):경기○○고등학교1반'
   for (const row of allRowCells) {
     const clean = (row.lineStr || '').replace(/\s+/g, '')
     const mKice = clean.match(/학교명.*?[:：]([가-힣\s]+?)(\d{1,2})반/)

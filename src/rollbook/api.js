@@ -24,148 +24,24 @@ function getRollbookSecretToken() {
 }
 
 /**
- * ─────────────────────────────────────────────────────────────────────────────
- * [통합 환경 설정] 선택교과 출석관리 및 결석계 관리 시스템
- * 구글 스크립트 속성에 일일이 들어갈 필요 없이, 모든 시트 ID, GID, GAS 웹앱 URL,
- * 드라이브 폴더 ID를 이 파일 상단에서 모두 일괄 관리합니다.
- * ─────────────────────────────────────────────────────────────────────────────
+ * 출석부 자료는 모두 Supabase 에서 읽음 (구글 스프레드시트·Apps Script·드라이브 연결 없음)
+ *  - 명단·개인별 시간표·개인별 출결특기사항: rollbook_timetables · rollbook_student_notes · enrolled_students
+ *  - 학사일정: school_events
+ *  - 출결기록: get_rollbook_records / save_rollbook_records
  */
-
-/**
- * 학교별(ggom/pogok) 값은 코드에 두지 않고 각 학교 Supabase 의 config 테이블에서 읽습니다.
- *  - google_sheet_rollbook_id            : 출석부 구글 스프레드시트 ID
- *  - google_sheet_rollbook_gas_url       : 출석부 시트에 바인딩된 GAS 웹앱 URL
- *  - rollbook_drive_folder_id            : 결석계 PDF 저장 폴더
- *  - rollbook_drive_parent_folder_id     : 학부모 서명 이미지 폴더
- *  - rollbook_drive_student_folder_id    : 학생 서명 이미지 폴더
- * 시트를 '사본 만들기'로 복제하면 탭 GID 가 그대로 유지되므로 GIDS 는 공통으로 둡니다.
- */
-export const ROLLBOOK_CONFIG_KEYS = {
-  SHEET_ID: 'google_sheet_rollbook_id',
-  GAS_URL: 'google_sheet_rollbook_gas_url',
-  FOLDER_ID: 'rollbook_drive_folder_id',
-  PARENT_FOLDER_ID: 'rollbook_drive_parent_folder_id',
-  STUDENT_FOLDER_ID: 'rollbook_drive_student_folder_id'
-};
-
 export const ROLLBOOK_CONFIG = {
-  // 1. 구글 스프레드시트 ID — loadSchoolConfig() 가 config 에서 채움
-  SHEET_ID: '',
-
-  // 2. 스프레드시트 각 탭 GID 및 시트명 (gviz로 0초 만에 실시간 조회)
-  GIDS: {
-    ATTENDANCE: '923106420',   // 출결사항 (학생·시간표)
-    HOLIDAYS: '969683114',     // 행사및휴일
-    REGISTRY: '334191447',     // 결석계 접수 대장
-    PRINT: '256444665',        // 공식 결석계 인쇄 양식
-    RECORDS_NAME: '출결기록'   // 실시간 출결 오버라이드 기록 시트명
-  },
-
-  // 3. 구글 드라이브 폴더 ID — loadSchoolConfig() 가 config 에서 채움
-  DRIVE_FOLDERS: {
-    FOLDER_ID: '',          // 결석계 PDF 저장 폴더
-    PARENT_FOLDER_ID: '',   // 학부모 서명 이미지 저장 폴더
-    STUDENT_FOLDER_ID: '',  // 학생 서명 이미지 저장 폴더
-    TARGET_ROW: ''
-  },
-
-  // 4. 시스템 기본값 (학년, 반 구성)
+  // 시스템 기본값 (학년, 반 구성)
   SYSTEM_DEFAULTS: {
     TARGET_GRADE: 3,  // 기본 대상 학년
     MAX_GRADE: 3,     // 최대 학년
     MAX_CLASS: 11,    // 최대 반 수 (1~11반)
     MAX_NUMBER: 35    // 최대 학생 번호
-  },
-
-  // 5. GAS 웹앱 연동 URL (미사용 시 빈 문자열로 유지)
-  GAS_WEBAPP_URL: ''
+  }
 };
-
-const SHEET_ID = ROLLBOOK_CONFIG.SHEET_ID;
-const GID_ATTENDANCE = ROLLBOOK_CONFIG.GIDS.ATTENDANCE;
-const GID_HOLIDAYS = ROLLBOOK_CONFIG.GIDS.HOLIDAYS;
-const SHEET_NAME_RECORDS = ROLLBOOK_CONFIG.GIDS.RECORDS_NAME;
-const GID_PRINT = ROLLBOOK_CONFIG.GIDS.PRINT;
-const GID_REGISTRY = ROLLBOOK_CONFIG.GIDS.REGISTRY;
-const DEFAULT_GAS_URL = ROLLBOOK_CONFIG.GAS_WEBAPP_URL;
-
-let _configuredGasUrl = localStorage.getItem('ggom_gas_webapp_url') || DEFAULT_GAS_URL;
 
 export const SheetAPI = {
   config: ROLLBOOK_CONFIG,
-  sheetId: SHEET_ID,
-
-  gidAttendance: GID_ATTENDANCE,
-  gidHolidays: GID_HOLIDAYS,
-  sheetNameRecords: SHEET_NAME_RECORDS,
-  gidPrint: GID_PRINT,
-  gidRegistry: GID_REGISTRY,
-  driveFolders: ROLLBOOK_CONFIG.DRIVE_FOLDERS,
   systemDefaults: ROLLBOOK_CONFIG.SYSTEM_DEFAULTS,
-  defaultGasUrl: DEFAULT_GAS_URL,
-
-  // 시트 바로가기 URL 생성 헬퍼
-  getRegistrySheetUrl() {
-    return `https://docs.google.com/spreadsheets/d/${this.sheetId}/edit?gid=${this.gidRegistry}#gid=${this.gidRegistry}`;
-  },
-  getPrintSheetUrl() {
-    return `https://docs.google.com/spreadsheets/d/${this.sheetId}/edit?gid=${this.gidPrint}#gid=${this.gidPrint}`;
-  },
-  getHolidaysSheetUrl() {
-    return `https://docs.google.com/spreadsheets/d/${this.sheetId}/edit?gid=${this.gidHolidays}#gid=${this.gidHolidays}`;
-  },
-
-  /**
-   * 이 학교 Supabase config 에서 시트 ID·GAS URL·드라이브 폴더를 읽어 적용.
-   * 출석부 앱 init() 전에 한 번 호출합니다. 반환: 시트 ID 설정 여부
-   */
-  async loadSchoolConfig() {
-    if (!supabase) return !!this.sheetId;
-    const K = ROLLBOOK_CONFIG_KEYS;
-    try {
-      const { data, error } = await supabase
-        .from('config')
-        .select('key, value')
-        .in('key', Object.values(K));
-      if (error) throw error;
-      const map = {};
-      (data || []).forEach(r => { map[r.key] = String(r.value || '').trim(); });
-
-      const rawId = map[K.SHEET_ID] || '';
-      const idMatch = rawId.match(/\/d\/([a-zA-Z0-9-_]+)/);
-      const sheetId = idMatch ? idMatch[1] : rawId;
-      ROLLBOOK_CONFIG.SHEET_ID = sheetId;
-      this.sheetId = sheetId;
-
-      ROLLBOOK_CONFIG.DRIVE_FOLDERS.FOLDER_ID = map[K.FOLDER_ID] || '';
-      ROLLBOOK_CONFIG.DRIVE_FOLDERS.PARENT_FOLDER_ID = map[K.PARENT_FOLDER_ID] || '';
-      ROLLBOOK_CONFIG.DRIVE_FOLDERS.STUDENT_FOLDER_ID = map[K.STUDENT_FOLDER_ID] || '';
-
-      // DB 값을 우선 (다른 학교·이전 설정이 브라우저에 남아 있어도 덮어씀)
-      if (map[K.GAS_URL]) {
-        this.setGasUrl(map[K.GAS_URL]);
-      }
-    } catch (e) {
-      console.warn('출석부 학교 설정(config) 조회 실패:', e);
-    }
-    if (!this.sheetId) {
-      console.warn('출석부 구글 시트 ID가 설정되지 않았습니다. 관리자 설정 > 5) 학년 출석관리 시트 ID를 등록하세요.');
-    }
-    return !!this.sheetId;
-  },
-
-  getGasUrl() {
-    return _configuredGasUrl || localStorage.getItem('ggom_gas_webapp_url') || DEFAULT_GAS_URL;
-  },
-
-  setGasUrl(url) {
-    _configuredGasUrl = (url || '').trim() || DEFAULT_GAS_URL;
-    if (_configuredGasUrl && _configuredGasUrl !== DEFAULT_GAS_URL) {
-      localStorage.setItem('ggom_gas_webapp_url', _configuredGasUrl);
-    } else {
-      localStorage.removeItem('ggom_gas_webapp_url');
-    }
-  },
 
   /**
    * Fetch rollbook attendance records for a specific date range (YYYY-MM-DD ~ YYYY-MM-DD) with pagination
@@ -543,7 +419,31 @@ export const SheetAPI = {
   },
 
   /**
-   * 학급 현황 설정(profiles role='teacher' 및 config 'rollbook_homeroom_teachers')에서 담임교사 성함 맵 조회
+   * 결석계 본문의 학업성적관리규정 조항 (예: '24조 및 25조'). 비어 있으면 조항 없이 '학업성적관리규정'만 씀
+   */
+  async fetchAbsenceRuleArticles() {
+    const localKey = 'pcm_rollbook_absence_rule_articles';
+    try {
+      if (supabase) {
+        const { data, error } = await supabase
+          .from('config')
+          .select('value')
+          .eq('key', 'rollbook_absence_rule_articles')
+          .maybeSingle();
+        if (!error) {
+          const v = String(data?.value ?? '').trim();
+          localStorage.setItem(localKey, v);
+          return v;
+        }
+      }
+    } catch (e) {
+      console.warn('Failed to fetch rollbook_absence_rule_articles from config:', e);
+    }
+    return localStorage.getItem(localKey) || '';
+  },
+
+  /**
+   * 학교 설정(profiles role='teacher' 및 config 'rollbook_homeroom_teachers')에서 담임교사 성함 맵 조회
    */
   async fetchHomeroomTeachers() {
     const teacherMap = {};
@@ -603,7 +503,7 @@ export const SheetAPI = {
   },
 
   _getSheetCacheKey() {
-    return `rollbook_sheet_cache_${this.sheetId}`;
+    return 'rollbook_data_cache_v2'; // 명단·시간표·특기사항·학사일정 (Supabase)
   },
 
   _readSheetCache() {
@@ -618,11 +518,12 @@ export const SheetAPI = {
     return null;
   },
 
-  _writeSheetCache(attendanceCsv, holidaysCsv) {
+  _writeSheetCache(attendanceCsv, holidaysCsv, schoolYear = null) {
     try {
       localStorage.setItem(this._getSheetCacheKey(), JSON.stringify({
         attendanceCsv,
         holidaysCsv,
+        schoolYear,
         savedAt: Date.now()
       }));
     } catch (e) {}
@@ -630,42 +531,35 @@ export const SheetAPI = {
 
   /**
    * 학사일정(행사및휴일): Supabase school_events 를 예전 시트와 같은 모양의 CSV 로.
-   * 표가 없거나(설치 전) 비어 있으면 null → 예전 '행사및휴일' 시트 탭을 읽음
+   * 구글 시트 '행사및휴일' 탭은 더 이상 읽지 않음. 비어 있으면 휴일·행사 없이 (머리 줄만)
    */
   async fetchSchoolEventsCsv() {
     try {
-      const rows = await fetchSchoolEventRows();
-      return rows.length > 0 ? schoolEventsToCsv(rows) : null;
+      return schoolEventsToCsv(await fetchSchoolEventRows());
     } catch (e) {
-      console.warn('학사일정(school_events) 조회 실패 → 시트 사용:', e);
-      return null;
+      throw new Error(`학사일정(school_events)을 읽지 못했습니다: ${e?.message || e}`);
     }
   },
 
   /**
    * 명단·개인별 시간표·개인별 출결특기사항: Supabase 에서 예전 '출결사항' 탭과 같은 모양의 CSV 로.
-   * 시간표를 아직 안 올렸거나 조회 실패면 null → 예전 '출결사항' 시트 탭을 읽음
+   * 구글 시트 '출결사항' 탭은 더 이상 읽지 않음 (시간표가 없으면 재학생 명단 + 특기사항만)
    */
-  async fetchRosterCsv() {
-    try {
-      return await fetchRollbookAttendanceCsv(getRollbookSecretToken() || null);
-    } catch (e) {
-      console.warn('명단·시간표(rollbook_timetables) 조회 실패 → 시트 사용:', e);
-      return null;
-    }
+  async fetchRosterCsv(schoolYear) {
+    return await fetchRollbookAttendanceCsv(getRollbookSecretToken() || null, schoolYear);
   },
 
-  async fetchFreshSheetsAndUpdateCache() {
+  async fetchFreshSheetsAndUpdateCache(schoolYear) {
     const [attData, holData] = await Promise.all([
-      this.fetchRosterCsv().then(csv => csv ?? this.fetchSheetCsv(this.gidAttendance)),
-      this.fetchSchoolEventsCsv().then(csv => csv ?? this.fetchSheetCsv(this.gidHolidays))
+      this.fetchRosterCsv(schoolYear),
+      this.fetchSchoolEventsCsv()
     ]);
-    this._writeSheetCache(attData, holData);
+    this._writeSheetCache(attData, holData, schoolYear);
     return { attendanceCsv: attData, holidaysCsv: holData };
   },
 
   /**
-   * Fetch sheet data (출결사항, 행사및휴일) from Google Sheets (with SWR cache) + 출결기록 from Supabase (range-limited)
+   * 명단·시간표·특기사항·학사일정 (Supabase, 브라우저 캐시 후 백그라운드 갱신) + 출결기록 (Supabase, 기간 한정)
    */
   async loadAllData(options = {}) {
     const opts = (typeof options === 'object' && options !== null) ? options : { academicYear: options };
@@ -686,7 +580,9 @@ export const SheetAPI = {
     const startDate = opts.startDate || `${targetYear}-03-01`;
     const endDate = opts.endDate || `${targetYear + 1}-02-28`;
 
-    const cachedSheets = !forceRefresh ? this._readSheetCache() : null;
+    // 학년도가 다른 캐시(또는 예전 시트에서 읽은 캐시)는 쓰지 않음
+    const rawCache = !forceRefresh ? this._readSheetCache() : null;
+    const cachedSheets = rawCache && Number(rawCache.schoolYear) === targetYear ? rawCache : null;
 
     try {
       if (cachedSheets) {
@@ -706,7 +602,7 @@ export const SheetAPI = {
         isLive = true;
       } else {
         const [sheetRes, supaRecords, expLimit, acadDays, hrTeachers] = await Promise.all([
-          this.fetchFreshSheetsAndUpdateCache(),
+          this.fetchFreshSheetsAndUpdateCache(targetYear),
           this.fetchAttendanceRecordsByRange(startDate, endDate),
           this.fetchExperienceLimitDays(),
           this.fetchAcademicDays(),
@@ -736,73 +632,6 @@ export const SheetAPI = {
       isLive,
       timestamp: new Date()
     };
-  },
-
-  /**
-   * Fetch CSV from Google Sheets with JSONP fallback
-   */
-  async fetchSheetCsv(gid) {
-    const csvUrl = `https://docs.google.com/spreadsheets/d/${this.sheetId}/export?format=csv&gid=${gid}`;
-    try {
-      const response = await fetch(csvUrl);
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      return await response.text();
-    } catch (fetchErr) {
-      // Try gviz JSONP approach if direct fetch is blocked by CORS
-      return await this.fetchViaGvizJsonp(gid);
-    }
-  },
-
-  /**
-   * Fetch sheet by tab name (e.g. '출결기록')
-   */
-  async fetchSheetByName(sheetName) {
-    const encName = encodeURIComponent(sheetName);
-    const csvUrl = `https://docs.google.com/spreadsheets/d/${this.sheetId}/gviz/tq?tqx=out:csv&sheet=${encName}`;
-    try {
-      const response = await fetch(csvUrl);
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      return await response.text();
-    } catch (err) {
-      return await this.fetchViaGvizJsonpByName(sheetName);
-    }
-  },
-
-  fetchViaGvizJsonpByName(sheetName) {
-    return new Promise((resolve, reject) => {
-      const callbackName = `gvizNameCallback_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
-      const script = document.createElement('script');
-      const encName = encodeURIComponent(sheetName);
-      script.src = `https://docs.google.com/spreadsheets/d/${this.sheetId}/gviz/tq?tqx=responseHandler:${callbackName}&sheet=${encName}`;
-
-      const timeout = setTimeout(() => {
-        cleanup();
-        reject(new Error(`Timeout fetching sheet ${sheetName}`));
-      }, 10000);
-
-      const cleanup = () => {
-        clearTimeout(timeout);
-        delete window[callbackName];
-        if (script.parentNode) script.parentNode.removeChild(script);
-      };
-
-      window[callbackName] = (json) => {
-        cleanup();
-        try {
-          const csv = this.convertGvizJsonToCsv(json);
-          resolve(csv);
-        } catch (e) {
-          reject(e);
-        }
-      };
-
-      script.onerror = () => {
-        cleanup();
-        reject(new Error(`Script error loading sheet ${sheetName}`));
-      };
-
-      document.head.appendChild(script);
-    });
   },
 
   /**
@@ -889,191 +718,6 @@ export const SheetAPI = {
     }
 
     return { status: 'success', upserted: totalUpserted, deleted: totalDeleted };
-  },
-
-  /**
-   * Fetch submitted absence reports from GAS Web App
-   */
-  async fetchSubmittedReports() {
-    const gasUrl = this.getGasUrl();
-    if (!gasUrl) return [];
-    const teacherKey = localStorage.getItem('teacher_auth_key') || 'teacher2026';
-    const sep = gasUrl.includes('?') ? '&' : '?';
-    const url = `${gasUrl}${sep}action=get_submitted_reports&key=${encodeURIComponent(teacherKey)}`;
-
-    try {
-      const response = await fetch(url);
-      if (!response.ok) return [];
-      const json = await response.json();
-      if (json && json.status === 'success' && Array.isArray(json.reports)) {
-        return json.reports;
-      }
-      return [];
-    } catch (e) {
-      console.warn('Failed to fetch submitted reports from GAS:', e);
-      return [];
-    }
-  },
-
-  /**
-   * Fetch sheet data using Google Visualization API (JSONP callback)
-   */
-  /**
-   * Common helper to POST JSON payload to GAS Web App
-   */
-  async postToGas(payload) {
-    const url = this.getGasUrl();
-    if (!url) {
-      console.warn('Google Apps Script Web App URL이 설정되지 않았습니다.');
-      return { status: 'no_gas_url', message: 'GAS URL 미설정' };
-    }
-
-    // api.js 상단 설정값 자동 주입
-    const enrichedPayload = {
-      folderConfig: {
-        folderId: ROLLBOOK_CONFIG.DRIVE_FOLDERS.FOLDER_ID,
-        parentFolderId: ROLLBOOK_CONFIG.DRIVE_FOLDERS.PARENT_FOLDER_ID,
-        studentFolderId: ROLLBOOK_CONFIG.DRIVE_FOLDERS.STUDENT_FOLDER_ID,
-        targetRow: ROLLBOOK_CONFIG.DRIVE_FOLDERS.TARGET_ROW
-      },
-      systemConfig: ROLLBOOK_CONFIG.SYSTEM_DEFAULTS,
-      ...payload
-    };
-
-    try {
-      const response = await fetch(url, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'text/plain;charset=utf-8'
-        },
-        body: JSON.stringify(enrichedPayload)
-      });
-
-      if (!response.ok) {
-        throw new Error(`GAS POST failed with HTTP ${response.status}`);
-      }
-
-      try {
-        return await response.json();
-      } catch (e) {
-        return { status: 'success', raw: true };
-      }
-    } catch (err) {
-      console.error('GAS 요청 실패:', err);
-      throw err;
-    }
-  },
-
-  /**
-   * Submit absence report to GAS (Maps to '인쇄' sheet, creates PDF, saves to '대장')
-   */
-  async submitAbsenceReport(reportData) {
-    return await this.postToGas({
-      action: 'submitReport',
-      data: reportData
-    });
-  },
-
-  /**
-   * Map to '인쇄' sheet and generate PDF without adding a new row to '대장'
-   */
-  async printReportOnly(reportData) {
-    return await this.postToGas({
-      action: 'printReport',
-      data: reportData
-    });
-  },
-
-  /**
-   * Recreate PDF for a specific row in '대장' sheet
-   */
-  async recreateAbsencePdf(rowNo) {
-    return await this.postToGas({
-      action: 'recreatePdf',
-      rowNo
-    });
-  },
-
-  /**
-   * Generate merged single PDF for multiple selected rows
-   */
-  async generateMergedAbsencePdf(rowNos) {
-    return await this.postToGas({
-      action: 'generateMergedPdf',
-      rowNos
-    });
-  },
-
-  fetchViaGvizJsonp(gid) {
-    return new Promise((resolve, reject) => {
-      const callbackName = `gvizCallback_${gid}_${Date.now()}`;
-      const script = document.createElement('script');
-      script.src = `https://docs.google.com/spreadsheets/d/${this.sheetId}/gviz/tq?tqx=responseHandler:${callbackName}&gid=${gid}`;
-
-      const timeout = setTimeout(() => {
-        cleanup();
-        reject(new Error(`Timeout fetching GID ${gid} via JSONP`));
-      }, 10000);
-
-      const cleanup = () => {
-        clearTimeout(timeout);
-        delete window[callbackName];
-        if (script.parentNode) script.parentNode.removeChild(script);
-      };
-
-      window[callbackName] = (json) => {
-        cleanup();
-        try {
-          const csv = this.convertGvizJsonToCsv(json);
-          resolve(csv);
-        } catch (e) {
-          reject(e);
-        }
-      };
-
-      script.onerror = () => {
-        cleanup();
-        reject(new Error(`Script load error for GID ${gid}`));
-      };
-
-      document.head.appendChild(script);
-    });
-  },
-
-  /**
-   * Convert gviz JSON table format to CSV string
-   */
-  convertGvizJsonToCsv(json) {
-    if (!json || !json.table || !json.table.rows) return '';
-    const lines = [];
-
-    // Include header row from cols if present
-    if (json.table.cols && json.table.cols.some(c => c && c.label)) {
-      const headerLine = json.table.cols.map(c => {
-        let val = c ? (c.label || '') : '';
-        if (val.includes(',') || val.includes('"') || val.includes('\n')) {
-          val = '"' + val.replace(/"/g, '""') + '"';
-        }
-        return val;
-      }).join(',');
-      lines.push(headerLine);
-    }
-
-    const rows = json.table.rows;
-    rows.forEach(r => {
-      const cells = r.c || [];
-      const line = cells.map(cell => {
-        if (!cell || cell.v === null || cell.v === undefined) return '';
-        let val = String(cell.v);
-        if (val.includes(',') || val.includes('"') || val.includes('\n')) {
-          val = '"' + val.replace(/"/g, '""') + '"';
-        }
-        return val;
-      }).join(',');
-      lines.push(line);
-    });
-
-    return lines.join('\n');
   },
 
   /**

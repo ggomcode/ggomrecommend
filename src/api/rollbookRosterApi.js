@@ -309,15 +309,16 @@ export function buildAttendanceCsv(roster, timetables, notes) {
 }
 
 /**
- * 출석부가 부름: Supabase 명단·시간표·특기사항 → 출결사항 CSV. 시간표가 아직 없으면 null (→ 예전 시트)
+ * 출석부가 부름: Supabase 명단·시간표·특기사항 → 출결사항 CSV (구글 시트 '출결사항' 탭은 읽지 않음)
+ *  · 그 학년도 시간표가 아직 없으면 재학생 명단 + 특기사항만으로 (이동수업 칸은 빈 채)
  */
 export async function fetchRollbookAttendanceCsv(secretToken = null, year = null) {
-  if (!supabase) return null
+  if (!supabase) throw new Error('Supabase가 설정되지 않았습니다.')
   const data = await rpc('rollbook_get_roster', { p_year: year == null ? null : Number(year), p_secret_token: secretToken || null })
   const timetables = data?.timetables || []
-  if (!timetables.length) return null
   const notes = data?.notes || []
-  const grade = Number(String(timetables[0].student_id).slice(0, 1)) || 3
+  const firstId = timetables[0]?.student_id || notes[0]?.student_id || '3'
+  const grade = Number(String(firstId).slice(0, 1)) || 3
   let enrolled = []
   try { enrolled = await fetchEnrolledRoster(grade) } catch (e) { console.warn('재학생 명단 조회 실패 → 시간표 기준:', e) }
   const { roster } = reconcileRoster(enrolled, timetables)

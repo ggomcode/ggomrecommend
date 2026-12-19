@@ -5,7 +5,6 @@
       <p class="text-[11px] text-slate-500 m-0 mt-0.5 leading-relaxed">
         예전 '출결사항' 탭의 E열(학적변동일)·P열(자퇴·특수·순회·파스·현체…) 대신 여기에 학생별로 기간을 정해 적습니다.
         출석부 표시와 체험학습 잔여일수·유급 계산에 쓰입니다. NEIS 출결기록·출결 대장에 기록이 있는 날은 그 기록이 우선입니다.
-        <b>개인별 시간표를 올린 학년도부터</b> 출석부가 이 표를 씁니다.
       </p>
     </div>
 
@@ -210,7 +209,7 @@ async function loadRoster() {
     rosterInfo.value = {
       warn: !hasTt || issues > 0,
       text: `학생 목록: ${r.basisReason || '명단 없음'} ${r.roster.length}명`
-        + (hasTt ? '' : ` · ${year.value}학년도 개인별 시간표가 아직 없어 출석부는 예전 시트를 읽는 중`)
+        + (hasTt ? '' : ` · ${year.value}학년도 개인별 시간표가 아직 없음 (출석부 이동수업 칸이 비어 있음)`)
         + (issues ? ` · 명단과 시간표가 다른 곳 ${issues}건 (위 시간표 칸의 '명단 점검'으로 확인)` : ''),
     }
   } catch (e) {

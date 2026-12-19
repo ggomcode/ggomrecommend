@@ -5,13 +5,14 @@
 import { SheetAPI } from './api.js';
 import { RollbookModel, AcademicConfig, escapeHtml } from './models.js';
 import { fetchAdmissionCalendarData } from '../services/admissionCalendarService.js';
+import { schoolName } from '../utils/schoolConfig.js';
 import defaultCalendarData from '../data/admissionCalendarDefault.json';
 import { MovingRollbookView } from './views/movingRollbook.js';
 import { HomeroomRollbookView } from './views/homeroomRollbook.js';
 import { LunchCalendarView } from './views/lunchCalendar.js';
 import { StudentFinderView } from './views/studentFinder.js';
 import { TodayDashboardView } from './views/todayDashboard.js';
-import { AbsenceRegistryView } from './views/absenceRegistry.js';
+// 결석계 대장(구글 시트 '대장' 탭) 화면은 없앰 — registryMap 은 늘 빈 Map
 import { AttendanceStatsView } from './views/attendanceStats.js';
 
 class App {
@@ -40,9 +41,7 @@ class App {
     this._loadedBanQueries = new Set();
     this._queriedStatsKeys = new Set();
     this.state = {
-      view: 'homeroom', // 'moving' | 'homeroom' | 'lunch' | 'finder' | 'today' | 'absence'
-      absenceFilters: { grade: '3', ban: '', num: '', name: '', month: '', printStatus: 'all' },
-      absenceRegistryRecords: [],
+      view: 'homeroom', // 'moving' | 'homeroom' | 'lunch' | 'finder' | 'today'
       registryMap: new Map(),
       allStudents: [],
       homeroomTeachers: {},
@@ -132,7 +131,7 @@ class App {
         initEnd = this.todayInfo.dateStr;
       }
 
-      const [{ attendanceCsv, holidaysCsv, attendanceRecords, experienceLimitDays, academicDays, homeroomTeachers, fromSheetCache, registryCsv, isLive, timestamp }, calData] = await Promise.all([
+      const [{ attendanceCsv, holidaysCsv, attendanceRecords, experienceLimitDays, academicDays, homeroomTeachers, fromSheetCache, isLive, timestamp }, calData] = await Promise.all([
         SheetAPI.loadAllData({
           academicYear: targetYear,
           startDate: initStart,
@@ -142,6 +141,8 @@ class App {
         fetchAdmissionCalendarData({ forceRefresh }).catch(() => null)
       ]);
       this.state.homeroomTeachers = homeroomTeachers || {};
+      this.state.absenceRuleArticles = localStorage.getItem('pcm_rollbook_absence_rule_articles') || '';
+      SheetAPI.fetchAbsenceRuleArticles().then((v) => { this.state.absenceRuleArticles = v; }).catch(() => {});
 
       if (calData && Array.isArray(calData.academicEvents) && calData.academicEvents.length > 0) {
         this.state.calendarEvents = calData.academicEvents;
@@ -171,9 +172,9 @@ class App {
       this._queriedStatsKeys.clear();
       this.recordLoadedDateRange(initStart, initEnd);
 
-      // 캐시로 즉시 화면을 띄운 경우 백그라운드에서 최신 시트(명단·시간표·휴일) 동기화
+      // 캐시로 즉시 화면을 띄운 경우 백그라운드에서 최신 명단·시간표·학사일정 동기화
       if (fromSheetCache) {
-        SheetAPI.fetchFreshSheetsAndUpdateCache().then(fresh => {
+        SheetAPI.fetchFreshSheetsAndUpdateCache(Number(targetYear) || null).then(fresh => {
           if (fresh.attendanceCsv !== this._lastAttendanceCsv || fresh.holidaysCsv !== this._lastHolidaysCsv) {
             this._lastAttendanceCsv = fresh.attendanceCsv;
             this._lastHolidaysCsv = fresh.holidaysCsv;
@@ -187,33 +188,17 @@ class App {
             this.renderContent();
           }
         }).catch(err => {
-          console.warn('백그라운드 시트 갱신 경고:', err);
+          console.warn('백그라운드 명단·학사일정 갱신 경고:', err);
         });
       }
-      if (registryCsv) {
-        this.state.absenceRegistryRecords = AbsenceRegistryView.parseRegistryCsv(registryCsv);
-        this.state.registryMap = RollbookModel.parseRegistryData(this.state.absenceRegistryRecords, this.state.allStudents);
-      } else {
-        this.state.absenceRegistryRecords = [];
-        this.state.registryMap = new Map();
-      }
+      this.state.registryMap = new Map();
       this.state.isLive = isLive;
       this.state.lastUpdated = timestamp;
-
-      // 결석계 대장 연동 데이터 (백그라운드 비동기 조회)
-      SheetAPI.fetchSubmittedReports().then(reports => {
-        this.state.submittedReports = reports || [];
-        if (this.state.submittedReports.length > 0) {
-          this.applyAbsenceReportBadges();
-        }
-      }).catch(err => {
-        console.warn('결석계 대장 연동 조회 경고:', err);
-      });
 
       this.updateStatusIndicator();
     } catch (err) {
       console.error('Error loading data:', err);
-      const msg = (err && err.message) ? err.message : '구글 시트 데이터를 불러오는 중 오류가 발생했습니다. 인터넷 연결 또는 구글 시트 권한을 확인해 주세요.';
+      const msg = (err && err.message) ? err.message : '출석부 자료를 불러오는 중 오류가 발생했습니다. 인터넷 연결을 확인해 주세요.';
       alert(msg);
       this.updateStatusIndicator();
     } finally {
@@ -324,14 +309,6 @@ class App {
       }, { signal });
     }
 
-    // Absence Report Button (결석계 대장 조회 및 인쇄)
-    const absenceReportBtn = document.getElementById('absenceReportBtn');
-    if (absenceReportBtn) {
-      absenceReportBtn.addEventListener('click', () => {
-        this.switchView('absence');
-      }, { signal });
-    }
-
     // Global Keydown: Ctrl+P (Print modal), Ctrl+Z (Undo), Esc (Close modal/menu)
     window.addEventListener('keydown', (e) => {
       const isCtrlOrMeta = e.ctrlKey || e.metaKey;
@@ -377,11 +354,7 @@ class App {
       styleEl.id = 'printPageOrientationStyle';
       document.head.appendChild(styleEl);
     }
-    if (this.state.view === 'absence') {
-      styleEl.textContent = `@page { size: A4 portrait; margin: 15mm; }`;
-    } else {
-      styleEl.textContent = `@page { size: A4 landscape; margin: 10mm 15mm; }`;
-    }
+    styleEl.textContent = `@page { size: A4 landscape; margin: 10mm 15mm; }`;
   }
 
   switchView(view) {
@@ -389,10 +362,6 @@ class App {
     document.querySelectorAll('.nav-btn').forEach(b => {
       b.classList.toggle('active', b.dataset.view === view);
     });
-
-    if (view === 'absence' && (!this.state.absenceRegistryRecords || this.state.absenceRegistryRecords.length === 0)) {
-      this.loadAbsenceRegistryData();
-    }
 
     this.updatePrintOrientation();
     this.pushHashState();
@@ -445,7 +414,7 @@ class App {
     try {
       const params = new URLSearchParams(hash);
       const view = params.get('v');
-      if (view && ['moving', 'homeroom', 'lunch', 'finder', 'today', 'absence', 'stats', 'unexcused'].includes(view)) {
+      if (view && ['moving', 'homeroom', 'lunch', 'finder', 'today', 'stats', 'unexcused'].includes(view)) {
         this.state.view = view;
         document.querySelectorAll('.nav-btn').forEach(b => {
           b.classList.toggle('active', b.dataset.view === view);
@@ -1159,24 +1128,6 @@ class App {
       const rec = this.state.attendanceOverrides.get(key);
       const isSub = rec && rec.docSubmitted;
       docTextEl.textContent = isSub ? '증빙서류 미제출로 변경 (취소)' : '증빙서류 제출 완료 체크 (📎)';
-    }
-
-    const reportItem = document.getElementById('viewAbsenceReportPdfItem');
-    const report = this.findSubmittedReport(cellEl.dataset.studentId, date);
-    if (reportItem) {
-      if (report && report.pdfUrl) {
-        reportItem.style.display = 'flex';
-        const textEl = document.getElementById('viewAbsenceReportPdfText');
-        if (textEl) {
-          textEl.textContent = `결석계 원본 PDF 보기 (${report.cat}-${report.type})`;
-        }
-        reportItem.onclick = () => {
-          window.open(report.pdfUrl, '_blank');
-          this.closeContextMenu();
-        };
-      } else {
-        reportItem.style.display = 'none';
-      }
     }
 
     const genReportItem = document.getElementById('generateAbsenceReportItem');
@@ -2887,8 +2838,6 @@ class App {
       html = TodayDashboardView.render(allStudents, holidaysMap, this.state.attendanceOverrides, this.todayInfo, {
         showSpecialStudents
       });
-    } else if (view === 'absence') {
-      html = AbsenceRegistryView.render(this.state.absenceRegistryRecords || [], this.state.absenceFilters || {});
     } else if (view === 'stats') {
       const hasQueried = this.isCurrentStatsQueried();
       const isStatsLoading = !!(this._statsLoading && this._statsLoadingView === 'stats');
@@ -3009,7 +2958,6 @@ class App {
     }
 
     container.innerHTML = html;
-    this.applyAbsenceReportBadges();
 
     // Attach student finder input event
     if (view === 'finder') {
@@ -3022,8 +2970,6 @@ class App {
           this.renderContent();
         });
       }
-    } else if (view === 'absence') {
-      this.setupAbsenceRegistryEvents();
     } else if (view === 'stats' || view === 'unexcused' || view === 'audit') {
       this.setupAttendanceStatsEvents();
     }
@@ -3142,152 +3088,6 @@ class App {
     }
   }
 
-  findSubmittedReport(studentIdOrStudent, dateStr) {
-    if (!this.state.submittedReports || !Array.isArray(this.state.submittedReports)) return null;
-    let ban, num, name;
-    if (typeof studentIdOrStudent === 'object' && studentIdOrStudent !== null) {
-      ban = Number(studentIdOrStudent.ban);
-      num = Number(studentIdOrStudent.num);
-      name = (studentIdOrStudent.name || '').trim();
-    } else {
-      const st = this.state.allStudents ? this.state.allStudents.find(s => s.studentId === studentIdOrStudent) : null;
-      if (st) {
-        ban = Number(st.ban);
-        num = Number(st.num);
-        name = (st.name || '').trim();
-      }
-    }
-
-    return this.state.submittedReports.find(r => {
-      const matchStudent = (ban && num && Number(r.classNum) === ban && Number(r.studentNum) === num) ||
-                            (name && r.name && r.name.trim() === name);
-      if (!matchStudent) return false;
-      const start = r.startDate || '';
-      const end = r.endDate || start;
-      if (!start) return false;
-      return dateStr >= start && dateStr <= end;
-    }) || null;
-  }
-
-  applyAbsenceReportBadges() {
-    if (!this.state.submittedReports || this.state.submittedReports.length === 0) return;
-    const cells = document.querySelectorAll('.interactive-cell');
-    cells.forEach(cell => {
-      const studentId = cell.dataset.studentId;
-      const date = cell.dataset.date;
-      if (!studentId || !date) return;
-      const report = this.findSubmittedReport(studentId, date);
-      if (report) {
-        cell.classList.add('has-absence-report');
-        const reasonStr = report.reason ? ` (${report.reason})` : '';
-        const curTitle = cell.title || '';
-        if (!curTitle.includes('결석계')) {
-          cell.title = (curTitle ? `${curTitle} | ` : '') + `📄 결석계 접수: ${report.cat}(${report.type})${reasonStr}`;
-        }
-      }
-    });
-  }
-
-  setupAbsenceRegistryEvents() {
-    const chkAll = document.getElementById('chkSelectAllAbsence');
-    if (chkAll) {
-      chkAll.addEventListener('change', (e) => {
-        document.querySelectorAll('.chk-absence-row').forEach(c => {
-          c.checked = e.target.checked;
-        });
-      });
-    }
-
-    const mSel = document.getElementById('registryMonthSelect');
-    if (mSel) {
-      mSel.addEventListener('change', (e) => {
-        this.state.absenceFilters.month = e.target.value;
-        this.renderContent();
-      });
-    }
-
-    const bSel = document.getElementById('registryBanSelect');
-    if (bSel) {
-      bSel.addEventListener('change', (e) => {
-        this.state.absenceFilters.ban = e.target.value;
-        this.renderContent();
-      });
-    }
-
-    const pSel = document.getElementById('registryPrintStatusSelect');
-    if (pSel) {
-      pSel.addEventListener('change', (e) => {
-        this.state.absenceFilters.printStatus = e.target.value;
-        this.renderContent();
-      });
-    }
-
-    const nameInput = document.getElementById('registryNameInput');
-    const btnSearch = document.getElementById('btnRegistrySearch');
-    const doSearch = () => {
-      if (nameInput) {
-        this.state.absenceFilters.name = nameInput.value.trim();
-        this.renderContent();
-      }
-    };
-    if (btnSearch) btnSearch.addEventListener('click', doSearch);
-    if (nameInput) {
-      nameInput.addEventListener('keypress', (e) => {
-        if (e.key === 'Enter') doSearch();
-      });
-    }
-
-    const btnRefresh = document.getElementById('btnRefreshAbsenceRegistry');
-    if (btnRefresh) {
-      btnRefresh.addEventListener('click', () => {
-        this.loadAbsenceRegistryData();
-      });
-    }
-
-    const btnBulk = document.getElementById('btnBulkPrintAbsence');
-    if (btnBulk) {
-      btnBulk.addEventListener('click', () => {
-        const checkedBoxes = Array.from(document.querySelectorAll('.chk-absence-row:checked'));
-        if (checkedBoxes.length === 0) {
-          alert('인쇄할 결석계 항목을 1건 이상 체크해 주세요.');
-          return;
-        }
-        const selectedNos = checkedBoxes.map(c => c.dataset.no);
-        const selectedRecords = (this.state.absenceRegistryRecords || []).filter(r => selectedNos.includes(String(r.no)));
-        this.printAbsenceRecords(selectedRecords);
-      });
-    }
-
-    document.querySelectorAll('.btn-print-single').forEach(btn => {
-      btn.addEventListener('click', (e) => {
-        const no = e.target.dataset.no;
-        const record = (this.state.absenceRegistryRecords || []).find(r => String(r.no) === String(no));
-        if (record) {
-          this.printAbsenceRecords([record]);
-        }
-      });
-    });
-  }
-
-  async loadAbsenceRegistryData() {
-    this.showLoading(true);
-    try {
-      const csv = await SheetAPI.fetchSheetByName('대장');
-      this.state.absenceRegistryRecords = AbsenceRegistryView.parseRegistryCsv(csv);
-      this.state.registryMap = RollbookModel.parseRegistryData(this.state.absenceRegistryRecords, this.state.allStudents);
-      if (this.state.view === 'absence' || this.state.view === 'homeroom' || this.state.view === 'moving') {
-        this.renderContent();
-      }
-      if (this.state.view === 'absence') {
-        this.renderContent();
-      }
-    } catch (e) {
-      console.warn('대장 시트 실시간 조회 실패:', e);
-    } finally {
-      this.showLoading(false);
-    }
-  }
-
   printAbsenceRecords(records) {
     if (!records || records.length === 0) {
       alert('인쇄할 항목이 없습니다.');
@@ -3367,7 +3167,7 @@ class App {
 
           <!-- 3. 신고 본문 -->
           <div style="font-size: 10.5pt; text-align: justify; margin-bottom: 10px; line-height: 1.5;">
-            본인은 포곡고 학업성적관리규정 24조 및 25조에 의거 &nbsp;
+            본인은 ${escapeHtml(schoolName.value || '우리학교')} 학업성적관리규정${this.state.absenceRuleArticles ? ' ' + escapeHtml(this.state.absenceRuleArticles) : ''}에 의거 &nbsp;
             ( ${isGyeol ? '<strong>[∨]결석</strong>' : '[ ]결석'} / ${isJi ? '<strong>[∨]지각</strong>' : '[ ]지각'} / ${isJo ? '<strong>[∨]조퇴</strong>' : '[ ]조퇴'} / ${isGwa ? '<strong>[∨]결과</strong>' : '[ ]결과'} )
             하였기에 보호자 연서로 신고합니다.
           </div>
@@ -3495,16 +3295,6 @@ class App {
     printSection.innerHTML = html;
     document.body.classList.add('printing-absence');
 
-    const gasUrl = SheetAPI.getGasUrl();
-    if (gasUrl) {
-      fetch(gasUrl, {
-        method: 'POST',
-        mode: 'no-cors',
-        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify({ action: 'mark_printed', rowNos: records.map(r => r.no) })
-      }).catch(() => {});
-    }
-
     const nowTime = new Date().toISOString().substring(0, 16).replace('T', ' ');
     records.forEach(r => { r.printedAt = nowTime; });
 
@@ -3513,9 +3303,6 @@ class App {
     setTimeout(() => {
       document.body.classList.remove('printing-absence');
       printSection.innerHTML = '';
-      if (this.state.view === 'absence') {
-        this.renderContent();
-      }
     }, 1000);
   }
   setupDailyReasonAndCsvListeners() {

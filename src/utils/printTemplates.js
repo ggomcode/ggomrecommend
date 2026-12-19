@@ -1,4 +1,5 @@
 import { schoolName, formatSchoolPrincipalTitle } from './schoolConfig.js'
+const schoolNameRef = schoolName // 아래 함수 인자 이름(schoolName)과 겹치지 않게
 import { supabase } from './supabaseClient.js'
 import { getCurrentAcademicYear } from './academicYear.js'
 
@@ -2603,7 +2604,9 @@ export function printSummaryRoster(records, options = {}) {
 /**
  * 수능 선택과목 통계 및 학생별 응시/선택과목 명단 대장 인쇄 (전체/재학생 인쇄 시 학급별 페이지 자동 분할)
  */
-export function printElectiveStatsReport({ filterClass = 'all', filterLabel = '전체', stats, studentRecords = [], schoolName = '포곡고등학교', batchTime = null }) {
+export function printElectiveStatsReport({ filterClass = 'all', filterLabel = '전체', stats, studentRecords = [], schoolName: schoolNameArg = '', batchTime = null }) {
+  // 학교 이름은 이 학교 환경설정(config.school_name)에서 (인자로 주면 그 값)
+  const schoolName = schoolNameArg || schoolNameRef.value || '우리학교'
   const title = `[대학수학능력시험] 수능 선택과목 통계 및 응시명단 (${filterLabel})`
   const printDate = new Date().toLocaleDateString('ko-KR', { year: 'numeric', month: 'long', day: 'numeric' })
 

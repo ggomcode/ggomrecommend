@@ -409,7 +409,7 @@ export const getOverview = async (targetRoundId = null) => {
   }
 }
 
-// 학급 현황 설정 담임교사 명단 → config('rollbook_homeroom_teachers') 비차단 동기화 (출석부 공유용)
+// 학교 설정 담임교사 명단 → config('rollbook_homeroom_teachers') 비차단 동기화 (출석부 공유용)
 async function syncRollbookHomeroomTeachers(classesList = null) {
   if (!supabase) return
   try {

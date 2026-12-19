@@ -237,7 +237,7 @@ const MockExamUploadTab = defineAsyncComponent(() => import('../components/admin
 const SettingsTab = defineAsyncComponent(() => import('../components/admin/SettingsTab.vue'))
 
 const menus = [
-  { key: 'classes', label: '학급 현황 설정', icon: School },
+  { key: 'classes', label: '학교 설정', icon: School },
   { key: 'approval', label: '가입 승인', icon: UserCheck },
   { key: 'students', label: '학생 관리', icon: Users },
   { key: 'mockExamUpload', label: '모의고사 성적 업로드', icon: FileSpreadsheet },
