@@ -393,6 +393,8 @@ const FloorPlanEditor = () => {  const containerRef = useRef(null);
       height: containerRef.current.clientHeight,
       backgroundColor: 'transparent',
       selection: true,
+      // Ctrl(맥은 ⌘)·Shift + 좌클릭: 좌석을 하나씩 더하거나 빼며 여러 개 선택
+      selectionKey: ['ctrlKey', 'metaKey', 'shiftKey'],
     });
 
     fabricRef.current = canvas;
