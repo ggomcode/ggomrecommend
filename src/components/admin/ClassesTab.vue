@@ -21,8 +21,8 @@
     <!-- 도움말 박스 -->
     <HelpBox class="mb-5" storage-key="classes_settings" :title="HELP.title" :intro="HELP.intro" :items="HELP.items" />
 
-    <!-- 학교 이름 · 시스템 명칭 · 3학년 학급 수 · 정보공시 · 가입코드 -->
-    <SchoolBasicSettings :senior-school-year="seniorYear" :senior-class-count="classCountOf(stats, seniorYear, 3)" />
+    <!-- 학교 이름 · 시스템 명칭 · 학교별 기능 · 가입코드 -->
+    <SchoolBasicSettings />
 
     <!-- 학년도별 1·2·3학년 학급 수·학생 수 → 저장하면 반·교사 계정 자동 생성 -->
     <SchoolGradeStatsPanel class="mb-5" @saved="onStatsSaved" />
@@ -272,7 +272,7 @@ import { School, FileSpreadsheet, GraduationCap, CalendarDays, User } from 'luci
 
 const HELP = {
   title: '도움말 — 학교 설정',
-  intro: '학교 이름·시스템 명칭·정보공시 재학생 수·가입코드와, 학년도별 학급 수·담임교사 계정을 관리합니다.',
+  intro: '학교 이름·시스템 명칭·가입코드와, 학년도별 학급 수·학생 수(정보공시 학생 수 포함)·담임교사 계정을 관리합니다.',
   items: [
     "'학년도별 1·2·3학년 학급 수 · 학생 수' 표에 학급 수를 넣고 저장하면, 그 학년도의 반이 생기고 아직 없는 반은 교사 로그인 계정(teacher_학년_반)이 자동으로 만들어집니다.",
     '학급 수가 줄어든 학년도에서는 넘치는 반이 보이지 않습니다. (예: 2027학년도 2학년 10반 → 2학년 11반은 2027학년도 목록에 안 보임)',

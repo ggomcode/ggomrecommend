@@ -5,19 +5,46 @@
 import { supabase } from '../utils/supabaseClient'
 import { getSeniorSchoolYear } from '../utils/academicYear'
 
-/** [{ school_year, grade, class_count, student_count, updated_at }] (서버 SQL 실행 전이면 []) */
+/** [{ school_year, grade, class_count, student_count, disclosure_count, updated_at }] (서버 SQL 실행 전이면 []) */
 export async function getGradeStats() {
   if (!supabase) return []
-  const { data, error } = await supabase
+  const read = (cols) => supabase
     .from('school_grade_stats')
-    .select('school_year, grade, class_count, student_count, updated_at')
+    .select(cols)
     .order('school_year', { ascending: true })
     .order('grade', { ascending: true })
+  let { data, error } = await read('school_year, grade, class_count, student_count, disclosure_count, updated_at')
+  if (error && isMissingColumn(error)) {
+    // 정보공시 열을 추가하기 전 SQL 만 실행된 학교
+    ({ data, error } = await read('school_year, grade, class_count, student_count, updated_at'))
+  }
   if (error) {
     if (isMissingTable(error)) return []
     throw error
   }
   return data || []
+}
+
+/**
+ * 정보공시 학생 수 (대학별 % 인원제한 환산 기준) — 지금 학년도 3학년 줄
+ *  정보공시 학생 수를 넣었으면 그 값, 비었으면 3학년 학생 수. 둘 다 없으면 null
+ * → { count, source: 'disclosure' | 'students' | null, schoolYear }
+ */
+export function disclosureFromStats(stats, schoolYear = getSeniorSchoolYear()) {
+  const row = (stats || []).find((s) => Number(s.school_year) === Number(schoolYear) && Number(s.grade) === 3)
+  const d = Number(row?.disclosure_count)
+  if (row?.disclosure_count != null && d > 0) return { count: d, source: 'disclosure', schoolYear }
+  const s = Number(row?.student_count)
+  if (row?.student_count != null && s > 0) return { count: s, source: 'students', schoolYear }
+  return { count: null, source: null, schoolYear }
+}
+
+export async function getEffectiveDisclosure() {
+  try {
+    return disclosureFromStats(await getGradeStats())
+  } catch (e) {
+    return { count: null, source: null, schoolYear: getSeniorSchoolYear() }
+  }
 }
 
 /** rows = [{ grade, class_count, student_count }] ('' = 비움) → 저장 후 전체 목록 */
@@ -27,6 +54,9 @@ export async function saveGradeStats(schoolYear, rows) {
     grade: Number(r.grade),
     class_count: r.class_count === '' || r.class_count == null ? '' : String(Number(r.class_count)),
     student_count: r.student_count === '' || r.student_count == null ? '' : String(Number(r.student_count)),
+    ...(Number(r.grade) === 3
+      ? { disclosure_count: r.disclosure_count === '' || r.disclosure_count == null ? '' : String(Number(r.disclosure_count)) }
+      : {}),
   }))
   const { data, error } = await supabase.rpc('school_grade_stats_save', { p_school_year: Number(schoolYear), p_rows: payload })
   if (error) {
@@ -75,6 +105,10 @@ export async function getGraduateMemberCounts() {
   const out = {}
   for (const r of data || []) out[r.admission_year] = (out[r.admission_year] || 0) + 1
   return out
+}
+
+function isMissingColumn(error) {
+  return error?.code === '42703' || /disclosure_count/.test(String(error?.message || ''))
 }
 
 function isMissingTable(error) {

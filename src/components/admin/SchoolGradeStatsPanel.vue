@@ -5,6 +5,7 @@
         <p class="text-sm font-bold text-slate-900 m-0">📊 학년도별 1·2·3학년 학급 수 · 학생 수</p>
         <p class="text-[11px] text-slate-500 m-0 mt-0.5 leading-relaxed">
           학년도는 <b>학교 학년도</b>입니다 (예: 2026학년도 3학년 = 2027 대입). 3학년 값은 대입 통계의 '전체 재학생'·지원율 분모로도 씁니다.<br>
+          <b>정보공시</b>(3학년): 대학별 % 인원제한 환산 기준입니다. 비워 두면 3학년 학생 수를 그대로 씁니다.<br>
           저장하면 그 학년도의 학급 수만큼 반이 생기고, 아직 없는 반은 <b>교사 로그인 계정(teacher_학년_반)</b>을 새로 만듭니다.
           학급 수가 줄어든 학년도에서는 넘치는 반이 보이지 않습니다 (계정은 다른 학년도를 위해 남겨 둠).
         </p>
@@ -26,19 +27,20 @@
         <thead class="bg-slate-50 text-slate-600">
           <tr>
             <th rowspan="2" class="px-2 py-1.5 border border-slate-200 font-bold w-32">학년도</th>
-            <th v-for="g in GRADES" :key="g" colspan="2" class="px-2 py-1 border border-slate-200 font-bold">{{ g }}학년</th>
+            <th v-for="g in GRADES" :key="g" :colspan="g === 3 ? 3 : 2" class="px-2 py-1 border border-slate-200 font-bold">{{ g }}학년</th>
             <th rowspan="2" class="px-2 py-1.5 border border-slate-200 font-bold w-36">저장</th>
           </tr>
           <tr>
             <template v-for="g in GRADES" :key="`h${g}`">
               <th class="px-1 py-1 border border-slate-200 font-semibold">학급 수</th>
               <th class="px-1 py-1 border border-slate-200 font-semibold">학생 수</th>
+              <th v-if="g === 3" class="px-1 py-1 border border-slate-200 font-semibold text-amber-700" title="대학별 % 인원제한 환산 기준. 비우면 3학년 학생 수">정보공시</th>
             </template>
           </tr>
         </thead>
         <tbody>
           <tr v-if="!rows.length">
-            <td colspan="8" class="px-2 py-4 text-center text-slate-400 border border-slate-200">{{ loading ? '불러오는 중…' : '등록된 학년도가 없습니다. [＋ 학년도 추가]를 누르세요.' }}</td>
+            <td colspan="9" class="px-2 py-4 text-center text-slate-400 border border-slate-200">{{ loading ? '불러오는 중…' : '등록된 학년도가 없습니다. [＋ 학년도 추가]를 누르세요.' }}</td>
           </tr>
           <tr v-for="r in rows" :key="r.key" :class="Number(r.year) === seniorYear ? 'bg-blue-50/40' : ''">
             <td class="px-2 py-1 border border-slate-200 text-center">
@@ -57,6 +59,11 @@
                 <input v-model="r.v[g].s" type="number" min="0" max="5000" placeholder="명"
                   class="w-16 px-1 py-1 rounded border border-slate-300 text-center" @keydown.enter="save(r)" />
               </td>
+              <td v-if="g === 3" class="px-1 py-1 border border-slate-200 text-center bg-amber-50/30">
+                <input v-model="r.v[3].d" type="number" min="0" max="5000" :placeholder="r.v[3].s !== '' && r.v[3].s != null ? String(r.v[3].s) : '명'"
+                  :title="'비우면 3학년 학생 수(' + (r.v[3].s || '-') + '명)를 씁니다'"
+                  class="w-16 px-1 py-1 rounded border border-amber-300 text-center placeholder:text-slate-300" @keydown.enter="save(r)" />
+              </td>
             </template>
             <td class="px-2 py-1 border border-slate-200 text-center whitespace-nowrap">
               <button type="button" :disabled="!!busy" @click="save(r)"
@@ -71,6 +78,28 @@
       </table>
       <p class="text-[10px] text-slate-400 m-0 mt-1">한 학년의 학급 수·학생 수를 모두 비우고 저장하면 그 학년 값이 지워집니다 (그 학년도는 등록된 반을 모두 보여 줌).</p>
     </div>
+
+    <!-- % 인원 재계산 (정보공시 학생 수 기준) -->
+    <div class="pt-3 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <p class="text-xs text-slate-500 m-0 flex-1 leading-relaxed">
+        <template v-if="disclosure.count">
+          정보공시 학생 수: <b class="text-slate-800">{{ disclosure.schoolYear }}학년도 3학년 {{ disclosure.count }}명</b>
+          <span class="text-slate-400">({{ disclosure.source === 'disclosure' ? '정보공시 입력값' : '정보공시 칸이 비어 3학년 학생 수 사용' }})</span><br>
+        </template>
+        <span v-else class="text-amber-600">⚠️ {{ disclosure.schoolYear }}학년도 3학년 학생 수·정보공시 학생 수가 없어 % 인원제한은 무제한으로 처리됩니다.<br></span>
+        숫자를 바꾼 뒤 버튼을 누르면 <b>대학별 % 인원제한</b>(예: 3%, 11%)을 이 인원 기준 명수로 다시 계산합니다 (소수점 올림, 예: 325명 × 3% → 10명).
+      </p>
+      <button
+        type="button"
+        :disabled="syncLoading || !disclosure.count"
+        @click="doSyncPercentQuotas"
+        class="text-xs font-bold text-white border-none rounded-lg px-5 py-2.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
+        :class="syncLoading || !disclosure.count ? 'bg-slate-300 cursor-not-allowed' : 'bg-emerald-600 hover:bg-emerald-700'"
+      >
+        {{ syncLoading ? '재계산 중…' : '🔄 % 인원 재계산 동기화' }}
+      </button>
+    </div>
+    <p v-if="syncResult" class="text-xs m-0 whitespace-pre-line" :class="syncResult.startsWith('❌') ? 'text-red-600' : 'text-emerald-700'">{{ syncResult }}</p>
   </div>
 </template>
 
@@ -79,8 +108,8 @@
 //  저장 → 그 학년도 학급 수만큼 교사 계정(teacher_학년_반)이 없으면 만듦 + 졸업생 학급 계정(teacher_0_0)
 import { ref, onMounted } from 'vue'
 import { supabase } from '../../utils/supabaseClient'
-import { getGradeStats, saveGradeStats } from '../../api/schoolClassesApi'
-import { getClasses, upsertClass } from '../../api/admin.js'
+import { getGradeStats, saveGradeStats, disclosureFromStats } from '../../api/schoolClassesApi'
+import { getClasses, upsertClass, setDisclosureCount, syncRegionalToUniversities } from '../../api/admin.js'
 import { getSeniorSchoolYear } from '../../utils/academicYear'
 
 const emit = defineEmits(['saved'])
@@ -95,17 +124,20 @@ const busy = ref('')
 const progress = ref('')
 const savedKey = ref('')
 const newPassword = ref('')
+const disclosure = ref(disclosureFromStats([], seniorYear))
+const syncLoading = ref(false)
+const syncResult = ref('')
 let seq = 0
 
-const emptyV = () => ({ 1: { c: '', s: '' }, 2: { c: '', s: '' }, 3: { c: '', s: '' } })
-const snap = (v) => JSON.stringify([1, 2, 3].map((g) => [String(v[g].c ?? ''), String(v[g].s ?? '')]))
+const emptyV = () => ({ 1: { c: '', s: '' }, 2: { c: '', s: '' }, 3: { c: '', s: '', d: '' } })
+const snap = (v) => JSON.stringify([1, 2, 3].map((g) => [String(v[g].c ?? ''), String(v[g].s ?? ''), String(v[g].d ?? '')]))
 
 function toRows(list) {
   const byYear = new Map()
   for (const s of list || []) {
     const y = String(s.school_year)
     if (!byYear.has(y)) byYear.set(y, emptyV())
-    byYear.get(y)[s.grade] = { c: s.class_count ?? '', s: s.student_count ?? '' }
+    byYear.get(y)[s.grade] = { c: s.class_count ?? '', s: s.student_count ?? '', ...(Number(s.grade) === 3 ? { d: s.disclosure_count ?? '' } : {}) }
   }
   return [...byYear.entries()]
     .sort((a, b) => Number(b[0]) - Number(a[0]))   // 최근 학년도가 위로
@@ -117,7 +149,9 @@ async function load() {
   loading.value = true
   loadError.value = ''
   try {
-    rows.value = toRows(await getGradeStats())
+    const list = await getGradeStats()
+    rows.value = toRows(list)
+    disclosure.value = disclosureFromStats(list, seniorYear)
   } catch (e) {
     loadError.value = e.message
   } finally {
@@ -133,7 +167,8 @@ function addYear() {
   const v = emptyV()
   // 바로 앞 학년도 값을 미리 채움 (대부분 비슷하므로)
   const prev = rows.value.find((r) => Number(r.year) === next - 1)
-  if (prev) for (const g of [1, 2, 3]) v[g] = { ...prev.v[g] }
+  if (prev) for (const g of [1, 2]) v[g] = { ...prev.v[g] }
+  if (prev) v[3] = { ...prev.v[3], d: '' }   // 정보공시 학생 수는 해마다 다르므로 비워 둠
   rows.value.unshift({ key: `n${++seq}`, year: String(next), isNew: true, v, orig: '', error: '', note: '' })
 }
 
@@ -171,7 +206,7 @@ async function save(r) {
     }
 
     // 2) 학급 수·학생 수 저장
-    const list = await saveGradeStats(r.year, [1, 2, 3].map((g) => ({ grade: g, class_count: r.v[g].c, student_count: r.v[g].s })))
+    const list = await saveGradeStats(r.year, [1, 2, 3].map((g) => ({ grade: g, class_count: r.v[g].c, student_count: r.v[g].s, disclosure_count: g === 3 ? r.v[3].d : undefined })))
 
     // 3) 교사 계정 만들기
     let made = 0
@@ -186,14 +221,19 @@ async function save(r) {
       }
     }
 
-    // 4) 지금 학년도면 예전 '3학년 학급 수'(교사 화면 반 목록)도 맞춤
-    if (Number(r.year) === seniorYear && countOf(r.v[3].c) > 0 && supabase) {
-      await supabase.from('config').upsert({ key: 'class_count', value: String(countOf(r.v[3].c)) })
-      localStorage.setItem('pcm_class_count', String(countOf(r.v[3].c)))
+    // 4) 지금 학년도면 예전 설정값(교사 화면 반 목록 · 정보공시 재학생 수)도 맞춤
+    if (Number(r.year) === seniorYear && supabase) {
+      if (countOf(r.v[3].c) > 0) {
+        await supabase.from('config').upsert({ key: 'class_count', value: String(countOf(r.v[3].c)) })
+        localStorage.setItem('pcm_class_count', String(countOf(r.v[3].c)))
+      }
+      const eff = disclosureFromStats(list, seniorYear)
+      if (eff.count) await setDisclosureCount(eff.count)
     }
 
     const keepNew = rows.value.filter((x) => x.isNew && x !== r)
     rows.value = [...keepNew, ...toRows(list)]
+    disclosure.value = disclosureFromStats(list, seniorYear)
     const saved = rows.value.find((x) => x.key === `y${r.year}`)
     if (saved) {
       if (made) saved.note = `교사 계정 ${made}개를 새로 만들었습니다.`
@@ -208,6 +248,27 @@ async function save(r) {
   } finally {
     busy.value = ''
     progress.value = ''
+  }
+}
+
+async function doSyncPercentQuotas() {
+  if (!disclosure.value.count) return
+  syncLoading.value = true
+  syncResult.value = ''
+  try {
+    const res = await syncRegionalToUniversities()
+    const updated = res.updatedCount || 0
+    const created = res.count || 0
+    syncResult.value = (updated > 0 || created > 0)
+      ? '✅ 완료: 신규 ' + created + '건 등록, 기존 ' + updated + '건 업데이트.\n대학 설정 탭과 결과 보고서를 새로고침하면 적용됩니다.'
+      : '업데이트할 항목이 없습니다. (엑셀 데이터가 없거나 이미 최신 상태)'
+    if (res.percentWarnings && res.percentWarnings.length > 0) {
+      syncResult.value += '\n⚠️ 처리 안된 항목:\n' + res.percentWarnings.join('\n')
+    }
+  } catch (e) {
+    syncResult.value = '❌ 오류: ' + (e.message || '동기화 중 오류 발생')
+  } finally {
+    syncLoading.value = false
   }
 }
 </script>

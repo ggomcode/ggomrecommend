@@ -5,6 +5,7 @@ import { encryptText, decryptText, hashText } from '../utils/cryptoUtils'
 import { fetchRoundSchedulesMap, computeRoundDisplayStatus, isRoundAnnouncedOrDone } from '../utils/roundSchedule'
 import { deleteApplicationStorageFiles } from '../utils/storageUtils'
 import { buildOverviewFromKcue, loadKcueArchiveApps } from '../utils/recommendationKcueAdapter'
+import { getEffectiveDisclosure } from './schoolClassesApi'
 import { cleanUnivName, lookupMasterData, lookupMasterQuota, lookupMasterRawQuota, lookupMasterGradCondition } from '../utils/recommendationMasterData'
 import { checkIsGraduate } from '../utils/ruralGraduationHelper'
 import { isArchive2027Year, getAdmissionYearNumber } from '../utils/academicYear'
@@ -4407,11 +4408,15 @@ export const resetAllStudentAndGradeData = async () => {
   return { success: true }
 }
 
-// ── 정보공시 재학생 수 config 관리 ──────────────────────────────
-// key: 'disclosure_student_count'
-// value: 학교 정보공시(4월 1일 기준) 재학생 수 (문자열로 저장)
+// ── 정보공시 재학생 수 (대학별 % 인원제한 환산 기준) ─────────────────
+// 1) 학교 설정 › 학년도별 표의 지금 학년도 3학년 줄: 정보공시 학생 수, 비었으면 3학년 학생 수
+// 2) 그 값이 없으면 예전 config 'disclosure_student_count'
 export const getDisclosureCount = async () => {
   if (!supabase) return null
+  try {
+    const eff = await getEffectiveDisclosure()
+    if (eff.count) return eff.count
+  } catch { /* 예전 값으로 */ }
   try {
     const { data } = await supabase
       .from('config')

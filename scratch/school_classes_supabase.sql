@@ -35,6 +35,12 @@ grant select on public.school_grade_stats to anon, authenticated;
 drop policy if exists school_grade_stats_read on public.school_grade_stats;
 create policy school_grade_stats_read on public.school_grade_stats for select to anon, authenticated using (true);
 
+-- 정보공시 학생 수 (3학년 줄만 씀. 비우면 3학년 학생 수를 정보공시 학생 수로 씀 → % 인원제한 환산 기준)
+alter table public.school_grade_stats add column if not exists disclosure_count integer;
+alter table public.school_grade_stats drop constraint if exists school_grade_stats_disclosure_chk;
+alter table public.school_grade_stats add constraint school_grade_stats_disclosure_chk
+  check (disclosure_count is null or (grade = 3 and disclosure_count between 0 and 5000));
+
 -- 처음 한 번: 대입 통계의 3학년 값을 옮겨 옴 (대입 2027 → 학사 2026)
 insert into public.school_grade_stats (school_year, grade, class_count, student_count, updated_at)
 select s.year::int - 1, 3, least(s.class_count, 30), s.student_count, s.updated_at
@@ -46,12 +52,14 @@ create or replace function public.school_grade_stats_list()
 returns jsonb language sql stable security definer set search_path = '' as $$
   select coalesce(jsonb_agg(jsonb_build_object(
            'school_year', s.school_year, 'grade', s.grade,
-           'class_count', s.class_count, 'student_count', s.student_count, 'updated_at', s.updated_at)
+           'class_count', s.class_count, 'student_count', s.student_count,
+           'disclosure_count', s.disclosure_count, 'updated_at', s.updated_at)
          order by s.school_year, s.grade), '[]'::jsonb)
   from public.school_grade_stats s;
 $$;
 
--- p_rows = [{ "grade": 1, "class_count": 10, "student_count": 280 }, ...]  (학급 수·학생 수 모두 비우면 그 학년 줄 지움)
+-- p_rows = [{ "grade": 3, "class_count": 11, "student_count": 334, "disclosure_count": 330 }, ...]
+--   (학급 수·학생 수·정보공시 학생 수 모두 비우면 그 학년 줄 지움. disclosure_count 는 3학년만)
 create or replace function public.school_grade_stats_save(p_school_year integer, p_rows jsonb)
 returns jsonb language plpgsql security definer set search_path = '' as $$
 declare
@@ -60,6 +68,7 @@ declare
   g     integer;
   cc    integer;
   sc    integer;
+  dc    integer;
   v_kcue_year text;
 begin
   if p_school_year is null or p_school_year not between 2000 and 2099 then
@@ -75,27 +84,36 @@ begin
     if coalesce(r ->> 'class_count', '') !~ '^[0-9]{0,3}$' or coalesce(r ->> 'student_count', '') !~ '^[0-9]{0,4}$' then
       raise exception '학급 수·학생 수는 숫자로 입력하세요';
     end if;
+    if coalesce(r ->> 'disclosure_count', '') !~ '^[0-9]{0,4}$' then raise exception '정보공시 학생 수는 숫자로 입력하세요'; end if;
     g  := (r ->> 'grade')::int;
     cc := nullif(r ->> 'class_count', '')::int;
     sc := nullif(r ->> 'student_count', '')::int;
+    dc := case when g = 3 then nullif(r ->> 'disclosure_count', '')::int end;
     if cc is not null and cc not between 0 and 30 then raise exception '학급 수는 0~30 사이로 입력하세요'; end if;
     if sc is not null and sc not between 0 and 5000 then raise exception '학생 수는 0~5000 사이로 입력하세요'; end if;
+    if dc is not null and dc not between 0 and 5000 then raise exception '정보공시 학생 수는 0~5000 사이로 입력하세요'; end if;
 
-    if cc is null and sc is null then
+    if cc is null and sc is null and dc is null then
       delete from public.school_grade_stats where school_year = p_school_year and grade = g;
       if g = 3 then delete from kcue_private.school_year_stats where year = v_kcue_year; end if;
     else
-      insert into public.school_grade_stats (school_year, grade, class_count, student_count, updated_at, updated_by)
-      values (p_school_year, g, cc, sc, now(), v_uid)
+      -- 대입 통계(3학년) 먼저: 그쪽 트리거가 이 표를 고치므로, 이 표는 맨 뒤에 최종 값으로 저장
+      if g = 3 then
+        if cc is null and sc is null then
+          delete from kcue_private.school_year_stats where year = v_kcue_year;
+        else
+          insert into kcue_private.school_year_stats (year, class_count, student_count, updated_at, updated_by)
+          values (v_kcue_year, cc, sc, now(), v_uid)
+          on conflict (year) do update set class_count = excluded.class_count, student_count = excluded.student_count,
+                                           updated_at = now(), updated_by = v_uid;
+        end if;
+      end if;
+      insert into public.school_grade_stats (school_year, grade, class_count, student_count, disclosure_count, updated_at, updated_by)
+      values (p_school_year, g, cc, sc, dc, now(), v_uid)
       on conflict (school_year, grade) do update
         set class_count = excluded.class_count, student_count = excluded.student_count,
+            disclosure_count = excluded.disclosure_count,
             updated_at = now(), updated_by = v_uid;
-      if g = 3 then
-        insert into kcue_private.school_year_stats (year, class_count, student_count, updated_at, updated_by)
-        values (v_kcue_year, cc, sc, now(), v_uid)
-        on conflict (year) do update set class_count = excluded.class_count, student_count = excluded.student_count,
-                                         updated_at = now(), updated_by = v_uid;
-      end if;
     end if;
   end loop;
 
