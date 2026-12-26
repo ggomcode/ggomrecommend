@@ -944,7 +944,7 @@ function formatQuotaDisplay(unitCap, rawQuotaLimit, round = null, remainingAfter
   if (baseStr === '무제한' || unitCap == null) return '무제한'
 
   // 2차 이상일 때 총 제한 정원과 이전 차수 후 잔여 정원을 함께 표시
-  if (round && round >= 2 && remainingAfterPrev !== null) {
+  if (round && round > roundBaseR.value + 1 && remainingAfterPrev !== null) {
     return `총 ${baseStr} (잔여 ${remainingAfterPrev}명)`
   }
 
@@ -968,7 +968,7 @@ const flatStats = computed(() => {
 
       // 이전 차수(1차 등)에서 선발된 인원 계산
       let prevUsedCount = 0
-      if (curRound != null && curRound >= 2) {
+      if (curRound != null && curRound > roundBaseR.value + 1) {
         prevUsedCount = allTrackRecs.filter(ap => {
           const r = ap.recommended_round ?? ap.round ?? 1
           return r < curRound
@@ -1080,11 +1080,11 @@ const flatStats = computed(() => {
       }
 
       // 추천 제한 인원이 있는 경우, 추천 선발 인원(usedCount)이 제한 인원을 초과했는지 여부
-      const effectiveQuota = curRound && curRound >= 2 ? (remainingAfterPrev ?? 0) : (t.unit_cap ?? 0)
+      const effectiveQuota = curRound && curRound > roundBaseR.value + 1 ? (remainingAfterPrev ?? 0) : (t.unit_cap ?? 0)
       const isOverQuota = hasQuota && effectiveQuota > 0 && usedCount > effectiveQuota
 
-      // 졸업년도 조건 매핑 (1순위: 대학_전형 정확 매칭, 2순위: 대학명 fallback)
-            const uNorm = normKey(u.univ_name)
+      // 졸업년도 조건 (1순위: 대학·전형별 값, 2순위: 같은 대학 요강, 수시면 내장 기준표)
+      const uNorm = normKey(u.univ_name)
       const tNorm = normKey(t.track_name)
       const uClean = normKey(cleanUnivName(u.univ_name))
       const gradCond = t.grad_condition ||
@@ -1092,8 +1092,8 @@ const flatStats = computed(() => {
                        gradConditionMap.value[uNorm] ||
                        gradConditionMap.value[`${uClean}__${tNorm}`] ||
                        gradConditionMap.value[uClean] ||
-                       lookupMasterGradCondition(u.univ_name, t.track_name) ||
-                       '졸업생 가능'
+                       (roundBaseR.value === 0 ? lookupMasterGradCondition(u.univ_name, t.track_name) : '') ||
+                       '제한없음'
 
       const quotaDisplay = t.cap_text || formatQuotaDisplay(t.unit_cap, t.raw_quota_limit, curRound, remainingAfterPrev)
       const trackType = String(t.track_type || '').trim()

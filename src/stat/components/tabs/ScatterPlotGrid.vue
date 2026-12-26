@@ -238,7 +238,7 @@ const zoomOverflowLabel = computed(() => axisConfig.value.overflowLabel)
 
 // Always pad universities to exactly 20 rows to keep identical page proportions
 const paddedUniversities = computed(() => {
-  const list = [...props.universities]
+  const list = [...given.universities]
   while (list.length < 20) {
     list.push(null)
   }

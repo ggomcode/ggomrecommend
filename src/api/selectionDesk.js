@@ -1,8 +1,9 @@
 import { supabase } from '../utils/supabaseClient'
+import { showScore as formatScore } from '../utils/scoreFormat.js'
 import * as XLSX from 'xlsx'
 import { formatPhoneLast4, hashPhone, cleanFullPhone } from '../utils/phoneUtils'
 import { encryptText, decryptText, hashText } from '../utils/cryptoUtils'
-import { getTermRoundRange, filterByTerm, getPrincipalTerm, roundLabel, roundLabel as rLabelOf, saveTermTotalRounds, termOf, normTerm } from '../utils/principalTerm'
+import { getTermRoundRange, filterByTerm, getPrincipalTerm, roundLabel, roundLabel as rLabelOf, roundNo, saveTermTotalRounds, termOf, normTerm } from '../utils/principalTerm'
 import { fetchRoundSchedulesMap, computeRoundDisplayStatus, isRoundAnnouncedOrDone } from '../utils/roundSchedule'
 import { deleteApplicationStorageFiles } from '../utils/storageUtils'
 import { buildOverviewFromKcue, loadKcueArchiveApps } from '../utils/recommendationKcueAdapter'
@@ -72,7 +73,7 @@ export const fetchDeskSummary = async (targetRoundId = null) => {
   if (!supabase) return null
 
   // 총 선발 회수 — 지금 운영 구분(수시/정시)의 차수 범위 (수시 1~N, 정시 101~100+N)
-  const { lo: roundLo, hi: limit } = await getTermRoundRange()
+  const { term, lo: roundLo, hi: limit } = await getTermRoundRange()
 
   const version = '0.9.99'
   const host_url = typeof window !== 'undefined' ? window.location.host : 'localhost'
@@ -272,10 +273,11 @@ export const fetchDeskSummary = async (targetRoundId = null) => {
   // 이전 차수에서 추천 확정되어 아직 포기되지 않은(유효한) 추천 인원 집계
   const priorConfirmedByTrack = new Map()
 
-  if (!isCumulative && round && round.id > 1) {
+  if (!isCumulative && round && round.id > roundLo) {
     const { data: priorApps } = await supabase
       .from('applications')
       .select('univ_id')
+      .gte('round', roundLo)
       .lt('round', round.id)
       .eq('is_recommended', true)
       .eq('is_abandoned', false)
@@ -325,8 +327,8 @@ export const fetchDeskSummary = async (targetRoundId = null) => {
   })
 
   // 2027 대입 확정 원장 폴백: DB에 지원서가 0건이면 KCUE 아카이브로 개요 통계 보강
-  //  (2027 대입 학년도(2027.02.28까지)에만. 3월 1일 이후 새 학년도에는 DB 그대로)
-  if (applicantStudentsCount === 0 && confirmedCasesCount === 0 && isArchive2027Year()) {
+  //  (2027 대입 학년도(2027.02.28까지)의 수시에만. 원장은 수시 자료라 정시에는 쓰지 않음)
+  if (applicantStudentsCount === 0 && confirmedCasesCount === 0 && term === '수시' && isArchive2027Year()) {
     try {
       await loadKcueArchiveApps()
       const kcueOverview = buildOverviewFromKcue(teachers)
@@ -2347,16 +2349,20 @@ export const fetchSeatUsage = async (term) => {
   const regRecMap = new Map()      // key: norm(univ)__norm(track)
   const regRecByUniv = new Map()   // key: norm(univ) (% 타입인 것만)
   const regGradCondMap = new Map() // key: norm(univ)__norm(track) 또는 norm(univ)
+  const regRowKeys = new Set()     // 요강에 줄이 있는 대학__전형 (그 줄의 빈칸은 '제한 없음')
+  const useMaster = quotaTerm === '수시' // 내장 기준표는 수시 자료
   // 대학명/전형명 정규화: 앞뒤 공백 제거, 내부 공백 제거, 소문자 변환
   const normKey = s => (s || '').trim().toLowerCase().replace(/\s+/g, '')
   for (const r of (regRecs || [])) {
     const uName = (r.univ_name || '').trim()
     const tName = (r.track_name || '').trim()
     const k = `${normKey(uName)}__${normKey(tName)}`
+    regRowKeys.add(k)
     if (!regRecMap.has(k)) regRecMap.set(k, r.quota_limit)
     if (r.grad_condition && !regGradCondMap.has(k)) regGradCondMap.set(k, r.grad_condition)
     const uClean = cleanUnivName(uName)
     const kClean = `${normKey(uClean)}__${normKey(tName)}`
+    regRowKeys.add(kClean)
     if (!regRecMap.has(kClean)) regRecMap.set(kClean, r.quota_limit)
     if (r.grad_condition && !regGradCondMap.has(kClean)) regGradCondMap.set(kClean, r.grad_condition)
     if (r.grad_condition && !regGradCondMap.has(normKey(uName))) regGradCondMap.set(normKey(uName), r.grad_condition)
@@ -2451,7 +2457,8 @@ export const fetchSeatUsage = async (term) => {
     const cleanKey = cleanUnivName(key)
     const regKey = `${normKey(key)}__${normKey(u.track_name || key)}`
     const regKeyClean = `${normKey(cleanKey)}__${normKey(u.track_name || key)}`
-    const rawQuotaLimit = u.raw_quota_limit ?? regRecMap.get(regKey) ?? regRecMap.get(regKeyClean) ?? regRecByUniv.get(normKey(key)) ?? regRecByUniv.get(normKey(cleanKey)) ?? lookupMasterRawQuota(key, u.track_name) ?? null
+    const hasRegRow = regRowKeys.has(regKey) || regRowKeys.has(regKeyClean)
+    const rawQuotaLimit = u.raw_quota_limit ?? regRecMap.get(regKey) ?? regRecMap.get(regKeyClean) ?? regRecByUniv.get(normKey(key)) ?? regRecByUniv.get(normKey(cleanKey)) ?? (useMaster ? lookupMasterRawQuota(key, u.track_name) : null) ?? null
 
     // unit_cap: DB 저장값(INTEGER)이 0이고 raw에 %가 있으면 다시 환산
     let unitCap = u.has_quota ? resolveUnitQuota(u.quota_limit) : null
@@ -2461,7 +2468,7 @@ export const fetchSeatUsage = async (term) => {
         unitCap = Math.ceil(disclosureCount * pct / 100)
       }
     }
-    if (unitCap === null || unitCap === 0) {
+    if ((unitCap === null || unitCap === 0) && useMaster) {
       const mQuota = lookupMasterQuota(key, u.track_name)
       if (mQuota != null) unitCap = mQuota
     }
@@ -2473,7 +2480,10 @@ export const fetchSeatUsage = async (term) => {
       group.college_cap = meta.college_cap
     }
 
-    const gradConditionVal = regGradCondMap.get(regKey) ?? regGradCondMap.get(regKeyClean) ?? regGradCondMap.get(normKey(key)) ?? regGradCondMap.get(normKey(cleanKey)) ?? lookupMasterGradCondition(key, u.track_name) ?? '제한없음';
+    // 졸업년도 조건: 요강에 그 전형 줄이 있으면 그 값 (비었으면 제한없음), 없을 때만 같은 대학 요강 → (수시) 내장 기준표
+    const gradConditionVal = hasRegRow
+      ? (regGradCondMap.get(regKey) ?? regGradCondMap.get(regKeyClean) ?? '제한없음')
+      : (regGradCondMap.get(normKey(key)) ?? regGradCondMap.get(normKey(cleanKey)) ?? (useMaster ? lookupMasterGradCondition(key, u.track_name) : null) ?? '제한없음');
     group.tracks.push({
       id: u.id,
       track_id: u.id,
@@ -2576,8 +2586,8 @@ export const buildSeatWorkbook = async (param = null) => {
     const r = ap.recommended_round ?? ap.round ?? 1
     const isGrad = checkIsGraduate(stMap[ap.student_id] || ap)
 
-    if (selectedRound != null && selectedRound >= 2) {
-      if (r < selectedRound) {
+    if (selectedRound != null && roundNo(selectedRound) >= 2) {
+      if (r < selectedRound && r > selectedRound - roundNo(selectedRound)) {
         priorUsedMap[tId] = (priorUsedMap[tId] || 0) + 1
       }
     }
@@ -2620,7 +2630,7 @@ export const buildSeatWorkbook = async (param = null) => {
       baseStr = unitCap != null ? `${unitCap}명` : '무제한'
     }
 
-    if (selectedRound && selectedRound >= 2 && remainingAfterPrev !== null && unitCap != null) {
+    if (selectedRound && roundNo(selectedRound) >= 2 && remainingAfterPrev !== null && unitCap != null) {
       return `총 ${baseStr} (잔여 ${remainingAfterPrev}명)`
     }
     return baseStr
@@ -2641,7 +2651,7 @@ export const buildSeatWorkbook = async (param = null) => {
     const univRemainingAfterPrior = u.college_cap !== null ? Math.max(0, u.college_cap - priorUnivUsed) : null
     const collegeSeatsLeft = u.college_cap !== null ? Math.max(0, (univRemainingAfterPrior ?? u.college_cap) - collegeTaken) + '명' : '무제한'
 
-    const univQuotaDisplay = (selectedRound && selectedRound >= 2 && u.college_cap !== null)
+    const univQuotaDisplay = (selectedRound && roundNo(selectedRound) >= 2 && u.college_cap !== null)
       ? `총 ${u.college_cap}명 (잔여 ${univRemainingAfterPrior}명)`
       : (u.college_cap !== null ? u.college_cap + '명' : '무제한')
 

@@ -2605,7 +2605,7 @@ export function printSummaryRoster(records, options = {}) {
 /**
  * 수능 선택과목 통계 및 학생별 응시/선택과목 명단 대장 인쇄 (전체/재학생 인쇄 시 학급별 페이지 자동 분할)
  */
-export function printElectiveStatsReport({ filterClass = 'all', filterLabel = '전체', stats, studentRecords = [], schoolName: schoolNameArg = '', batchTime = null }) {
+export function printElectiveStatsReport({ filterClass = 'all', filterLabel = '전체', stats, studentRecords = [], schoolName: schoolNameArg = '', batchTime = null, maskName = null }) {
   // 학교 이름은 이 학교 환경설정(config.school_name)에서 (인자로 주면 그 값)
   const schoolName = schoolNameArg || schoolNameRef.value || '우리학교'
   const title = `[대학수학능력시험] 수능 선택과목 통계 및 응시명단 (${filterLabel})`
@@ -2864,7 +2864,7 @@ export function printElectiveStatsReport({ filterClass = 'all', filterLabel = '�
             <td style="padding: 3px 4px; text-align: center; color: #94a3b8;">${idx + 1}</td>
             <td style="padding: 3px 4px; text-align: center; font-weight: 600; color: #64748b;">${classCol}</td>
             <td style="padding: 3px 4px; text-align: center; color: #64748b;">${noCol}</td>
-            <td style="padding: 3px 6px; text-align: center; font-weight: 800; color: #64748b;">${options.maskName ? options.maskName(r.name) : r.name}</td>
+            <td style="padding: 3px 6px; text-align: center; font-weight: 800; color: #64748b;">${maskName ? maskName(r.name) : r.name}</td>
             <td colspan="7" style="padding: 3px 6px; text-align: center; font-weight: 700; color: #94a3b8; letter-spacing: 1px;">수능 원서 미접수</td>
           </tr>
         `
@@ -2876,7 +2876,7 @@ export function printElectiveStatsReport({ filterClass = 'all', filterLabel = '�
           <td style="padding: 3px 4px; text-align: center; color: #64748b;">${idx + 1}</td>
           <td style="padding: 3px 4px; text-align: center; font-weight: 600;">${classCol}</td>
           <td style="padding: 3px 4px; text-align: center;">${noCol}</td>
-          <td style="padding: 3px 6px; text-align: center; font-weight: 800; color: #0f172a;">${options.maskName ? options.maskName(r.name) : r.name}</td>
+          <td style="padding: 3px 6px; text-align: center; font-weight: 800; color: #0f172a;">${maskName ? maskName(r.name) : r.name}</td>
           <td style="padding: 3px 6px; text-align: center; font-weight: 600; color: ${subs.korean !== 'X' ? '#4338ca' : '#cbd5e1'};">${subs.korean}</td>
           <td style="padding: 3px 6px; text-align: center; font-weight: 600; color: ${subs.math !== 'X' ? '#2563eb' : '#cbd5e1'};">${subs.math}</td>
           <td style="padding: 3px 4px; text-align: center; font-weight: 800; color: ${subs.english === 'O' ? '#16a34a' : '#cbd5e1'};">${subs.english === 'O' ? '○' : '✕'}</td>

@@ -102,7 +102,7 @@ const EDIT_FIELDS = [
 ]
 
 const panel = ref(null)
-const form = ref({ ...props.initial })
+const form = ref({ ...given.initial })
 const editing = ref(given.isNew)
 const busy = ref(false)
 

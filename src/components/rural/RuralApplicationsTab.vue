@@ -13,6 +13,19 @@
       </div>
 
       <div class="items-center gap-2 flex">
+        <!-- 수시 / 정시 보기: 표·합계·인쇄 모두 이 구분을 따른다 -->
+        <div class="flex rounded-lg border border-slate-200 bg-white p-0.5" role="radiogroup" aria-label="모집 시기 구분">
+          <button
+            v-for="t in TERM_VIEWS"
+            :key="t.v"
+            type="button"
+            role="radio"
+            :aria-checked="termView === t.v"
+            class="cursor-pointer rounded-md border-none px-3 py-1.5 text-sm font-bold whitespace-nowrap"
+            :class="termView === t.v ? (t.v === '정시' ? 'bg-emerald-600 text-white' : t.v === '수시' ? 'bg-blue-600 text-white' : 'bg-slate-700 text-white') : 'bg-transparent text-slate-600 hover:bg-slate-100'"
+            @click="termView = t.v"
+          >{{ t.label }}</button>
+        </div>
         <!-- 전문대학 추천과 동일한 패턴의 학생 대리 등록 버튼 -->
         <button
           @click="openCreateModal"
@@ -202,8 +215,8 @@
               <td class="py-3 px-3.5 font-mono text-slate-600 whitespace-nowrap">{{ app.student_code || '-' }}</td>
               <td
                 class="py-3 px-3.5 font-bold text-slate-900 whitespace-nowrap cursor-pointer hover:text-emerald-600 hover:underline"
-                @click="openStudentSelectPrintModal(app.student_id)"
-                title="클릭 시 이 학생의 농어촌 전형 추천 확인서 인쇄"
+                @click="openStudentDetail(app.student_id)"
+                title="이 학생의 지원 상황 보기 (수정·삭제)"
               >
                 {{ app.student_name }}
               </td>
@@ -601,6 +614,70 @@
             </button>
           </div>
         </form>
+      </div>
+    </div>
+
+    <!-- 학생 지원 상황 (이름 클릭): 지망별 수정·삭제 -->
+    <div v-if="detailStudent" class="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-50 p-4" @click.self="closeStudentDetail">
+      <div class="bg-white rounded-2xl max-w-2xl w-full p-6 shadow-2xl space-y-4 border border-slate-200">
+        <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+          <h3 class="text-base font-bold text-slate-900 flex items-center gap-2 m-0">
+            <Users class="w-5 h-5 text-emerald-600" />
+            {{ detailStudent.name }}
+            <span class="text-xs font-mono text-slate-500 font-normal">({{ detailStudent.code || '-' }})</span>
+            <span class="text-xs px-2 py-0.5 rounded font-bold" :class="detailStudent.isGrad ? 'bg-amber-100 text-amber-800' : 'bg-blue-100 text-blue-800'">
+              {{ detailStudent.isGrad ? '졸업생' : (detailStudent.classNo ? `3학년 ${detailStudent.classNo}반` : '3학년') }}
+            </span>
+            <span class="text-xs font-semibold text-slate-500">· {{ termViewLabel }} {{ detailStudent.apps.length }}건</span>
+          </h3>
+          <button @click="closeStudentDetail" class="text-slate-400 hover:text-slate-600 font-bold text-lg bg-transparent border-none cursor-pointer">✕</button>
+        </div>
+
+        <p v-if="detailStudent.apps.length === 0" class="py-8 text-center text-sm text-slate-400 m-0">{{ termViewLabel }} 신청 지망이 없습니다.</p>
+        <div v-else class="max-h-96 overflow-y-auto space-y-1.5 pr-1">
+          <div
+            v-for="app in detailStudent.apps"
+            :key="app.id"
+            class="flex items-center gap-3 rounded-lg border border-slate-200 bg-white p-2.5 text-xs"
+          >
+            <span class="font-extrabold text-slate-700 whitespace-nowrap">{{ app.choice_number }}지망</span>
+            <span class="font-bold whitespace-nowrap" :class="app.term_type === '정시' ? 'text-emerald-600' : 'text-blue-600'">{{ app.term_type || '수시' }}</span>
+            <div class="min-w-0 flex-1">
+              <p class="m-0 font-bold text-slate-900 truncate">{{ app.univ_name }} <span class="text-indigo-700">{{ app.department }}</span></p>
+              <p class="m-0 text-11 text-slate-500 truncate">
+                {{ [app.track_type, app.track_name].filter(Boolean).join(' · ') || '-' }}
+                <span v-if="app.is_custom_entry || (app.remarks && app.remarks.includes('[미등록'))" class="ml-1 font-bold text-amber-700">⚠️ 직접입력</span>
+              </p>
+            </div>
+            <button
+              type="button"
+              @click="editFromDetail(app)"
+              class="px-2.5 py-1 text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 rounded border border-slate-300 cursor-pointer whitespace-nowrap"
+            >수정</button>
+            <button
+              type="button"
+              @click="deleteFromDetail(app)"
+              class="px-2.5 py-1 text-xs font-semibold bg-rose-50 hover:bg-rose-100 text-rose-600 rounded border border-rose-200 cursor-pointer whitespace-nowrap"
+            >삭제</button>
+          </div>
+        </div>
+
+        <div class="flex items-center justify-end gap-2 pt-3 border-t border-slate-200">
+          <button
+            type="button"
+            @click="closeStudentDetail"
+            class="px-4 py-2 text-xs font-semibold bg-slate-100 text-slate-600 rounded-lg hover:bg-slate-200 cursor-pointer border-none"
+          >닫기</button>
+          <button
+            type="button"
+            @click="printFromDetail"
+            :disabled="detailStudent.apps.length === 0"
+            class="px-4 py-2 text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg shadow-xs cursor-pointer border-none disabled:opacity-40 flex items-center gap-1.5"
+          >
+            <Printer class="w-3.5 h-3.5" />
+            추천 확인서 인쇄
+          </button>
+        </div>
       </div>
     </div>
 
@@ -1372,7 +1449,7 @@ async function openCreateModal() {
   adminForm.grad_year = null;
 
   adminForm.choice_number = 1;
-  adminForm.term_type = '수시';
+  adminForm.term_type = termView.value === '정시' ? '정시' : '수시';
   adminForm.univ_name = '';
   adminForm.department = '';
   adminForm.track_type = '';
@@ -1669,24 +1746,31 @@ const enrichedApplications = computed(() => {
   });
 });
 
+// ── 수시 / 정시 보기 (표·합계·학생 창·인쇄가 모두 이 구분을 따름) ──
+const TERM_VIEWS = [{ v: 'all', label: '수시+정시' }, { v: '수시', label: '수시' }, { v: '정시', label: '정시' }];
+const termView = ref('all');
+const termViewLabel = computed(() => (termView.value === 'all' ? '수시+정시' : termView.value));
+const inTermView = (a) => termView.value === 'all' || (a.term_type || '수시') === termView.value;
+const termApps = computed(() => rawApps.value.filter(inTermView));
+
 const totalAppliedStudents = computed(() => {
-  const set = new Set(rawApps.value.map(a => a.student_id));
+  const set = new Set(termApps.value.map(a => a.student_id));
   return set.size;
 });
 
-const totalApplicationsCount = computed(() => rawApps.value.length);
+const totalApplicationsCount = computed(() => termApps.value.length);
 
 const warningStudentsCount = computed(() => {
-  const set = new Set(enrichedApplications.value.filter(a => a.is_warning).map(a => a.student_id));
+  const set = new Set(enrichedApplications.value.filter(a => a.is_warning && inTermView(a)).map(a => a.student_id));
   return set.size;
 });
 
 const customApplicationsCount = computed(() => {
-  return rawApps.value.filter(a => a.is_custom_entry || (a.remarks && a.remarks.includes('[미등록'))).length;
+  return termApps.value.filter(a => a.is_custom_entry || (a.remarks && a.remarks.includes('[미등록'))).length;
 });
 
 const customStudentsCount = computed(() => {
-  const customApps = rawApps.value.filter(a => a.is_custom_entry || (a.remarks && a.remarks.includes('[미등록')));
+  const customApps = termApps.value.filter(a => a.is_custom_entry || (a.remarks && a.remarks.includes('[미등록')));
   return new Set(customApps.map(a => a.student_id)).size;
 });
 
@@ -1722,6 +1806,7 @@ function sortRuralApplications(a, b) {
 
 const filteredApplications = computed(() => {
   const filtered = enrichedApplications.value.filter(app => {
+    if (!inTermView(app)) return false;
     const isGrad = isGraduatedStudent(app);
     if (filterClass.value !== 'all') {
       if (filterClass.value === 'grad' && !isGrad) return false;
@@ -1746,6 +1831,46 @@ const filteredApplications = computed(() => {
   return [...filtered].sort(sortRuralApplications);
 });
 
+// ── 학생 지원 상황 창 (이름 클릭): 지망별 수정·삭제 ─────────
+const detailStudentId = ref(null);
+const TERM_ORDER = { 수시: 0, 정시: 1 };
+const detailStudent = computed(() => {
+  const id = detailStudentId.value;
+  if (!id) return null;
+  const mine = enrichedApplications.value.filter(a => a.student_id === id);
+  const apps = mine.filter(inTermView).sort((a, b) =>
+    (TERM_ORDER[a.term_type || '수시'] - TERM_ORDER[b.term_type || '수시']) ||
+    ((Number(a.choice_number) || 0) - (Number(b.choice_number) || 0)));
+  const first = mine[0] || {};
+  return {
+    name: first.student_name || '학생',
+    code: first.student_code || '',
+    classNo: first.student_class,
+    isGrad: Boolean(first.is_graduated),
+    apps
+  };
+});
+
+function openStudentDetail(studentId) {
+  detailStudentId.value = studentId || null;
+}
+function closeStudentDetail() {
+  detailStudentId.value = null;
+}
+function editFromDetail(app) {
+  detailStudentId.value = null;
+  openEditModal(app);
+}
+async function deleteFromDetail(app) {
+  await deleteApplication(app);
+  if (!enrichedApplications.value.some(a => a.student_id === detailStudentId.value)) detailStudentId.value = null;
+}
+function printFromDetail() {
+  const id = detailStudentId.value;
+  detailStudentId.value = null;
+  openStudentSelectPrintModal(id);
+}
+
 // ── 🖨️ 추천 대장 인쇄 로직 ──────────────────────────────
 const showPrintModal = ref(false);
 const printFilterCategory = ref('all');
@@ -1753,7 +1878,7 @@ const printFilterClass = ref('all');
 const printFilterStatus = ref('all');
 
 function openPrintModal() {
-  printFilterCategory.value = 'all';
+  printFilterCategory.value = termView.value;
   printFilterClass.value = filterClass.value || 'all';
   printFilterStatus.value = 'all';
   showPrintModal.value = true;
@@ -1855,10 +1980,10 @@ const uniqueAppliedStudents = computed(() => {
     if (s.user_id) studentMap.set(s.user_id, s);
   });
 
-  const ids = Array.from(new Set(rawApps.value.map(a => a.student_id)));
+  const ids = Array.from(new Set(termApps.value.map(a => a.student_id)));
   return ids.map(id => {
     const st = studentMap.get(id);
-    const apps = rawApps.value.filter(a => a.student_id === id);
+    const apps = termApps.value.filter(a => a.student_id === id);
     const rawCode = String(st?.student_code || apps[0]?.student_code || '').trim();
     const isGrad = st?.is_enrolled === false || Boolean(st?.grad_year) || rawCode.length > 5;
     const classNo = st?.class_no || apps[0]?.student_class;
@@ -1898,7 +2023,7 @@ const selectedStudentPreview = computed(() => {
   if (!selectedPrintStudentId.value) return null;
   const st = uniqueAppliedStudents.value.find(s => s.id === selectedPrintStudentId.value);
   if (!st) return null;
-  const apps = rawApps.value
+  const apps = termApps.value
     .filter(a => a.student_id === selectedPrintStudentId.value)
     .sort((a, b) => (Number(a.choice_number) || 0) - (Number(b.choice_number) || 0));
   return {
@@ -1938,14 +2063,14 @@ async function printIndividualConfirmation(appOrStudentId, customOptions = null)
   const classNo = st?.class_no ?? (typeof appOrStudentId === 'object' ? appOrStudentId.student_class : '');
   const seqNo = st?.seq_no ?? st?.student_no ?? '';
 
-  const studentApps = rawApps.value
+  const studentApps = termApps.value
     .filter(a => a.student_id === targetStudentId)
     .sort((a, b) => (Number(a.choice_number) || 0) - (Number(b.choice_number) || 0));
 
   if (studentApps.length === 0) {
     await popup.tell({
       title: '신청 내역 없음',
-      message: `${studentName} 학생의 등록된 농어촌 전형 신청 지망 내역이 없습니다.`
+      message: `${studentName} 학생의 등록된 ${termViewLabel.value} 농어촌 전형 신청 지망 내역이 없습니다.`
     });
     return;
   }
