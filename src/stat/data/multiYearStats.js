@@ -1,0 +1,474 @@
+/**
+ * 최근 5개년 (2023 ~ 2027학년도) 대교협 수시 지원 및 입결 비교 분석 데이터 틀
+ * 학교마다 다르므로 숫자 기본값은 두지 않음. 자료가 없는 연도는 null 로 보관하며, UI에서 '-'로 정직하게 표시합니다.
+ */
+
+import { isMedicalDept } from '../utils/medicalDept.js'
+import { isResultEntered } from '../utils/passRate.js'
+import { judgeMinScore, judgeMinScoreForExam } from '../utils/minScoreCheck.js'
+
+// 수능 최저 충족 판정 (합불 입력과 무관 — 지원 행의 수능 성적 vs 최저학력기준)
+//  합불 입력·반별 결과·6장 카드와 같은 판정 (utils/minScoreCheck.js): 모집단위 반영, 시스템이 확신 못 하는 기준은 판정 불가로 뺌
+//  지원 행에 수능 성적이 없으면 그 학생의 모의결과·가채점 성적으로 판정 (수능이 끝난 해는 모의고사로 판정하지 않음)
+//  → 'met' 충족 / 'notMet' 미충족 / 'unknown' 판정 불가(성적 없음·기준 해석 불가·직접 확인 필요)
+function judgeCsatMinRow(r, minText, examsLookup, year) {
+  const rec = {
+    examName: '수능',
+    korGrade: r.csatKorGrade, mathGrade: r.csatMathGrade, mathSubject: r.csatMathSubject,
+    engGrade: r.csatEngGrade, inq1Grade: r.csatInq1Grade, inq2Grade: r.csatInq2Grade, histGrade: r.csatHistGrade
+  }
+  const hasCsat = [rec.korGrade, rec.mathGrade, rec.engGrade, rec.inq1Grade, rec.inq2Grade].some(v => v != null && v !== '')
+  let j = null
+  try { j = hasCsat ? judgeMinScoreForExam(minText, r.field, rec, r.dept || '') : null } catch (e) { j = null }
+  if ((!j || j.state === 'unknown') && examsLookup) {
+    const recs = examsLookup(r)
+    if (recs && recs.length) {
+      try { j = judgeMinScore(minText, r.field, recs, r.dept || '', { year }) } catch (e) { /* 앞 판정 유지 */ }
+    }
+  }
+  return j?.state === 'met' || j?.state === 'notMet' ? j.state : 'unknown'
+}
+
+export const MULTI_YEAR_STATS = {
+  // 연도 목록 (오름차순)
+  years: ['2023', '2024', '2025', '2026', '2027'],
+
+  // 연도별 요약 (학교마다 다르므로 기본값 없음: 자료를 올리면 원자료·저장값으로 채워짐, 없으면 '-')
+  byYear: {
+    '2023': {
+      year: 2023,
+      academicYear: '2023대입',
+      hasData: false,
+      totalStudents: null,
+      applicantStudents: null,
+      applicantRate: null,
+      totalApplications: null,
+      avgAppsPerStudent: null,
+      avgGrade: null,
+      bestGrade: null,
+      worstGrade: null,
+      metroRate: null,
+      nonMetroRate: null,
+      topTierApps: null,
+      topTierStudents: null,
+      medicalApps: null,
+      recommendationApps: null,
+      ruralApps: null,
+      essayApps: null,
+      essayPassApps: null,
+      essayPassRate: null,
+      csatMinApps: null,
+      csatMinPassApps: null,
+      csatMinPassRate: null,
+      finalPassRate: null,
+      registerRate: null,
+      gradeDistribution: null,
+      admissionTypes: null
+    },
+    '2024': {
+      year: 2024,
+      academicYear: '2024대입',
+      hasData: false,
+      totalStudents: null,
+      applicantStudents: null,
+      applicantRate: null,
+      totalApplications: null,
+      avgAppsPerStudent: null,
+      avgGrade: null,
+      bestGrade: null,
+      worstGrade: null,
+      metroRate: null,
+      nonMetroRate: null,
+      topTierApps: null,
+      topTierStudents: null,
+      medicalApps: null,
+      recommendationApps: null,
+      ruralApps: null,
+      essayApps: null,
+      essayPassApps: null,
+      essayPassRate: null,
+      csatMinApps: null,
+      csatMinPassApps: null,
+      csatMinPassRate: null,
+      finalPassRate: null,
+      registerRate: null,
+      gradeDistribution: null,
+      admissionTypes: null
+    },
+    '2025': {
+      year: 2025,
+      academicYear: '2025대입',
+      hasData: false,
+      totalStudents: null,
+      applicantStudents: null,
+      applicantRate: null,
+      totalApplications: null,
+      avgAppsPerStudent: null,
+      avgGrade: null,
+      bestGrade: null,
+      worstGrade: null,
+      metroRate: null,
+      nonMetroRate: null,
+      topTierApps: null,
+      topTierStudents: null,
+      medicalApps: null,
+      recommendationApps: null,
+      ruralApps: null,
+      essayApps: null,
+      essayPassApps: null,
+      essayPassRate: null,
+      csatMinApps: null,
+      csatMinPassApps: null,
+      csatMinPassRate: null,
+      finalPassRate: null,
+      registerRate: null,
+      gradeDistribution: null,
+      admissionTypes: null
+    },
+    '2026': {
+      year: 2026,
+      academicYear: '2026대입',
+      hasData: false,
+      totalStudents: null,
+      applicantStudents: null,
+      applicantRate: null,
+      totalApplications: null,
+      avgAppsPerStudent: null,
+      avgGrade: null,
+      bestGrade: null,
+      worstGrade: null,
+      metroRate: null,
+      nonMetroRate: null,
+      topTierApps: null,
+      topTierStudents: null,
+      medicalApps: null,
+      recommendationApps: null,
+      ruralApps: null,
+      essayApps: null,
+      essayPassApps: null,
+      essayPassRate: null,
+      csatMinApps: null,
+      csatMinPassApps: null,
+      csatMinPassRate: null,
+      finalPassRate: null,
+      registerRate: null,
+      gradeDistribution: null,
+      admissionTypes: null
+    },
+    '2027': {
+      year: 2027,
+      academicYear: '2027대입',
+      hasData: false,
+      totalStudents: null,
+      applicantStudents: null,
+      applicantRate: null,
+      totalApplications: null,
+      avgAppsPerStudent: null,
+      avgGrade: null,
+      bestGrade: null,
+      worstGrade: null,
+      metroRate: null,
+      nonMetroRate: null,
+      topTierApps: null,
+      topTierStudents: null,
+      medicalApps: null,
+      recommendationApps: null,
+      ruralApps: null,
+      essayApps: null,
+      essayPassApps: null,
+      essayPassRate: null,
+      csatMinApps: null,
+      csatMinPassApps: null,
+      csatMinPassRate: null,
+      finalPassRate: null,
+      registerRate: null,
+      gradeDistribution: null,
+      admissionTypes: null
+    }
+  },
+
+  // 주요 대학군별 5개년 지원 건수 비교 (기본값 없음 — 자료가 있는 연도만 채워짐)
+  targetUnivComparison: [
+    {
+      groupName: '의·치·한·약·수',
+      note: '의학·치의학·한의학·약학·수의학',
+      data: { '2023': null, '2024': null, '2025': null, '2026': null, '2027': null },
+      avgGrade: { '2023': null, '2024': null, '2025': null, '2026': null, '2027': null }
+    },
+    {
+      groupName: '설·카·포·연·고',
+      note: '서울대, KAIST, 포항공대, 연세대, 고려대',
+      data: { '2023': null, '2024': null, '2025': null, '2026': null, '2027': null },
+      avgGrade: { '2023': null, '2024': null, '2025': null, '2026': null, '2027': null }
+    },
+    {
+      groupName: '서·성·한·이',
+      note: '서강대, 성균관대, 한양대, 이화여대',
+      data: { '2023': null, '2024': null, '2025': null, '2026': null, '2027': null },
+      avgGrade: { '2023': null, '2024': null, '2025': null, '2026': null, '2027': null }
+    },
+    {
+      groupName: '과기원',
+      note: 'GIST, UNIST, DGIST, 한국에너지공대 (KAIST제외)',
+      data: { '2023': null, '2024': null, '2025': null, '2026': null, '2027': null },
+      avgGrade: { '2023': null, '2024': null, '2025': null, '2026': null, '2027': null }
+    },
+    {
+      groupName: '수도권 주요 15개대',
+      note: '중앙·경희·외대·시립·건국·동국·홍익·국민·숭실·세종 등',
+      data: { '2023': null, '2024': null, '2025': null, '2026': null, '2027': null },
+      avgGrade: { '2023': null, '2024': null, '2025': null, '2026': null, '2027': null }
+    },
+    {
+      groupName: '경기권 거점/선호대',
+      note: '아주대·인하대·한양대(에리카)·경기대·가천대·강남대·명지대·수원대·용인대 등',
+      data: { '2023': null, '2024': null, '2025': null, '2026': null, '2027': null },
+      avgGrade: { '2023': null, '2024': null, '2025': null, '2026': null, '2027': null }
+    }
+  ]
+}
+
+/**
+ * 대교협 수시 원서접수 raw applications 배열로부터 5개년 비교 통계용 연도별 요약 지표 자동 계산
+ * @param {string|number} year 학년도 (예: '2025')
+ * @param {Array} rows 파싱된 applications 행 배열
+ * @param {number|null} totalStudents 기본통계 시트 기준 재학생 총원
+ */
+export function computeYearMultiYearStats(year, rows, totalStudents = null, examsLookup = null) {
+  if (!rows || rows.length === 0) return null
+
+  const studentKeys = new Set()
+  let validGrades = []
+  let metroCount = 0
+  let recCount = 0
+  let ruralCount = 0
+  let essayCount = 0
+  let essayPassCount = 0
+  let csatMinCount = 0
+  let csatMinPassCount = 0          // (이전 방식) 최저 있는 지원 중 합격·등록한 건
+  let csatMinMet = 0, csatMinNotMet = 0, csatMinUnknown = 0
+  let csatMetPassed = 0, csatMetFailed = 0, csatMetPending = 0
+  let finalPassCount = 0
+  let registerCount = 0
+  let enteredCount = 0
+  let essayEnteredCount = 0
+
+  const types = { '학생부교과': 0, '학생부종합': 0, '논술위주': 0, '실기/실적': 0 }
+  const bands = { '1~2등급': 0, '2~3등급': 0, '3~4등급': 0, '4~5등급': 0, '5~6등급': 0, '6등급이하': 0 }
+
+  const g5Univs = ['중앙대학교', '경희대학교', '한국외국어대학교', '서울시립대학교', '건국대학교', '동국대학교', '홍익대학교', '숙명여자대학교', '국민대학교', '숭실대학교', '세종대학교', '단국대학교']
+  const isG5 = u => g5Univs.some(name => u.includes(name)) && !u.includes('동국대학교(WISE)')
+
+  const g6Univs = ['아주대학교', '인하대학교', '한양대학교(ERICA)', '한양대학교(에리카)', '경기대학교', '가천대학교', '강남대학교', '명지대학교', '상명대학교', '수원대학교', '용인대학교', '성결대학교', '안양대학교', '평택대학교', '한신대학교', '한국공학대학교', '한국항공대학교']
+  const isG6 = u => g6Univs.some(name => u.includes(name)) || u.includes('ERICA') || u.includes('에리카')
+
+  const targetStats = {
+    '설·카·포·연·고': { count: 0, grades: [] },
+    '서·성·한·이': { count: 0, grades: [] },
+    '과기원': { count: 0, grades: [] },
+    '의·치·한·약·수': { count: 0, grades: [] },
+    '수도권 주요 15개대': { count: 0, grades: [] },
+    '경기권 거점/선호대': { count: 0, grades: [] }
+  }
+
+  const topTierStudentKeys = new Set()
+
+  rows.forEach(r => {
+    if (r.studentKey) studentKeys.add(r.studentKey)
+    else if (r.name) studentKeys.add(`${r.classNum || ''}-${r.studentNum || ''}_${r.name}`)
+
+    if (r.isMetro) metroCount++
+
+    const aType = String(r.admissionType || '')
+    if (aType.includes('교과')) types['학생부교과']++
+    else if (aType.includes('종합')) types['학생부종합']++
+    else if (aType.includes('논술')) {
+      types['논술위주']++
+      essayCount++
+      // 논술 합격률은 합불이 입력된 지원만으로 계산 (미입력 제외)
+      if (isResultEntered(r)) essayEnteredCount++
+      const final = String(r.finalStage || '')
+      const reg = String(r.registerStatus || '')
+      if ((final.includes('합격') || final.includes('충원') || final.includes('최초') || reg === 'Y') && !final.includes('불합')) {
+        essayPassCount++
+      }
+    }
+    else if (aType.includes('실기')) types['실기/실적']++
+
+    const g = typeof r.score9Grade === 'number' ? r.score9Grade : (typeof r.allSubjectGrade === 'number' ? r.allSubjectGrade : null)
+    if (g !== null && !isNaN(g) && g >= 1.0 && g <= 9.0) {
+      validGrades.push(g)
+      if (g < 2.0) bands['1~2등급']++
+      else if (g < 3.0) bands['2~3등급']++
+      else if (g < 4.0) bands['3~4등급']++
+      else if (g < 5.0) bands['4~5등급']++
+      else if (g < 6.0) bands['5~6등급']++
+      else bands['6등급이하']++
+    }
+
+    if (r.isRecommendation) recCount++
+    if (r.isRural) ruralCount++
+
+    // 수능최저 반영 전형 및 충족 판정
+    const minText = String(r.minScoreReq || r['수능최저'] || r['수능최저학력기준'] || '')
+    const hasMin = r.hasMinScore || (minText && minText !== '-' && minText !== '없음' && minText.length > 2)
+    if (hasMin) {
+      csatMinCount++
+      const final = String(r.finalStage || '')
+      const reg = String(r.registerStatus || '')
+      if (r.isCsatMinMet === true || ((final.includes('합격') || final.includes('충원') || final.includes('최초') || reg === 'Y') && !final.includes('불합'))) {
+        csatMinPassCount++
+      }
+
+      // 수능 성적 기준 충족 판정 + 충족한 건의 합불 결과 (합불 입력과 무관)
+      //  지원 행에 수능 성적이 없으면 그 학생의 모의결과·가채점 성적으로 판정 (6장 카드·대입 통계(학급별)와 같은 판정)
+      const verdict = judgeCsatMinRow(r, minText, examsLookup, year)
+
+      if (verdict === 'met') {
+        csatMinMet++
+        const passed = (final.includes('합격') || final.includes('충원') || final.includes('최초') || reg === 'Y') && !final.includes('불합')
+        if (passed) csatMetPassed++
+        else if (final.includes('불합')) csatMetFailed++
+        else csatMetPending++
+      } else if (verdict === 'notMet') {
+        csatMinNotMet++
+      } else {
+        csatMinUnknown++
+      }
+    }
+
+    const final = String(r.finalStage || '')
+    const reg = String(r.registerStatus || '')
+    if ((final.includes('합격') || final.includes('충원') || final.includes('최초') || reg === 'Y') && !final.includes('불합')) {
+      finalPassCount++
+    }
+    if (reg === 'Y') registerCount++
+    if (isResultEntered(r)) enteredCount++
+
+    // Target university groups (정밀 본교 매칭)
+    const u = String(r.univName || '').trim()
+    const d = String(r.dept || '').trim()
+    
+    // 의치한약수 엄격 필터링 (앞에 수식어가 붙은 수산생명의학, 스포츠의학, 식물의학, 바이오의약, 창의 등 제외)
+    const isMed = isMedicalDept(d)
+
+    // KAIST 식별
+    const isKaist = u.includes('한국과학기술원') || u.includes('KAIST')
+
+    // 1. 설·카·포·연·고 (서울대, KAIST, 포항공대, 연세대, 고려대 본교)
+    const isG1 = isKaist || (((u === '서울대학교' || u.startsWith('서울대학교(') ||
+                  u === '포항공과대학교' || u.startsWith('포항공과대학교(') ||
+                  u === '연세대학교(서울)' || u === '연세대학교' ||
+                  u === '고려대학교(서울)' || u === '고려대학교') &&
+                 !u.includes('미래') && !u.includes('세종') && !u.includes('동서울') && !u.includes('남서울')))
+
+    // 2. 서·성·한·이 (서강대, 성균관대, 한양대 서울, 이화여대)
+    const isG2 = (u === '서강대학교' || u.startsWith('서강대학교(') ||
+                  u.includes('성균관대학교') ||
+                  u === '한양대학교(서울)' || u === '한양대학교' ||
+                  u.includes('이화여자대학교')) &&
+                 !u.includes('ERICA') && !u.includes('에리카') && !u.includes('한양여')
+
+    // 3. 과기원 (KAIST 제외, GIST, UNIST, DGIST, KENTECH)
+    const isG3 = !isKaist && ['광주과학기술원', 'GIST', '울산과학기술원', 'UNIST', '대구경북과학기술원', 'DGIST', '한국에너지공과대학교', 'KENTECH'].some(name => u.includes(name))
+    const isG5Val = isG5(u)
+    const isG6Val = isG6(u) && !isG5Val && !isG1 && !isG2
+
+    const validG = (g !== null && !isNaN(g) && g > 0) ? g : null
+
+    if (isG1) {
+      targetStats['설·카·포·연·고'].count++
+      if (validG) targetStats['설·카·포·연·고'].grades.push(validG)
+      if (r.studentKey) topTierStudentKeys.add(r.studentKey)
+    }
+    if (isG2) {
+      targetStats['서·성·한·이'].count++
+      if (validG) targetStats['서·성·한·이'].grades.push(validG)
+      if (r.studentKey) topTierStudentKeys.add(r.studentKey)
+    }
+    if (isG3) {
+      targetStats['과기원'].count++
+      if (validG) targetStats['과기원'].grades.push(validG)
+      if (r.studentKey) topTierStudentKeys.add(r.studentKey)
+    }
+    if (isMed) {
+      targetStats['의·치·한·약·수'].count++
+      if (validG) targetStats['의·치·한·약·수'].grades.push(validG)
+    }
+    if (isG5Val) {
+      targetStats['수도권 주요 15개대'].count++
+      if (validG) targetStats['수도권 주요 15개대'].grades.push(validG)
+    }
+    if (isG6Val) {
+      targetStats['경기권 거점/선호대'].count++
+      if (validG) targetStats['경기권 거점/선호대'].grades.push(validG)
+    }
+  })
+
+  validGrades.sort((a, b) => a - b)
+  const totalApps = rows.length
+  const applicantCount = studentKeys.size
+  const avgGrade = validGrades.length ? Number((validGrades.reduce((a, b) => a + b, 0) / validGrades.length).toFixed(2)) : null
+  const bestGrade = validGrades.length ? validGrades[0].toFixed(2) : null
+  const worstGrade = validGrades.length ? validGrades[validGrades.length - 1].toFixed(2) : null
+  const metroRate = totalApps > 0 ? Number(((metroCount / totalApps) * 100).toFixed(1)) : null
+  const nonMetroRate = metroRate != null ? Number((100 - metroRate).toFixed(1)) : null
+
+  const topTierApps = targetStats['설·카·포·연·고'].count + targetStats['서·성·한·이'].count + targetStats['과기원'].count
+  const medicalApps = targetStats['의·치·한·약·수'].count
+
+  const targetUnivSummary = {}
+  Object.keys(targetStats).forEach(key => {
+    const item = targetStats[key]
+    const avg = item.grades.length ? Number((item.grades.reduce((a, b) => a + b, 0) / item.grades.length).toFixed(2)) : null
+    targetUnivSummary[key] = { count: item.count, avgGrade: avg }
+  })
+
+  return {
+    year: Number(year),
+    academicYear: `${year}대입`,
+    hasData: true,
+    totalStudents: totalStudents || null,
+    applicantStudents: applicantCount,
+    applicantRate: totalStudents ? Number(((applicantCount / totalStudents) * 100).toFixed(1)) : null,
+    totalApplications: totalApps,
+    avgAppsPerStudent: applicantCount > 0 ? Number((totalApps / applicantCount).toFixed(2)) : null,
+    avgGrade,
+    bestGrade,
+    worstGrade,
+    metroRate,
+    nonMetroRate,
+    topTierApps,
+    topTierStudents: topTierStudentKeys.size,
+    medicalApps,
+    recommendationApps: recCount,
+    ruralApps: ruralCount,
+    essayApps: essayCount,
+    essayPassApps: essayPassCount,
+    essayEnteredApps: essayEnteredCount,
+    essayPassRate: essayEnteredCount > 0 ? Number(((essayPassCount / essayEnteredCount) * 100).toFixed(1)) : null,
+    csatMinApps: csatMinCount,
+    csatMinPassApps: csatMinPassCount,
+    // 수능 성적으로 판정한 충족 (합불 입력과 무관). 충족률 = 충족 ÷ (충족+미충족), 판정 불가는 분모에서 제외
+    csatMinMetApps: csatMinMet,
+    csatMinNotMetApps: csatMinNotMet,
+    csatMinUnknownApps: csatMinUnknown,
+    csatMinJudgedApps: csatMinMet + csatMinNotMet,
+    csatMinMetRate: (csatMinMet + csatMinNotMet) > 0 ? Number(((csatMinMet / (csatMinMet + csatMinNotMet)) * 100).toFixed(1)) : null,
+    csatMetPassedApps: csatMetPassed,
+    csatMetFailedApps: csatMetFailed,
+    csatMetPendingApps: csatMetPending,
+    // 충족 후 불합격률 = 충족·불합격 ÷ (충족·합격 + 충족·불합격). 발표 전·미입력은 분모에서 제외
+    csatMetFailRate: (csatMetPassed + csatMetFailed) > 0 ? Number(((csatMetFailed / (csatMetPassed + csatMetFailed)) * 100).toFixed(1)) : null,
+    csatMinPassRate: csatMinCount > 0 ? Number(((csatMinPassCount / csatMinCount) * 100).toFixed(1)) : null,
+    // 최종 합격률·등록률: 합불이 입력된 지원 대비 (미입력 제외), 입력률 함께 제공
+    finalPassRate: enteredCount > 0 ? Number(((finalPassCount / enteredCount) * 100).toFixed(1)) : null,
+    registerRate: enteredCount > 0 ? Number(((registerCount / enteredCount) * 100).toFixed(1)) : null,
+    resultEnteredApps: enteredCount,
+    resultInputRate: totalApps > 0 ? Number(((enteredCount / totalApps) * 100).toFixed(1)) : null,
+    gradeDistribution: bands,
+    admissionTypes: types,
+    targetUnivSummary
+  }
+}
+

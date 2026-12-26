@@ -1,0 +1,51 @@
+{
+  "academicYear": 2027,
+  "schoolName": "",
+  "target": "재학생",
+  "totalStudents": null,
+  "applicantStudents": null,
+  "applicantRate": null,
+  "totalApplications": null,
+  "avgApplicationsPerStudent": null,
+  "recommendation": {
+    "students": null,
+    "studentRate": null,
+    "applications": null,
+    "applicationRate": null
+  },
+  "rural": {
+    "eligibleStudents": null,
+    "eligibleRate": null,
+    "applicantStudents": null,
+    "applicantRate": null,
+    "applications": null,
+    "avgPerStudent": null,
+    "note": "기회균형, 고른기회 농어촌 포함"
+  },
+  "metroBreakdown": {
+    "metro": {
+      "count": null,
+      "rate": null
+    },
+    "nonMetro": {
+      "count": null,
+      "rate": null
+    },
+    "total": null
+  },
+  "regionalBreakdown": [],
+  "specialGroups": {
+    "medical": {
+      "orientalMedicine": null,
+      "medicine": null,
+      "dentistry": null,
+      "pharmacy": null,
+      "veterinary": null,
+      "total": null
+    },
+    "topTierSkyTech": {
+      "count": null,
+      "label": "설포연고서성한이 / 과학기술원"
+    }
+  }
+}

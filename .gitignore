@@ -1,0 +1,32 @@
+# 꼼스위트 — 저장소에 올리지 않는 것
+
+# 설치·빌드 결과
+node_modules/
+dist/
+sca/node_modules/
+sca/dist/
+
+# 비밀값 (Supabase 주소·키는 GitHub Secrets 에만)
+.env
+.env.*
+*.local
+
+# 편집기·운영체제가 만드는 파일
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.log
+
+# Supabase CLI 임시 파일과 내려받은 덤프
+supabase/.temp/
+.temp/
+*_backup.sql
+
+# 학생 개인정보가 들어 있을 수 있는 자료 (../_private_data 에만 둠)
+*진학관리*.xlsx
+*구글시트백업*.xlsx
+*매칭마스터*
+*매칭완료*
+*출결 현황*.csv
+data/*.csv

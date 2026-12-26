@@ -1,0 +1,135 @@
+@import "tailwindcss";
+/* 꼼스카(React, sca/)는 자체 CSS로 별도 빌드되므로 Vue 스타일 스캔 대상에서 제외 */
+@source not "../sca";
+@import 'pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css';
+
+@plugin '@tailwindcss/forms';
+
+/* 다크 모드를 시스템 OS 설정이 아닌 명시적 .dark 클래스 방식으로 변경하여 라이트 테마로 통일 */
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+    /* 합불 산점도 글꼴 (시스템 글꼴 우선) */
+    --font-chart: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", "Pretendard", sans-serif;
+    --font-sans: 'Pretendard Variable', 'Pretendard', -apple-system, BlinkMacSystemFont, system-ui, Roboto, 'Helvetica Neue', 'Segoe UI', 'Apple SD Gothic Neo', 'Malgun Gothic', 'Apple Color Emoji', 'Segoe UI Emoji', 'Segoe UI Symbol', sans-serif;
+
+    /* 본문 글자 굵기: Pretendard 가변 글꼴의 보통(400)보다 살짝 가늘게 */
+    --font-weight-body: 370;
+
+    /* 관리자 기본 버튼 파랑 (Tailwind v3 blue-600, v4 의 blue-600 #155dfc 와 다름). 'primary' 는 롤북 .text-primary 와 겹쳐 안 씀 */
+    --color-brand-blue: #2563eb;
+
+    /* 작은 글자 크기 (text-xs 12px 보다 작은 화면용). 이름 = 픽셀 크기, 예: text-11 = 11px, text-10.5 = 10.5px
+       글자 크기만 정하고 줄 높이는 정하지 않음 — 줄 높이는 leading-* 또는 text-11/4 로 */
+    --text-8: 8px;
+    --text-9: 9px;
+    --text-9\.5: 9.5px;
+    --text-10: 10px;
+    --text-10\.5: 10.5px;
+    --text-11: 11px;
+    --text-11\.5: 11.5px;
+    --text-12: 12px;
+    --text-13: 13px;
+    /* 아래는 줄 높이를 바꾸지 않는 큰 크기 (text-sm·text-xl 등은 줄 높이까지 바꿈) — 시험 의사 학생 화면 등 */
+    --text-14: 14px;
+    --text-15: 15px;
+    --text-17: 17px;
+    --text-20: 20px;
+    --text-22: 22px;
+    --text-28: 28px;
+    --text-56: 56px;
+
+    /* 작은 휴대폰 기준 (xs: = 481px 이상) */
+    --breakpoint-xs: 30.0625rem;
+}
+
+/* 화면 크기 비율: max-h-vh-90 = max-height 90vh, h-vh-85 = height 85vh, max-w-vw-90 = max-width 90vw */
+@utility max-h-vh-* { max-height: --value(integer)vh; }
+@utility h-vh-* { height: --value(integer)vh; }
+@utility max-w-vw-* { max-width: --value(integer)vw; }
+
+/* 스크롤바 숨김 (스크롤은 됨) */
+@utility no-scrollbar {
+    scrollbar-width: none;
+    &::-webkit-scrollbar { display: none; }
+}
+/* 굵은 가로 스크롤바 (넓은 표를 옆으로 넘길 때 잡기 쉽게) — 농어촌 지원·전형 표 */
+@utility scrollbar-thick {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    &::-webkit-scrollbar { height: 10px; display: block; }
+    &::-webkit-scrollbar-track { background: #e2e8f0; border-radius: 6px; }
+    &::-webkit-scrollbar-thumb { background: #64748b; border-radius: 6px; }
+    &::-webkit-scrollbar-thumb:hover { background: #475569; }
+}
+
+@layer base {
+    * {
+        scrollbar-width: thin;
+        scrollbar-color: #cbd5e1 #f1f5f9;
+    }
+
+    ::-webkit-scrollbar {
+        width: 6px;
+        height: 6px;
+        display: block;
+    }
+    ::-webkit-scrollbar-track {
+        background: #f1f5f9;
+        border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-thumb {
+        background: #cbd5e1;
+        border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+        background: #94a3b8;
+    }
+
+    body {
+        @apply font-sans antialiased;
+        font-weight: var(--font-weight-body);
+        text-rendering: optimizelegibility;
+    }
+}
+
+/* @tailwindcss/forms 플러그인이 select에 기본 적용하는 SVG background-image 화살표 제거 (커스텀 아이콘 사용 시 2중 화살표 방지) */
+select.appearance-none,
+select[class*="appearance-none"] {
+    -webkit-appearance: none !important;
+    -moz-appearance: none !important;
+    appearance: none !important;
+    background-image: none !important;
+}
+/* 기본 화살표가 있는 드롭다운은 px-* 등으로 오른쪽 여백을 줄여도 화살표 자리(오른쪽 0.5rem + 화살표 1.5em + 여유)를 늘 남긴다.
+   (레이어 밖 규칙이라 Tailwind 유틸리티보다 우선. 화살표를 끈 appearance-none 은 제외) */
+select:not([multiple]):not([size]):not(.appearance-none):not([class*="appearance-none"]) {
+    padding-right: calc(0.75rem + 1.5em);
+}
+
+select.appearance-none::-ms-expand,
+select[class*="appearance-none"]::-ms-expand {
+    display: none !important;
+}
+
+/* 글로벌 인쇄 스타일 (A4 가로 책자 및 공통 인쇄 최적화) */
+@media print {
+    .no-print {
+        display: none !important;
+    }
+
+    body, html, #app {
+        background: #ffffff !important;
+        color: #000000 !important;
+        height: auto !important;
+        overflow: visible !important;
+    }
+}
+
+/* 대문(포털) 시스템 타이틀 전용 폰트 고정 스타일: 초기 깜빡임 및 폰트 변경 방지 */
+.portal-title-font {
+    font-family: 'Pretendard Variable', 'Pretendard', -apple-system, BlinkMacSystemFont, system-ui, Roboto, 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif !important;
+    font-feature-settings: "cv05", "cv08", "cv10";
+    letter-spacing: -0.025em;
+    word-break: keep-all;
+}
