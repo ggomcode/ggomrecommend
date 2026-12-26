@@ -611,7 +611,7 @@
               <span>회차별 3합 변화 (3학년 학평·모평·수능 비교)</span>
             </h4>
             <span class="text-11 text-slate-500">
-              같은 규칙(국·수·영·탐 중 3개, 탐구 좋은 1과목, 한국사 제외)으로 회차마다 계산 · 구간 중복 없음
+              같은 규칙(국·수·영·탐 중 3개, 탐구 좋은 1과목, 한국사 제외)으로 회차마다 계산 · 점에 마우스를 올리면 구간별 인원
             </span>
           </div>
 
@@ -620,20 +620,11 @@
           </div>
 
           <div v-else class="p-4 space-y-5">
-            <div class="grid grid-cols-1 xl:grid-cols-2 gap-4">
-              <!-- 회차 × 구간 인원 (누적 막대, 구간 중복 없음) -->
-              <div>
-                <div class="text-11 font-bold text-slate-600 mb-1">회차별 구간 인원 (구간 중복 없음)</div>
-                <div class="h-72">
-                  <Bar :data="examSum3ChartData" :options="examSum3ChartOptions" />
-                </div>
-              </div>
-              <!-- 기준별 충족 인원 추이 (누적: 3합N 이내 전체) -->
-              <div>
-                <div class="text-11 font-bold text-slate-600 mb-1">기준별 충족 인원 추이 (3합N 이내 누적)</div>
-                <div class="h-72">
-                  <Line :data="examSum3CumChartData" :options="examSum3CumChartOptions" />
-                </div>
+            <!-- 기준별 충족 인원 추이 (3합N 이내 누적, 툴팁에 구간 인원) -->
+            <div>
+              <div class="text-11 font-bold text-slate-600 mb-1">기준별 충족 인원 추이 (3합N 이내 누적)</div>
+              <div class="h-72">
+                <Line :data="examSum3CumChartData" :options="examSum3CumChartOptions" />
               </div>
             </div>
 
@@ -1497,11 +1488,17 @@ const examSum3CumChartOptions = {
     legend: { position: 'top', labels: { boxWidth: 10, font: { size: 10 } } },
     tooltip: {
       callbacks: {
-        label: ctx => ` ${ctx.dataset.label}: ${ctx.parsed.y}명`,
+        label: ctx => {
+          const ex = examSum3.value.exams[ctx.dataIndex]
+          const own = ex ? ex.bandCounts[ctx.datasetIndex] : null
+          const band = SUM3_BANDS[ctx.datasetIndex]
+          const part = own == null ? '' : (ctx.datasetIndex === 0 ? '' : ` (3합${band}만 ${own}명)`)
+          return ` ${ctx.dataset.label}: ${ctx.parsed.y}명${part}`
+        },
         footer: items => {
           if (!items.length) return ''
           const ex = examSum3.value.exams[items[0].dataIndex]
-          return ex ? `응시 ${ex.total}명` : ''
+          return ex ? `응시 ${ex.total}명 · 3합9 초과 ${ex.over}명` : ''
         }
       }
     }
@@ -1592,38 +1589,6 @@ const examSum3StudentChartOptions = computed(() => ({
     x: { grid: { display: false }, ticks: { font: { size: 11, weight: 'bold' } } }
   }
 }))
-
-const examSum3ChartData = computed(() => ({
-  labels: examSum3.value.exams.map(e => e.label),
-  datasets: SUM3_BANDS.map((band, i) => ({
-    label: `3합${band}${band === 4 ? ' 이내' : ''}`,
-    data: examSum3.value.exams.map(e => e.bandCounts[i]),
-    backgroundColor: SUM3_BAND_COLORS[i],
-    stack: 'sum3'
-  }))
-}))
-
-const examSum3ChartOptions = {
-  responsive: true,
-  maintainAspectRatio: false,
-  interaction: { mode: 'index', intersect: false },
-  plugins: {
-    legend: { position: 'top', labels: { boxWidth: 10, font: { size: 10 } } },
-    tooltip: {
-      callbacks: {
-        footer: items => {
-          if (!items.length) return ''
-          const ex = examSum3.value.exams[items[0].dataIndex]
-          return ex ? `3합9 이내 합계 ${ex.cumulative[ex.cumulative.length - 1]}명 / 응시 ${ex.total}명` : ''
-        }
-      }
-    }
-  },
-  scales: {
-    x: { stacked: true, grid: { display: false }, ticks: { font: { size: 11, weight: 'bold' } } },
-    y: { stacked: true, beginAtZero: true, ticks: { precision: 0, font: { size: 10 } }, grid: { color: 'rgba(226, 232, 240, 0.6)' } }
-  }
-}
 
 const sum3Analysis = computed(() => {
   const bands = SUM3_BANDS.map(band => ({ band, students: [], cumulative: 0 }))

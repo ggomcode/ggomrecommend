@@ -1020,6 +1020,15 @@ export async function compileComprehensiveStatPayload(academicYear) {
   }
 }
 
+// 화면이 한 번 그려질 때까지 기다림 (창이 뒤에 있어 그리기가 멈춰도 80ms 뒤에는 진행)
+function paintLoadingFrame() {
+  return new Promise((resolve) => {
+    const done = () => setTimeout(resolve, 0)
+    const timer = setTimeout(resolve, 80)
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => { clearTimeout(timer); done() })
+  })
+}
+
 async function applyYearAndScope(year, scope, forceReload = false) {
   syncAuthCacheState()
   const seq = ++activeLoadSeq
@@ -1033,6 +1042,10 @@ async function applyYearAndScope(year, scope, forceReload = false) {
   yearDataError.value = null
 
   isLoadingYearData.value = true
+  // 로딩 표시를 먼저 화면에 그린 뒤 진행 (이미 받아 둔 학년도는 바로 끝나서, 그리지 않으면
+  //  다시 계산하는 동안 예전 숫자가 멈춘 채 보임)
+  await paintLoadingFrame()
+  if (seq !== activeLoadSeq) return
 
   // 무한 로딩 방지 비상 타임아웃 세이프가드 (30초 초과 시 강제 해제 - fetchWithTimeout 30초와 정합)
   const safeguardTimer = setTimeout(() => {
