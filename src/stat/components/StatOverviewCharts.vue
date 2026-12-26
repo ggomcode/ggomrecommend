@@ -7,7 +7,7 @@
         <div class="flex justify-between items-center mb-4">
           <div>
             <h2 class="text-sm font-bold text-slate-800">전형 유형별 지원 현황</h2>
-            <p class="text-xs text-slate-400">교과 vs 종합 vs 실기 vs 논술</p>
+            <p class="text-xs text-slate-400">교과 vs 종합 vs 실기 vs 논술 vs 전문대</p>
           </div>
           <span class="text-xs font-semibold px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700">
             총 {{ currentStats.totalApps }}건
@@ -18,7 +18,7 @@
           <Doughnut :data="typeChartData" :options="doughnutOptions" />
         </div>
 
-        <div class="mt-4 grid grid-cols-2 sm:grid-cols-4 gap-2 pt-3 border-t border-slate-100 text-center">
+        <div class="mt-4 grid grid-cols-2 sm:grid-cols-5 gap-2 pt-3 border-t border-slate-100 text-center">
           <div class="p-2 rounded-xl bg-slate-50">
             <div class="text-11 text-slate-500">학생부교과</div>
             <div class="text-sm font-bold text-indigo-600">{{ currentStats.typeCounts.gyogwa }}건</div>
@@ -38,6 +38,11 @@
             <div class="text-11 text-slate-500">논술/기타</div>
             <div class="text-sm font-bold text-amber-600">{{ currentStats.typeCounts.nonsul + currentStats.typeCounts.other }}건</div>
             <div class="text-10 text-slate-400">{{ getPercentage(currentStats.typeCounts.nonsul + currentStats.typeCounts.other) }}%</div>
+          </div>
+          <div class="p-2 rounded-xl bg-slate-50">
+            <div class="text-11 text-slate-500">전문대</div>
+            <div class="text-sm font-bold text-pink-600">{{ currentStats.typeCounts.college || 0 }}건</div>
+            <div class="text-10 text-slate-400">{{ getPercentage(currentStats.typeCounts.college || 0) }}%</div>
           </div>
         </div>
       </div>
@@ -208,11 +213,11 @@ const getPercentage = (count) => {
 const typeChartData = computed(() => {
   const counts = currentStats.value.typeCounts
   return {
-    labels: ['학생부교과', '학생부종합', '실기/실적', '논술/기타'],
+    labels: ['학생부교과', '학생부종합', '실기/실적', '논술/기타', '전문대'],
     datasets: [
       {
-        data: [counts.gyogwa, counts.jonghap, counts.silgi, counts.nonsul + counts.other],
-        backgroundColor: ['#6366f1', '#0ea5e9', '#10b981', '#f59e0b'],
+        data: [counts.gyogwa, counts.jonghap, counts.silgi, counts.nonsul + counts.other, counts.college || 0],
+        backgroundColor: ['#6366f1', '#0ea5e9', '#10b981', '#f59e0b', '#ec4899'],
         borderWidth: 2,
         borderColor: '#ffffff'
       }

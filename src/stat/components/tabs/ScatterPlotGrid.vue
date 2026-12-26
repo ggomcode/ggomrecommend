@@ -219,9 +219,10 @@ const given = defineProps({
     type: Boolean,
     default: false
   },
-  // false(전체) | true·'top'(상위권) | 'low'(하위권)
+  // false·''(전체) | true·'top'(상위권) | 'low'(하위권)
+  //  String 을 Boolean 앞에 둔다: 반대면 Vue 가 '' 를 true 로 바꿔 상위권 확대가 됨
   zoomTopTier: {
-    type: [Boolean, String],
+    type: [String, Boolean],
     default: false
   }
 })

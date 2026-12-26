@@ -1632,7 +1632,7 @@ export function useStatData() {
         topTierApps: 0,
         topTierStudents: 0,
         topTierRate: '-',
-        typeCounts: { gyogwa: 0, jonghap: 0, silgi: 0, nonsul: 0, other: 0 },
+        typeCounts: { gyogwa: 0, jonghap: 0, silgi: 0, nonsul: 0, college: 0, other: 0 },
         fieldCounts: { humanities: 0, natural: 0, arts: 0 },
         regionalBreakdown: REGION_ORDER.map(region => ({ region, count: 0, rate: 0, metro: METRO_REGIONS.has(region) })),
         avgGrade: '-'
@@ -1693,15 +1693,17 @@ export function useStatData() {
       }
     })
 
-    // Type counts
+    // 전형 유형별 건수 — 전문대는 전형(교과·종합·실기 등)을 나누지 않고 '전문대' 하나로 셈
+    const univApps = list.filter(a => a.schoolType !== '전문대')
     const typeCounts = {
-      gyogwa: list.filter(a => a.admissionType.includes('교과')).length,
-      jonghap: list.filter(a => a.admissionType.includes('종합')).length,
-      silgi: list.filter(a => a.admissionType.includes('실기')).length,
-      nonsul: list.filter(a => a.admissionType.includes('논술')).length,
+      gyogwa: univApps.filter(a => a.admissionType.includes('교과')).length,
+      jonghap: univApps.filter(a => a.admissionType.includes('종합')).length,
+      silgi: univApps.filter(a => a.admissionType.includes('실기')).length,
+      nonsul: univApps.filter(a => a.admissionType.includes('논술')).length,
+      college: totalApps - univApps.length,
       other: 0
     }
-    typeCounts.other = totalApps - (typeCounts.gyogwa + typeCounts.jonghap + typeCounts.silgi + typeCounts.nonsul)
+    typeCounts.other = univApps.length - (typeCounts.gyogwa + typeCounts.jonghap + typeCounts.silgi + typeCounts.nonsul)
 
     // Field counts
     const fieldCounts = {

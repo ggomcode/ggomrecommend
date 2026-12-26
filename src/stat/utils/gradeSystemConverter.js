@@ -90,7 +90,7 @@ export function getScatterAxisConfig(targetGradeSystem = '9', zoom = false) {
       midpoints: baseMidpoints.filter((m) => m > fromPct).map(sc),
       fromPct,
       limitPct: 100,
-      overflowLabel: isFive ? '3등급↓' : '5등급↓'
+      overflowLabel: isFive ? '3등급 미만' : '5등급 미만'
     }
   }
 
@@ -123,7 +123,7 @@ export function getScatterAxisConfig(targetGradeSystem = '9', zoom = false) {
     midpoints,
     fromPct: 0,
     limitPct,
-    overflowLabel: isFive ? '3등급↑' : '5등급↑'
+    overflowLabel: isFive ? '3등급 초과' : '5등급 초과'
   }
 }
 

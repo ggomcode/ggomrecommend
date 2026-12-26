@@ -59,7 +59,7 @@
         <div class="flex justify-between items-center mb-4">
           <div>
             <h3 class="text-sm font-bold text-slate-800">등급대별 전형 유형 선택 비중</h3>
-            <p class="text-xs text-slate-400">내신 수준에 따른 교과/종합/실기/논술 선택 차이</p>
+            <p class="text-xs text-slate-400">내신 수준에 따른 교과/종합/실기/논술/전문대 선택 차이</p>
           </div>
         </div>
         <div class="h-64">
@@ -231,15 +231,18 @@ const gradeBands = computed(() => {
     const metroCount = apps.filter(a => a.isMetro).length
     const metroRate = apps.length > 0 ? ((metroCount / apps.length) * 100).toFixed(0) : '0'
 
-    // Type counts
-    const gyogwa = apps.filter(a => a.admissionType.includes('교과')).length
-    const jonghap = apps.filter(a => a.admissionType.includes('종합')).length
-    const silgi = apps.filter(a => a.admissionType.includes('실기')).length
-    const nonsul = apps.filter(a => a.admissionType.includes('논술')).length
+    // 전형 유형별 건수 — 전문대는 전형을 나누지 않고 '전문대' 하나로 셈
+    const univApps = apps.filter(a => a.schoolType !== '전문대')
+    const gyogwa = univApps.filter(a => a.admissionType.includes('교과')).length
+    const jonghap = univApps.filter(a => a.admissionType.includes('종합')).length
+    const silgi = univApps.filter(a => a.admissionType.includes('실기')).length
+    const nonsul = univApps.filter(a => a.admissionType.includes('논술')).length
+    const college = apps.length - univApps.length
 
     let dominantType = '교과'
     if (jonghap > gyogwa && jonghap > silgi) dominantType = '종합'
     else if (silgi > gyogwa && silgi > jonghap) dominantType = '실기'
+    if (college > gyogwa && college > jonghap && college > silgi) dominantType = '전문대'
 
     // Top univs in this band
     const univMap = {}
@@ -256,7 +259,7 @@ const gradeBands = computed(() => {
       uniqueStudents: students.size,
       metroRate,
       dominantType,
-      typeCounts: { gyogwa, jonghap, silgi, nonsul },
+      typeCounts: { gyogwa, jonghap, silgi, nonsul, college },
       topUnivs
     }
   })
@@ -305,6 +308,11 @@ const gradeTypeChartData = computed(() => {
         label: '논술',
         data: gradeBands.value.map(b => b.typeCounts.nonsul),
         backgroundColor: '#f59e0b'
+      },
+      {
+        label: '전문대',
+        data: gradeBands.value.map(b => b.typeCounts.college),
+        backgroundColor: '#ec4899'
       }
     ]
   }
