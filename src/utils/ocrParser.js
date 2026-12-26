@@ -1,4 +1,5 @@
 import * as pdfjsLib from 'pdfjs-dist'
+import { aiRelay } from '../api/aiRelay.js'
 
 // Worker CDN 설정
 pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js'
@@ -29,12 +30,9 @@ export async function convertPdfToImages(file) {
 }
 
 /**
- * OpenAI Vision API를 이용하여 문서 이미지 분석 수행
+ * OpenAI Vision 으로 문서 이미지 분석 (Supabase 서버 함수 ai-relay 경유, 키는 서버에만)
  */
-export async function analyzeDocumentWithAI(base64Images, apiKey) {
-  if (!apiKey) {
-    throw new Error('OpenAI API Key가 설정되지 않았습니다. 관리자 환경설정을 확인해 주세요.')
-  }
+export async function analyzeDocumentWithAI(base64Images) {
 
   const contentArray = [
     {
@@ -61,23 +59,13 @@ export async function analyzeDocumentWithAI(base64Images, apiKey) {
     })
   })
 
-  const response = await fetch('https://api.openai.com/v1/chat/completions', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'Authorization': `Bearer ${apiKey}`
-    },
-    body: JSON.stringify({
+  const response = await aiRelay('openai', 'chat/completions', {
+    payload: {
       model: 'gpt-4o-mini',
-      messages: [
-        {
-          role: 'user',
-          content: contentArray
-        }
-      ],
+      messages: [{ role: 'user', content: contentArray }],
       max_tokens: 300,
       response_format: { type: 'json_object' }
-    })
+    }
   })
 
   if (!response.ok) {

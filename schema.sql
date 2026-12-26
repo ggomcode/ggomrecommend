@@ -14,7 +14,6 @@ CREATE TABLE IF NOT EXISTS config (
 
 -- 초기 설정 데이터 삽입
 INSERT INTO config (key, value) VALUES ('registration_code', 'school2026!') ON CONFLICT (key) DO NOTHING;
-INSERT INTO config (key, value) VALUES ('openai_api_key', '') ON CONFLICT (key) DO NOTHING;
 INSERT INTO config (key, value) VALUES ('school_info_api_key', '') ON CONFLICT (key) DO NOTHING;
 INSERT INTO config (key, value) VALUES ('class_count', '11') ON CONFLICT (key) DO NOTHING;
 INSERT INTO config (key, value) VALUES ('school_name', '우리고등학교') ON CONFLICT (key) DO NOTHING;
@@ -628,14 +627,6 @@ CREATE POLICY "Users can insert own profile" ON public.profiles FOR INSERT WITH 
 DROP POLICY IF EXISTS "Users can update own profile" ON public.profiles;
 CREATE POLICY "Users can update own profile" ON public.profiles FOR UPDATE USING (auth.uid() = id);
 
-ALTER TABLE public.config ENABLE ROW LEVEL SECURITY;
-
-DROP POLICY IF EXISTS "Anyone can view config" ON public.config;
-CREATE POLICY "Anyone can view config" ON public.config FOR SELECT USING (true);
-
-DROP POLICY IF EXISTS "Anyone can modify config" ON public.config;
-CREATE POLICY "Anyone can modify config" ON public.config FOR ALL USING (true);
-
 -- 10. 가입코드 검증 RPC 함수
 CREATE OR REPLACE FUNCTION public.check_registration_code(input_code text)
 RETURNS boolean AS $$
@@ -830,12 +821,7 @@ CREATE POLICY "Anyone can update rural_signatures" ON storage.objects FOR UPDATE
 DROP POLICY IF EXISTS "Anyone can delete rural_signatures" ON storage.objects;
 CREATE POLICY "Anyone can delete rural_signatures" ON storage.objects FOR DELETE USING (bucket_id = 'rural_signatures');
 
--- 18. 기타 주요 테이블 RLS 통합 정책 설정 (config, timeline_rounds, disciplinary_students, audit_logs)
-ALTER TABLE public.config ENABLE ROW LEVEL SECURITY;
-DROP POLICY IF EXISTS "Anyone can select config" ON public.config;
-CREATE POLICY "Anyone can select config" ON public.config FOR SELECT USING (true);
-DROP POLICY IF EXISTS "Anyone can modify config" ON public.config;
-CREATE POLICY "Anyone can modify config" ON public.config FOR ALL USING (true) WITH CHECK (true);
+-- 18. 기타 주요 테이블 RLS 통합 정책 설정 (timeline_rounds, disciplinary_students, audit_logs)
 
 ALTER TABLE public.timeline_rounds ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "Anyone can select timeline_rounds" ON public.timeline_rounds;
@@ -1067,22 +1053,54 @@ ALTER TABLE public.rural_signatures ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "Enable all access to rural_signatures" ON public.rural_signatures;
 CREATE POLICY "Enable all access to rural_signatures" ON public.rural_signatures FOR ALL USING (true) WITH CHECK (true);
 
--- 20. config 테이블 RLS 통합 정책 및 기본 키 설정
+-- 20. 관리자 명단과 config 정책 (읽기는 모두, 쓰기는 관리자만)
+--  · 관리자 명단 app_private.admins 는 SQL 편집기에서만 관리한다
+--  · 서버 함수 ai-relay 도 public.ggs_is_admin() 으로 관리자를 확인한다
+--  · AI 키는 config 가 아니라 Edge Function 비밀값(OPENAI_API_KEY, GEMINI_API_KEY)에 둔다
+CREATE SCHEMA IF NOT EXISTS app_private;
+REVOKE ALL ON SCHEMA app_private FROM public, anon, authenticated;
+
+CREATE TABLE IF NOT EXISTS app_private.admins (
+    user_id    UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
+    label      TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+REVOKE ALL ON TABLE app_private.admins FROM public, anon, authenticated;
+
+CREATE OR REPLACE FUNCTION public.ggs_is_admin()
+RETURNS boolean
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+  SELECT auth.uid() IS NOT NULL
+     AND EXISTS (SELECT 1 FROM app_private.admins a WHERE a.user_id = auth.uid());
+$$;
+REVOKE EXECUTE ON FUNCTION public.ggs_is_admin() FROM public, anon, authenticated;
+GRANT  EXECUTE ON FUNCTION public.ggs_is_admin() TO authenticated;
+
 ALTER TABLE public.config ENABLE ROW LEVEL SECURITY;
 
-DROP POLICY IF EXISTS "Anyone can view config" ON public.config;
-DROP POLICY IF EXISTS "Anyone can select config" ON public.config;
-DROP POLICY IF EXISTS "Anyone can modify config" ON public.config;
-DROP POLICY IF EXISTS "Enable all access to config" ON public.config;
+DO $$
+DECLARE r record;
+BEGIN
+  FOR r IN SELECT policyname FROM pg_policies WHERE schemaname = 'public' AND tablename = 'config' LOOP
+    EXECUTE format('DROP POLICY %I ON public.config', r.policyname);
+  END LOOP;
+END;
+$$;
 
-CREATE POLICY "Enable all access to config" 
-ON public.config 
-FOR ALL 
-TO public
-USING (true) 
-WITH CHECK (true);
+CREATE POLICY config_read         ON public.config FOR SELECT TO anon, authenticated USING (true);
+CREATE POLICY config_admin_insert ON public.config FOR INSERT TO authenticated WITH CHECK (public.ggs_is_admin());
+CREATE POLICY config_admin_update ON public.config FOR UPDATE TO authenticated USING (public.ggs_is_admin()) WITH CHECK (public.ggs_is_admin());
+CREATE POLICY config_admin_delete ON public.config FOR DELETE TO authenticated USING (public.ggs_is_admin());
 
-GRANT ALL ON TABLE public.config TO anon, authenticated, service_role;
+REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON TABLE public.config FROM anon;
+REVOKE TRUNCATE ON TABLE public.config FROM authenticated;
+GRANT SELECT ON TABLE public.config TO anon, authenticated;
+GRANT INSERT, UPDATE, DELETE ON TABLE public.config TO authenticated;
+GRANT ALL ON TABLE public.config TO service_role;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO anon, authenticated, service_role;
 
 -- 21. ENROLLED_STUDENTS & STUDENT_RURAL_ELIGIBILITY RLS 통합 정책 (학생 회원가입 anon 권한 보장)

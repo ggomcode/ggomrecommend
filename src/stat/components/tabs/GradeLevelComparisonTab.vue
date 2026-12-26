@@ -1759,7 +1759,7 @@ async function handleGenerateSingleRoundAiAnalysis() {
 
   const key = await getGeminiApiKey()
   if (!key) {
-    alert('Gemini API Key가 등록되어 있지 않습니다. 관리자 환경설정에서 API Key를 먼저 저장해 주세요.')
+    alert('AI 분석은 관리자로 로그인해야 쓸 수 있습니다.')
     return
   }
 

@@ -87,7 +87,7 @@
 import { computed, onMounted, ref } from 'vue'
 import PanelDialog from '../common/PanelDialog.vue'
 import { popup } from '../common/popup.js'
-import { supabase } from '../../utils/supabaseClient.js'
+import { hasAiSession } from '../../api/aiRelay.js'
 import { abandonDocUrl } from '../../utils/abandonDoc.js'
 import { printAbandonmentForm } from '../../utils/printTemplates.js'
 import { convertPdfToImages, analyzeDocumentWithAI } from '../../utils/ocrParser.js'
@@ -134,15 +134,10 @@ const file = ref(null)
 const reading = ref(false)
 const isChecked = ref(false)
 const warning = ref('')
-const aiKey = ref('')
+const aiReady = ref(false)
 
-onMounted(async () => {
-  if (!supabase) return
-  try {
-    const { data } = await supabase.from('config').select('value').eq('key', 'openai_api_key').maybeSingle()
-    aiKey.value = data?.value || ''
-  } catch { /* 키가 없으면 판독 없이 진행 */ }
-})
+// 로그인 세션이 있으면 서버 함수로 판독 (키·권한은 서버가 확인, 안 되면 판독 없이 진행)
+onMounted(async () => { aiReady.value = await hasAiSession() })
 
 const ids = () => [given.app.student_id, given.app.track_id, given.app.round_id]
 const fail = (message) => popup.tell({ title: '오류', message, tone: 'fail' })
@@ -176,10 +171,10 @@ async function pickFile(e) {
     return
   }
   file.value = picked
-  if (!aiKey.value) return
+  if (!aiReady.value) return
   reading.value = true
   try {
-    const analysis = await analyzeDocumentWithAI(await convertPdfToImages(picked), aiKey.value)
+    const analysis = await analyzeDocumentWithAI(await convertPdfToImages(picked))
     warning.value = ocrMismatches(analysis, { name: given.studentName, student_code: given.app.student_code }).join('\n')
     isChecked.value = true
   } catch (err) {

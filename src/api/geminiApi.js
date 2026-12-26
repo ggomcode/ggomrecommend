@@ -1,8 +1,7 @@
 import { supabase } from '../utils/supabaseClient'
+import { aiRelay, hasAiSession } from './aiRelay.js'
 import { fetchSchoolName } from '../utils/schoolConfig'
 
-export const GEMINI_CONFIG_KEY = 'gemini_api_key'
-export const GEMINI_LOCAL_KEY = 'ggs_gemini_api_key'
 export const GEMINI_MODEL_CONFIG_KEY = 'gemini_selected_model'
 export const GEMINI_MODEL_LOCAL_KEY = 'ggs_gemini_selected_model'
 export const GEMINI_DEFAULT_MODEL = 'gemini-3.8-flash'
@@ -265,10 +264,8 @@ async function probeModelAccess(key, id) {
   const controller = new AbortController()
   const timeoutId = setTimeout(() => controller.abort(), 25000)
   try {
-    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${id}:generateContent?key=${encodeURIComponent(key)}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ contents: [{ parts: [{ text: 'OK' }] }], generationConfig: { maxOutputTokens: 16, temperature: 0 } }),
+    const res = await aiRelay('gemini', `models/${id}:generateContent`, {
+      payload: { contents: [{ parts: [{ text: 'OK' }] }], generationConfig: { maxOutputTokens: 16, temperature: 0 } },
       signal: controller.signal
     })
     if (res.ok) return 'ok'
@@ -296,8 +293,7 @@ async function fetchRawModelList(key, forceRefresh = false) {
   const controller = new AbortController()
   const timeoutId = setTimeout(() => controller.abort(), 15000)
   try {
-    const url = `https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000&key=${encodeURIComponent(key)}`
-    const res = await fetch(url, { signal: controller.signal })
+    const res = await aiRelay('gemini', 'models?pageSize=1000', { method: 'GET', signal: controller.signal })
     if (!res.ok) {
       const errJson = await res.json().catch(() => ({}))
       throw new Error(errJson?.error?.message || `HTTP ${res.status}: 모델 목록 조회 실패`)
@@ -374,87 +370,34 @@ async function buildModelChain(key, selectedModel) {
 }
 
 /**
- * 0-3. 사용자의 API Key로 사용 가능한 모델 검색 ([모델선택] 버튼)
+ * 0-3. 서버에 등록된 API Key로 쓸 수 있는 모델 검색 ([모델선택] 버튼)
  *  - 모델 목록을 새로 받고, 처음 보는 후보는 유료 전용인지 짧게 시험 호출해 확인
  */
 export async function fetchAvailableGeminiModels(apiKey) {
   const key = apiKey || await getGeminiApiKey()
   if (!key) {
-    throw new Error('API Key가 입력되지 않았습니다.')
+    throw new Error('AI 기능은 관리자로 로그인해야 쓸 수 있습니다.')
   }
   return getParsedModelList(key, { forceRefresh: true, withProbe: true })
 }
 
 /**
- * 1. Gemini API Key 조회 (Supabase config 우선 -> localStorage -> .env)
+ * 1. AI 호출 준비 확인
+ *  키는 Supabase 서버 함수(ai-relay)의 비밀값에만 있다. 여기서는 로그인 세션이 있는지만 보고,
+ *  있으면 표시용 값 'server' 를 돌려준다 (실제 권한·키 확인은 서버 함수가 함).
  */
 export async function getGeminiApiKey() {
-  let key = ''
-
-  if (supabase) {
-    try {
-      const { data, error } = await supabase
-        .from('config')
-        .select('value')
-        .eq('key', GEMINI_CONFIG_KEY)
-        .maybeSingle()
-
-      if (!error && data && data.value && String(data.value).trim()) {
-        key = String(data.value).trim()
-        localStorage.setItem(GEMINI_LOCAL_KEY, key)
-        return key
-      }
-    } catch (e) {
-      console.warn('Supabase config에서 Gemini API Key 조회 실패 (로컬 스토리지 확인 중):', e)
-    }
-  }
-
-  const localKey = localStorage.getItem(GEMINI_LOCAL_KEY)
-  if (localKey && localKey.trim()) {
-    return localKey.trim()
-  }
-
-  const envKey = import.meta.env.VITE_GEMINI_API_KEY
-  if (envKey && String(envKey).trim()) {
-    return String(envKey).trim()
-  }
-
-  return ''
+  try { localStorage.removeItem('ggs_gemini_api_key') } catch {}
+  return (await hasAiSession()) ? 'server' : ''
 }
 
 /**
- * 2. Gemini API Key 저장 (Supabase config + localStorage)
- */
-export async function saveGeminiApiKey(rawKey) {
-  const cleanKey = rawKey ? String(rawKey).trim() : ''
-
-  if (supabase) {
-    const { error } = await supabase
-      .from('config')
-      .upsert({ key: GEMINI_CONFIG_KEY, value: cleanKey }, { onConflict: 'key' })
-
-    if (error) {
-      console.error('Supabase Gemini API Key 저장 오류:', error)
-      throw error
-    }
-  }
-
-  if (cleanKey) {
-    localStorage.setItem(GEMINI_LOCAL_KEY, cleanKey)
-  } else {
-    localStorage.removeItem(GEMINI_LOCAL_KEY)
-  }
-
-  return cleanKey
-}
-
-/**
- * 3. Gemini API Key 연결 테스트 (Ping)
+ * 3. Gemini 연결 테스트 (Ping)
  */
 export async function testGeminiApiKey(apiKey, modelName) {
   const key = apiKey || await getGeminiApiKey()
   if (!key) {
-    return { success: false, error: 'API 키가 입력되지 않았습니다.' }
+    return { success: false, error: 'AI 기능은 관리자로 로그인해야 쓸 수 있습니다.' }
   }
 
   const targetModel = modelName || await getSelectedGeminiModel() || GEMINI_DEFAULT_MODEL
@@ -472,17 +415,11 @@ export async function testGeminiApiKey(apiKey, modelName) {
 
   for (let attempt = 1; attempt <= 2; attempt++) {
     try {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${targetModel}:generateContent?key=${encodeURIComponent(key)}`
       const controller = new AbortController()
       // 최신 Flash 는 짧은 질문에도 생각하는 시간이 있어 12초로는 자주 끊김 → 45초
       const timeoutId = setTimeout(() => controller.abort(), 45000)
 
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(testPayload),
-        signal: controller.signal
-      })
+      const res = await aiRelay('gemini', `models/${targetModel}:generateContent`, { payload: testPayload, signal: controller.signal })
       clearTimeout(timeoutId)
 
       if (res.ok) {
@@ -508,6 +445,7 @@ export async function testGeminiApiKey(apiKey, modelName) {
       }
       return { success: false, error: rawError, model: targetModel }
     } catch (err) {
+      if (err.relayRefused) return { success: false, error: err.message, model: targetModel }
       if (err.name === 'AbortError') {
         return { success: false, error: `Google API 응답 시간 초과 (45초, ${targetModel}). 잠시 후 다시 시도하거나 [모델선택]으로 다른 모델을 골라 주세요.`, model: targetModel }
       }
@@ -692,13 +630,7 @@ export async function callGeminiGenerateContent(key, initialModel, requestBody, 
       let retrySameModel = false
 
       try {
-        const url = `https://generativelanguage.googleapis.com/v1beta/models/${currentModel}:generateContent?key=${encodeURIComponent(key)}`
-        const res = await fetch(url, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(requestBody),
-          signal: controller.signal
-        })
+        const res = await aiRelay('gemini', `models/${currentModel}:generateContent`, { payload: requestBody, signal: controller.signal })
         clearTimeout(timeoutId)
 
         if (res.ok) {
@@ -712,7 +644,7 @@ export async function callGeminiGenerateContent(key, initialModel, requestBody, 
 
         // 잘못된 API 키는 다른 모델로 바꿔도 소용없으므로 즉시 중단
         if (status === 400 && /API_KEY_INVALID|API key not valid/i.test(errMsg)) {
-          throw new Error('등록된 Gemini API Key가 유효하지 않습니다. 관리자 환경설정에서 API 키를 다시 확인해 주세요.')
+          throw new Error('서버에 등록된 Gemini API Key가 유효하지 않습니다. Supabase 의 GEMINI_API_KEY 비밀값을 확인해 주세요.')
         }
 
         const isNotFound = status === 404 || /no longer available|deprecated|is not found/i.test(errMsg)
@@ -740,7 +672,7 @@ export async function callGeminiGenerateContent(key, initialModel, requestBody, 
         }
       } catch (err) {
         clearTimeout(timeoutId)
-        if (err.message?.includes('유효하지 않습니다')) throw err
+        if (err.relayRefused || err.message?.includes('유효하지 않습니다')) throw err
         if (err.name === 'AbortError') {
           failures.push({ model: currentModel, kind: 'timeout', reason: `${Math.round(GENERATE_TIMEOUT_MS / 1000)}초 안에 응답 없음` })
         } else {
@@ -799,7 +731,7 @@ export function classifyGeminiFailure(err) {
 export function geminiStopReasonText(kind) {
   if (kind === 'quota') return 'Gemini 호출 한도를 모두 사용했습니다. 한도는 보통 매일 한국시간 오후 4~5시쯤 회복됩니다.'
   if (kind === 'busy') return 'Google 서버가 바쁘거나 응답이 늦습니다. 몇 분 뒤 다시 시도해 주세요.'
-  if (kind === 'key') return 'API Key에 문제가 있습니다. 관리자 환경설정에서 API Key를 확인해 주세요.'
+  if (kind === 'key') return 'API Key에 문제가 있습니다. Supabase 의 GEMINI_API_KEY 비밀값을 확인해 주세요.'
   return '오류 내용을 확인해 주세요.'
 }
 
@@ -809,7 +741,7 @@ export function geminiStopReasonText(kind) {
 export async function generateGradeLevelAiAnalysis(statsPayload, apiKey, onProgress = null) {
   const key = apiKey || await getGeminiApiKey()
   if (!key) {
-    throw new Error('Gemini API Key가 설정되어 있지 않습니다. 관리자 환경설정을 확인해 주세요.')
+    throw new Error('AI 분석은 관리자로 로그인해야 쓸 수 있습니다.')
   }
   // 학교 이름은 이 학교 환경설정(config.school_name)에서
   const sName = statsPayload?.schoolName || await fetchSchoolName()
@@ -1200,7 +1132,7 @@ function pickSectionSpec(id, payload) {
 export async function generateComprehensiveAiStatReport(apiKey, academicYear, statsPayload, onProgress = null, options = {}) {
   const key = apiKey || await getGeminiApiKey()
   if (!key) {
-    throw new Error('Google Gemini API Key가 설정되어 있지 않습니다. 관리자 환경설정을 확인해 주세요.')
+    throw new Error('AI 분석은 관리자로 로그인해야 쓸 수 있습니다.')
   }
 
   const yr = String(academicYear || '2027')
@@ -1394,7 +1326,7 @@ export async function saveStudentAiCounsel(academicYear, studentKey, reportData)
 export async function generateStudentIndividualAiCounsel(apiKey, academicYear, anonymizedPayload, onProgress = null) {
   const key = apiKey || await getGeminiApiKey()
   if (!key) {
-    throw new Error('Google Gemini API Key가 설정되어 있지 않습니다. 관리자 환경설정을 확인해 주세요.')
+    throw new Error('AI 분석은 관리자로 로그인해야 쓸 수 있습니다.')
   }
 
   const yr = String(academicYear || '2027')

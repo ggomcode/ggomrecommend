@@ -45,7 +45,7 @@
 import { onMounted, ref } from 'vue'
 import PanelDialog from '../../common/PanelDialog.vue'
 import { popup } from '../../common/popup.js'
-import { supabase } from '../../../utils/supabaseClient.js'
+import { hasAiSession } from '../../../api/aiRelay.js'
 import { convertPdfToImages, analyzeDocumentWithAI } from '../../../utils/ocrParser.js'
 import { ocrMismatches } from './roundBoard.js'
 import { uploadAbandonPdf, abandonAndPromote } from './abandonFlow.js'
@@ -60,15 +60,10 @@ const reading = ref(false)
 const isChecked = ref(false)
 const warning = ref('')
 const busy = ref(false)
-const aiKey = ref('')
+const aiReady = ref(false)
 
-onMounted(async () => {
-  if (!supabase) return
-  try {
-    const { data } = await supabase.from('config').select('value').eq('key', 'openai_api_key').maybeSingle()
-    aiKey.value = data?.value || ''
-  } catch { /* 키가 없으면 판독 없이 진행 */ }
-})
+// 로그인 세션이 있으면 서버 함수로 판독 (키·권한은 서버가 확인, 안 되면 판독 없이 진행)
+onMounted(async () => { aiReady.value = await hasAiSession() })
 
 async function pickFile(e) {
   const picked = e.target.files[0]
@@ -81,13 +76,13 @@ async function pickFile(e) {
     return
   }
   file.value = picked
-  if (aiKey.value) await readWithAi(picked)
+  if (aiReady.value) await readWithAi(picked)
 }
 
 async function readWithAi(picked) {
   reading.value = true
   try {
-    const analysis = await analyzeDocumentWithAI(await convertPdfToImages(picked), aiKey.value)
+    const analysis = await analyzeDocumentWithAI(await convertPdfToImages(picked))
     warning.value = ocrMismatches(analysis, props.target).join('\n')
     isChecked.value = true
   } catch (e) {

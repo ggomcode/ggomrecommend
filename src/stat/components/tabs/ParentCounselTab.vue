@@ -1632,7 +1632,7 @@ async function handleGenerateStudentAiCounsel(force = false) {
 
   const apiKey = await getGeminiApiKey()
   if (!apiKey) {
-    alert('Google Gemini API Key가 등록되지 않았습니다. 관리자 [시스템 설정] > [Gemini AI 환경 설정]에서 키를 먼저 등록해 주세요.')
+    alert('AI 분석은 관리자로 로그인해야 쓸 수 있습니다.')
     return
   }
 

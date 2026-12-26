@@ -131,87 +131,55 @@
           </h2>
           <span v-if="hasGeminiKey" class="text-11 font-bold text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/40 px-2.5 py-0.5 rounded-full border border-emerald-200 dark:border-emerald-800 flex items-center gap-1">
             <span>✓</span>
-            <span>API 연동됨</span>
+            <span>서버 키로 호출</span>
           </span>
           <span v-else class="text-11 font-bold text-slate-400 bg-slate-100 dark:bg-slate-800 px-2.5 py-0.5 rounded-full">
-            미연동 (동적 알고리즘 모드)
+            관리자 로그인 필요
           </span>
         </div>
         <p class="text-xs text-slate-400 mb-4 leading-relaxed">
-          전국연합학력평가 및 모의평가 성적 분석, 학년별 학력 비교 심층 진단을 수행할 <strong>Google Gemini API Key</strong>를 설정합니다.<br>
-          ※ Google AI Studio(<a href="https://aistudio.google.com/" target="_blank" class="text-indigo-500 hover:underline">aistudio.google.com</a>)에서 무료 API 키를 발급받아 입력하시면 즉시 연동됩니다.
+          모의고사 성적 분석·학년별 학력 비교·학생 상담에 쓰는 <strong>Google Gemini</strong> 연결입니다.<br>
+          API 키는 이 화면과 DB 에 저장하지 않습니다. Supabase 대시보드 → Edge Functions → Secrets 에
+          <code>GEMINI_API_KEY</code>(포기원·서류 판독은 <code>OPENAI_API_KEY</code>)로 넣으면 서버 함수 <code>ai-relay</code> 가 대신 부릅니다.
         </p>
 
-        <form @submit.prevent="handleSaveGeminiKey" class="space-y-3">
-          <div class="flex flex-col lg:flex-row gap-2.5 w-full">
-            <input
-              v-model="geminiKeyInput"
-              :type="showGeminiKey ? 'text' : 'password'"
-              :placeholder="hasGeminiKey ? '저장된 API Key (클릭하여 새로 입력 가능)' : 'AIzaSy... (Gemini API Key 입력)'"
-              class="flex-1 text-xs font-mono bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg p-2.5 focus:outline-none focus:ring-2 focus:ring-purple-400 text-slate-800 dark:text-white"
-            />
-            <div class="flex flex-wrap items-center gap-2 shrink-0">
-              <button
-                type="button"
-                v-if="hasGeminiKey"
-                @click="showGeminiKey = !showGeminiKey"
-                class="text-xs font-semibold px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-50 cursor-pointer whitespace-nowrap"
-              >
-                {{ showGeminiKey ? '숨김' : '보기' }}
-              </button>
-              <button
-                type="submit"
-                :disabled="geminiLoading"
-                class="text-xs font-bold text-white bg-purple-600 hover:bg-purple-700 disabled:opacity-50 border-none rounded-lg px-4 py-2 cursor-pointer transition-colors whitespace-nowrap"
-              >
-                {{ geminiLoading ? '저장 중…' : 'API Key 저장' }}
-              </button>
-              <button
-                type="button"
-                @click="handleFetchGeminiModels(false)"
-                :disabled="isFetchingModels || (!hasGeminiKey && !geminiKeyInput.trim())"
-                class="text-xs font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/40 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 rounded-lg px-3 py-2 cursor-pointer transition-colors whitespace-nowrap flex items-center gap-1"
-                title="API 키로 사용 가능한 최신 Gemini 모델 목록을 자동 검색하여 드롭다운을 갱신합니다."
-              >
-                <span v-if="isFetchingModels" class="animate-spin text-xs">🔄</span>
-                <span v-else>🔍</span>
-                <span>{{ isFetchingModels ? '모델 검색 중…' : '모델선택' }}</span>
-              </button>
-              <select
-                v-model="selectedGeminiModel"
-                @change="handleGeminiModelChange"
-                class="text-xs font-semibold bg-white dark:bg-slate-900 border border-indigo-300 dark:border-indigo-700 rounded-lg pl-3 pr-8 py-2 min-w-67.5 text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-400 cursor-pointer shadow-2xs"
-                title="사용할 Gemini AI 모델을 선택합니다."
-              >
-                <option v-for="m in geminiAvailableModels" :key="m.id" :value="m.id">
-                  {{ m.label }}
-                </option>
-              </select>
-              <button
-                type="button"
-                @click="handleTestGeminiKey"
-                :disabled="geminiTestLoading"
-                class="text-xs font-bold text-purple-700 bg-purple-50 hover:bg-purple-100 dark:bg-purple-950/40 dark:text-purple-300 border border-purple-200 dark:border-purple-800 rounded-lg px-3 py-2 cursor-pointer transition-colors whitespace-nowrap flex items-center gap-1"
-              >
-                <span>{{ geminiTestLoading ? '테스트 중…' : '⚡ 연결 테스트' }}</span>
-              </button>
-              <button
-                type="button"
-                v-if="hasGeminiKey"
-                @click="handleDeleteGeminiKey"
-                :disabled="geminiLoading"
-                class="text-xs font-bold text-rose-600 hover:text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-lg px-3 py-2 cursor-pointer transition-colors whitespace-nowrap"
-                title="API Key 삭제"
-              >
-                삭제
-              </button>
-            </div>
+        <div class="space-y-3">
+          <div class="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              @click="handleFetchGeminiModels(false)"
+              :disabled="isFetchingModels || !hasGeminiKey"
+              class="text-xs font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/40 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 rounded-lg px-3 py-2 cursor-pointer transition-colors whitespace-nowrap flex items-center gap-1"
+              title="서버에 등록된 키로 쓸 수 있는 Gemini 모델을 찾아 목록을 새로 채웁니다."
+            >
+              <span v-if="isFetchingModels" class="animate-spin text-xs">🔄</span>
+              <span v-else>🔍</span>
+              <span>{{ isFetchingModels ? '모델 검색 중…' : '모델선택' }}</span>
+            </button>
+            <select
+              v-model="selectedGeminiModel"
+              @change="handleGeminiModelChange"
+              class="text-xs font-semibold bg-white dark:bg-slate-900 border border-indigo-300 dark:border-indigo-700 rounded-lg pl-3 pr-8 py-2 min-w-67.5 text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-400 cursor-pointer shadow-2xs"
+              title="사용할 Gemini AI 모델을 선택합니다."
+            >
+              <option v-for="m in geminiAvailableModels" :key="m.id" :value="m.id">
+                {{ m.label }}
+              </option>
+            </select>
+            <button
+              type="button"
+              @click="handleTestGeminiKey"
+              :disabled="geminiTestLoading || !hasGeminiKey"
+              class="text-xs font-bold text-purple-700 bg-purple-50 hover:bg-purple-100 dark:bg-purple-950/40 dark:text-purple-300 border border-purple-200 dark:border-purple-800 rounded-lg px-3 py-2 cursor-pointer transition-colors whitespace-nowrap flex items-center gap-1"
+            >
+              <span>{{ geminiTestLoading ? '테스트 중…' : '⚡ 연결 테스트' }}</span>
+            </button>
           </div>
           <div v-if="geminiTestResult" class="text-xs mt-1 font-semibold flex items-center gap-1.5" :class="geminiTestResult.success ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'">
             <span>{{ geminiTestResult.success ? '✓' : '⚠️' }}</span>
             <span>{{ geminiTestResult.message }}</span>
           </div>
-        </form>
+        </div>
       </div>
 
       <!-- 3-7. 대입통계시스템 전체 AI 심층 분석 일괄 생성·갱신 (Gemini AI Engine) -->
@@ -267,7 +235,7 @@
                 @click="handleGenerateAllStatAiReport"
                 :disabled="isGeneratingAllAi || !hasGeminiKey"
                 class="text-xs font-bold text-white bg-linear-to-r from-purple-600 to-indigo-600 hover:from-purple-700 hover:to-indigo-700 disabled:opacity-50 border-none rounded-lg px-4 py-2 cursor-pointer transition-all shadow-sm flex items-center gap-1.5 whitespace-nowrap"
-                :title="!hasGeminiKey ? '위에서 Gemini API Key를 먼저 저장해 주세요.' : '선택한 대입 연도 전체 통계 AI 심층 분석 일괄 생성'"
+                :title="!hasGeminiKey ? '관리자로 로그인해야 쓸 수 있습니다.' : '선택한 대입 연도 전체 통계 AI 심층 분석 일괄 생성'"
               >
                 <span v-if="isGeneratingAllAi" class="animate-spin text-sm">🔄</span>
                 <span v-else>✨</span>
@@ -1119,9 +1087,8 @@ import { ref, computed, onMounted, watch } from 'vue'
 defineProps({ section: { type: String, default: 'settings' } })
 import { supabase } from '../../utils/supabaseClient'
 import { 
-  getGeminiApiKey, 
-  saveGeminiApiKey, 
-  testGeminiApiKey, 
+  getGeminiApiKey,
+  testGeminiApiKey,
   fetchComprehensiveAiReport, 
   generateComprehensiveAiStatReport,
   COMPREHENSIVE_AI_SECTIONS,
@@ -1175,16 +1142,9 @@ const resetAppLoading = ref(false)
 const resetGradLoading = ref(false)
 const resetAllLoading = ref(false)
 
-const openaiKey = ref('')
-const openaiLoading = ref(false)
-const hasOpenAIKey = ref(false)
-
-const geminiKeyInput = ref('')
-const hasGeminiKey = ref(false)
-const geminiLoading = ref(false)
+const hasGeminiKey = ref(false)   // 관리자 세션이 있어 서버 함수로 부를 수 있음 (키 유무는 연결 테스트로 확인)
 const geminiTestLoading = ref(false)
 const geminiTestResult = ref(null)
-const showGeminiKey = ref(false)
 
 const selectedGeminiModel = ref('gemini-3.8-flash')
 watch(selectedGeminiModel, async (newVal) => {
@@ -1897,14 +1857,7 @@ async function loadConfig() {
     }
 
 
-    const dbOpenAIKey = configMap['openai_api_key'] || ''
-    const envOpenAIKey = import.meta.env.VITE_OPENAI_API_KEY
-    hasOpenAIKey.value = !!(dbOpenAIKey || (envOpenAIKey && String(envOpenAIKey).trim()))
-    openaiKey.value = ''
-
-    const dbGeminiKey = configMap['gemini_api_key'] || localStorage.getItem('ggs_gemini_api_key') || import.meta.env.VITE_GEMINI_API_KEY || ''
-    hasGeminiKey.value = !!(dbGeminiKey && String(dbGeminiKey).trim())
-    geminiKeyInput.value = ''
+    hasGeminiKey.value = !!(await getGeminiApiKey())
     loadComprehensiveReportForTargetYear()
 
     let savedModel = configMap['gemini_selected_model'] || localStorage.getItem('ggs_gemini_selected_model') || ''
@@ -2094,45 +2047,6 @@ async function toggleEnableJuniorCollegeSystem() {
   }
 }
 
-async function saveOpenAIKey() {
-  if (!supabase) return
-  openaiLoading.value = true
-  try {
-    const val = openaiKey.value.trim()
-    const { error } = await supabase
-      .from('config')
-      .upsert({ key: 'openai_api_key', value: val }, { onConflict: 'key' })
-
-    if (error) throw error
-    hasOpenAIKey.value = !!val
-    openaiKey.value = ''
-    alert('OpenAI API Key가 저장되었습니다.')
-  } catch (e) {
-    console.error(e)
-    alert('OpenAI Key 저장 도중 오류가 발생했습니다.')
-  } finally {
-    openaiLoading.value = false
-  }
-}
-
-async function handleSaveGeminiKey() {
-  geminiLoading.value = true
-  geminiTestResult.value = null
-  try {
-    const val = geminiKeyInput.value.trim()
-    await saveGeminiApiKey(val)
-    hasGeminiKey.value = !!val
-    geminiKeyInput.value = ''
-    loadComprehensiveReportForTargetYear()
-    alert(val ? 'Google Gemini API Key가 저장되었습니다.' : 'Gemini API Key가 삭제되었습니다.')
-  } catch (e) {
-    console.error(e)
-    alert('Gemini API Key 저장 중 오류가 발생했습니다: ' + (e.message || ''))
-  } finally {
-    geminiLoading.value = false
-  }
-}
-
 async function loadComprehensiveReportForTargetYear() {
   try {
     const report = await fetchComprehensiveAiReport(aiTargetAcademicYear.value)
@@ -2149,7 +2063,7 @@ function handleAiTargetYearChange() {
 async function handleGenerateAllStatAiReport() {
   const key = await getGeminiApiKey()
   if (!key) {
-    alert('Google Gemini API Key가 등록되어 있지 않습니다. 위 카드에서 API Key를 먼저 저장해 주세요.')
+    alert('AI 분석은 관리자로 로그인해야 쓸 수 있습니다.')
     return
   }
 
@@ -2168,7 +2082,7 @@ async function handleGenerateAllStatAiReport() {
   const stopReasonText = (f) => {
     if (f.kind === 'quota') return 'Gemini 호출 한도를 모두 사용했습니다. 한도는 보통 매일 한국시간 오후 4~5시쯤 회복됩니다.'
     if (f.kind === 'busy') return 'Google 서버가 바쁘거나 응답이 늦습니다. 몇 분 뒤 다시 시도해 주세요.'
-    if (f.kind === 'key') return 'API Key에 문제가 있습니다. 위 카드에서 API Key를 확인해 주세요.'
+    if (f.kind === 'key') return 'API Key에 문제가 있습니다. Supabase 의 GEMINI_API_KEY 비밀값을 확인해 주세요.'
     return '아래 오류 내용을 확인해 주세요.'
   }
 
@@ -2235,10 +2149,10 @@ async function handleGenerateAllStatAiReport() {
 }
 
 async function handleFetchGeminiModels(isAutoFallback = false) {
-  const key = geminiKeyInput.value.trim() || await getGeminiApiKey()
+  const key = await getGeminiApiKey()
   if (!key) {
     if (!isAutoFallback) {
-      alert('API Key를 먼저 입력하시거나 저장해 주세요.')
+      alert('관리자로 로그인해야 쓸 수 있습니다.')
     }
     return
   }
@@ -2287,14 +2201,13 @@ async function handleTestGeminiKey() {
   geminiTestLoading.value = true
   geminiTestResult.value = null
   try {
-    const targetKey = geminiKeyInput.value.trim() || undefined
     const chosenModel = selectedGeminiModel.value || 'gemini-3.8-flash'
-    const res = await testGeminiApiKey(targetKey, chosenModel)
+    const res = await testGeminiApiKey(undefined, chosenModel)
     if (res.success) {
       await saveSelectedGeminiModel(chosenModel)
       geminiTestResult.value = {
         success: true,
-        message: `연결 성공! Google Gemini API (${chosenModel}) 정상 응답을 확인하여 기본 모델로 저장되었습니다.`
+        message: `연결 성공! 서버 함수로 Google Gemini (${chosenModel}) 응답을 확인해 기본 모델로 저장했습니다.`
       }
     } else {
       geminiTestResult.value = {
@@ -2316,25 +2229,6 @@ async function handleTestGeminiKey() {
   }
 }
 
-async function handleDeleteGeminiKey() {
-  if (!confirm('저장된 Google Gemini API Key를 삭제하시겠습니까? 삭제 시 실시간 AI 심층 분석 대신 동적 알고리즘 진단 모드가 동작합니다.')) {
-    return
-  }
-  geminiLoading.value = true
-  geminiTestResult.value = null
-  try {
-    await saveGeminiApiKey('')
-    hasGeminiKey.value = false
-    geminiKeyInput.value = ''
-    loadComprehensiveReportForTargetYear()
-    alert('Gemini API Key가 삭제되었습니다.')
-  } catch (e) {
-    console.error(e)
-    alert('삭제 오류: ' + (e.message || ''))
-  } finally {
-    geminiLoading.value = false
-  }
-}
 
 
 
@@ -2460,7 +2354,7 @@ async function resetAllSystemData() {
     await supabase.from('universities').delete().not('id', 'is', null)
     await supabase.from('regional_recommendations').delete().not('id', 'is', null)
     await supabase.from('enrolled_students').delete().not('id', 'is', null)
-    await supabase.from('config').update({ value: null }).neq('key', 'openai_api_key')
+    await supabase.from('config').update({ value: null }).not('key', 'is', null)
     try {
       const { data: rList2 } = await supabase.from('timeline_rounds').select('id')
       if (rList2 && rList2.length > 0) {
