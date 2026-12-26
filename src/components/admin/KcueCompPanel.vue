@@ -58,7 +58,7 @@
 </template>
 
 <script setup>
-// 관리자 환경설정: 대입 경쟁률 자료 xlsx 관리 (서버 ggom_scratch/kcue_comp_xlsx_upload.sql)
+// 관리자 환경설정: 대입 경쟁률 자료 xlsx 관리
 import { ref, computed, onMounted } from 'vue'
 import { listComp, rollbackComp, fetchCompAoa, prepareCompRows, uploadComp, COMP_HEADERS } from '../../api/kcueCompApi'
 import { readXlsxFile, downloadAoa } from '../../api/kcueSheetFilesApi'

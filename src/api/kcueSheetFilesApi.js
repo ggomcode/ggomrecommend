@@ -1,6 +1,6 @@
-// 구글 시트 대신 xlsx 로 관리하는 자료 (서버: ggom_scratch/kcue_supabase_phase22_sheet_files.sql)
+// xlsx 로 관리하는 대입 자료
 //   YYYY대입전형자료전송 · YYYY모의결과 · YYYY모의가채점 · YYYY모의등급컷 · YYYY수능최저 · 수능최저충족률
-//  · 읽기: 교사·관리자 kcue_get_sheet / 게스트 kcue_guest_get_sheet → 원래 시트와 같은 행 배열(빈 줄 위치까지 그대로)
+//  · 읽기: 교사·관리자 kcue_get_sheet / 게스트 kcue_guest_get_sheet → 올린 xlsx 와 같은 행 배열(빈 줄 위치까지 그대로)
 //  · 올리기: begin → push → commit (직전 본 하나는 [되돌리기]용으로 서버에 남음)
 import * as XLSX from 'xlsx'
 import { supabase } from '../utils/supabaseClient'

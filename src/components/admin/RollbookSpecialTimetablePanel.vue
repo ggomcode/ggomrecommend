@@ -218,7 +218,7 @@
 </template>
 
 <script setup>
-// 학년 출석관리 > 환경설정 > 특수학급 시간표 관리 (개인별 특기사항 kind '특수시간표', 서버 ggom_scratch/rollbook_special_timetable.sql)
+// 학년 출석관리 > 환경설정 > 특수학급 시간표 관리 (개인별 특기사항 kind '특수시간표')
 import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import { listNotes, saveNote, deleteNote } from '../../api/rollbookRosterApi'
 import { getCurrentAcademicYear } from '../../utils/academicYear.js'

@@ -1,6 +1,5 @@
 /**
  * 학년별 오픈 카톡방 운영 (모듈 grade_openchat)
- *  서버 함수: ggom_scratch/kcue_supabase_phase31_grade_openchat.sql
  *  · 학생: goc_check → (처음) goc_enroll / (다음부터) goc_login → 본인 학년 방 { url, join_code, qr_data }
  *  · 관리자: goc_admin_rooms / goc_admin_room_save / goc_admin_auth_list / goc_admin_auth_reset
  */

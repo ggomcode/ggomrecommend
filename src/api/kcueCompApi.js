@@ -1,5 +1,5 @@
-// 대입 경쟁률 자료 (학년도별) — 구글 스프레드시트 동기화 대신 xlsx 로 관리
-//  서버: ggom_scratch/kcue_comp_xlsx_upload.sql (comp_batches / comp_rows / comp_current)
+// 대입 경쟁률 자료 (학년도별, xlsx 로 관리)
+//  서버 표: comp_batches / comp_rows / comp_current
 //  · 통계는 이 자료로 학생 지원 건의 경쟁률을 자동으로 짝지음 (전문대 제외)
 //  · 보충 자료(서울대·한예종 등)는 서버가 올릴 때마다 다시 붙임 → [지금 내용 받기]에는 나오지 않음
 import { supabase } from '../utils/supabaseClient'
@@ -18,7 +18,7 @@ async function rpc(name, params = {}) {
   if (error) {
     const msg = String(error.message || '')
     if (msg === 'forbidden') throw new Error('권한이 없는 계정입니다. (대입통계 허용 목록에 등록된 교사·관리자만 가능)')
-    if (/Could not find the function|schema cache/.test(msg)) throw new Error('서버에 이 기능이 아직 없습니다. ggom_scratch/kcue_comp_xlsx_upload.sql 을 먼저 실행하세요.')
+    if (/Could not find the function|schema cache/.test(msg)) throw new Error('서버에 이 기능이 아직 설치되지 않았습니다. 꼼스위트 서버 SQL 을 먼저 실행하세요.')
     throw new Error(msg || '서버 오류가 발생했습니다.')
   }
   return data

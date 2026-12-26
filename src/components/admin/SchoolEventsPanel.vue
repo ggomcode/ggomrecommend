@@ -68,7 +68,7 @@
 </template>
 
 <script setup>
-// 관리자 환경설정: 학사일정 xlsx 관리 (서버 ggom_scratch/schedule_supabase.sql)
+// 관리자 환경설정: 학사일정 xlsx 관리
 import { ref, computed, onMounted } from 'vue'
 import {
   EVENT_HEADERS, EVENT_COL_WIDTHS, listSchoolEvents, rollbackSchoolEvents, replaceSchoolEvents, fetchSchoolEventRows,

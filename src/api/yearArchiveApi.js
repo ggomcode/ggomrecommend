@@ -45,7 +45,7 @@ function friendlyError(error) {
     return '보관 권한이 없는 계정입니다. 대입통계 허용 목록에 등록된 교사 계정으로 로그인해 주세요.'
   }
   if (/kcue_year_archive|function .* does not exist|PGRST202/i.test(msg)) {
-    return '보관함 기능이 아직 서버에 설치되지 않았습니다. (kcue_supabase_phase6_year_archive.sql 실행 필요)'
+    return '보관함 기능이 아직 서버에 설치되지 않았습니다. 꼼스위트 서버 SQL 을 먼저 실행하세요.'
   }
   return msg || '알 수 없는 오류'
 }

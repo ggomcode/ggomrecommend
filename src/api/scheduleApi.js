@@ -1,5 +1,4 @@
-// 대입 일정 · 학사일정 (구글 시트 대신 Supabase, 학년도별 xlsx 관리)
-//  서버: ggom_scratch/schedule_supabase.sql
+// 대입 일정 · 학사일정 (학년도별 xlsx 관리)
 //  · admission_schedule : 대입 일정 — 한 줄 = 일정 하나 (분류: 주요일정·원서접수마감·4년제·전문대)
 //  · school_events      : 학사일정 — '행사및휴일' A:I 칸 (학교마다 다름)
 import * as XLSX from 'xlsx'
@@ -17,7 +16,7 @@ async function rpc(name, params = {}) {
   if (error) {
     const msg = String(error.message || '')
     if (msg === 'forbidden') throw new Error('권한이 없는 계정입니다. (대입통계 허용 목록에 등록된 교사·관리자만 가능)')
-    if (/Could not find the function|schema cache/.test(msg)) throw new Error('서버에 이 기능이 아직 없습니다. ggom_scratch/schedule_supabase.sql 을 먼저 실행하세요.')
+    if (/Could not find the function|schema cache/.test(msg)) throw new Error('서버에 이 기능이 아직 설치되지 않았습니다. 꼼스위트 서버 SQL 을 먼저 실행하세요.')
     throw new Error(msg || '서버 오류가 발생했습니다.')
   }
   return data

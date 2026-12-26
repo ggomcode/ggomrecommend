@@ -339,7 +339,7 @@ async function getParsedModelList(key, { forceRefresh = false, withProbe = false
 /**
  * 실제 호출 순서 만들기: 선택 모델 → 기본 권장 → 버전 높은 순 일반 모델 → 경량 (최대 4개)
  *  - 검색된(유료 전용 제외) 후보만 사용 (없는 모델 이름으로 404 나는 일 방지)
- *  - 검색이 안 되면 선택 모델과 기존 고정 순서로 시도
+ *  - 검색이 안 되면 선택 모델과 정해 둔 순서로 시도
  */
 async function buildModelChain(key, selectedModel) {
   let parsed = null

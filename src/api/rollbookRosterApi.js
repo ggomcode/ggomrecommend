@@ -1,5 +1,4 @@
-// 출석부 명단·개인별 시간표·출결특기사항(개인별) (구글 시트 '시간표'·'출결사항' 탭 대신 Supabase)
-//  서버: ggom_scratch/rollbook_roster_supabase.sql
+// 출석부 명단·개인별 시간표·출결특기사항(개인별)
 //  · rollbook_timetables     : 학교가 배포한 개인별 시간표 xlsx(B:H 블록)를 학생당 한 줄로 펼쳐 저장 (학년도별)
 //  · rollbook_student_notes  : 학적변동·특수·순회·위탁·파스·현체·학교행사·정기 결석/조퇴 등 기간별 특기사항
 //  · 명단은 재학생 명단(enrolled_students)이 기준, 없거나 아직 진급 전이면 시간표 파일 기준
@@ -33,7 +32,7 @@ async function rpc(name, params = {}) {
   if (error) {
     const msg = String(error.message || '')
     if (msg === 'forbidden') throw new Error('권한이 없는 계정입니다. (대입통계 허용 목록에 등록된 관리 계정만 가능)')
-    if (/Could not find the function|schema cache/.test(msg)) throw new Error('서버에 이 기능이 아직 없습니다. ggom_scratch/rollbook_roster_supabase.sql 을 먼저 실행하세요.')
+    if (/Could not find the function|schema cache/.test(msg)) throw new Error('서버에 이 기능이 아직 설치되지 않았습니다. 꼼스위트 서버 SQL 을 먼저 실행하세요.')
     throw new Error(msg || '서버 오류가 발생했습니다.')
   }
   return data
@@ -172,8 +171,8 @@ export const saveNote = (note) => rpc('rollbook_staff_note_save', { p_note: note
 export const deleteNote = (id) => rpc('rollbook_staff_note_delete', { p_id: Number(id) })
 
 // 교사용 읽기: 출석부와 같은 권한(로그인 교사·관리자 또는 출석부 Secret 링크)으로 그 학년도 시간표 명단·특기사항
-//  rollbook_get_notes (ggom_scratch/rollbook_notes_teacher_read.sql): 메모 종류까지 모두
-//  아직 그 SQL 을 실행하지 않은 학교는 rollbook_get_roster 로 (메모 종류는 빠짐)
+//  rollbook_get_notes: 메모 종류까지 모두
+//  그 서버 함수가 없는 학교는 rollbook_get_roster 로 (메모 종류는 빠짐)
 export async function fetchRosterNotes(year, secretToken = null) {
   const params = { p_year: Number(year), p_secret_token: secretToken || null }
   try {

@@ -1,4 +1,4 @@
-// 구글 시트 '기본통계' · '진급명렬' 대체 (서버: ggom_scratch/kcue_supabase_phase21_year_stats_promotion.sql)
+// 학년도별 기본통계 · 진급명렬
 import { supabase } from '../utils/supabaseClient'
 import { encryptText, hashText } from '../utils/cryptoUtils'
 import { hashPhone } from '../utils/phoneUtils'

@@ -3184,7 +3184,7 @@ export const createRegionalRecommendation = async (body) => {
   }
   const { data, error } = await supabase.from('regional_recommendations').insert(row).select()
   if (error) {
-    if (/term_type/.test(error.message || '')) throw new Error('서버 DB에 수시/정시 구분 열이 없습니다. ggom_scratch/kcue_supabase_phase30_principal_jungsi.sql 을 먼저 실행하세요.')
+    if (/term_type/.test(error.message || '')) throw new Error('서버 DB에 수시/정시 구분 열이 없습니다. 꼼스위트 서버 SQL 을 먼저 실행하세요.')
     throw error
   }
   clearTrackYearCache()

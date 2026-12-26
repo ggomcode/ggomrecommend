@@ -216,7 +216,7 @@
 </template>
 
 <script setup>
-// 학년 출석관리 > 부가 기능 > 개근·정근상 대상조회 (서버 ggom_scratch/rollbook_neis_attendance_awards.sql)
+// 학년 출석관리 > 부가 기능 > 개근·정근상 대상조회
 import { ref, computed, onMounted, watch } from 'vue'
 import * as XLSX from 'xlsx'
 import { parseNeisAttendanceAoa, academicYearOf, tallyOf } from '../../rollbook/neisAttendanceParser'

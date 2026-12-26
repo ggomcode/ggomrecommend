@@ -1,4 +1,4 @@
-// 학년 출석관리 · NEIS 전학년 출결 총괄 + 개근·정근 기준 (서버: ggom_scratch/rollbook_neis_attendance_awards.sql)
+// 학년 출석관리 · NEIS 전학년 출결 총괄 + 개근·정근 기준
 import { supabase } from '../utils/supabaseClient'
 
 async function rpc(name, params = {}) {

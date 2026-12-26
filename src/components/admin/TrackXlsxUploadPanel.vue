@@ -215,7 +215,7 @@ async function onFile(ev) {
   ev.target.value = ''
   if (!f) return
   if (yearCounts.value === null) {
-    say('서버 DB에 대입학년도 열이 아직 없어 올릴 수 없습니다. 이 학교 Supabase SQL Editor에서 ggom_scratch/track_xlsx_upload.sql 을 실행한 뒤 새로고침하세요.', true)
+    say('서버 DB에 대입학년도 열이 아직 없어 올릴 수 없습니다. 이 학교 Supabase SQL Editor에서 꼼스위트 서버 SQL 을 실행한 뒤 새로고침하세요.', true)
     return
   }
   busy.value = true

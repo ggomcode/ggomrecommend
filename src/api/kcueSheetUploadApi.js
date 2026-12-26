@@ -1,5 +1,4 @@
-// 대교협 '수시진학관리' xlsx 업로드 (구글시트 'YYYY수시' 탭 대체)
-// 서버: ggom_scratch/kcue_supabase_phase11_xlsx_upload.sql
+// 대교협 '수시진학관리' xlsx 업로드 (학년도별 수시 지원 자료)
 import * as XLSX from 'xlsx'
 import { supabase } from '../utils/supabaseClient'
 

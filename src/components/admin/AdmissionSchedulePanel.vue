@@ -71,7 +71,7 @@
 </template>
 
 <script setup>
-// 관리자 환경설정: 대입 일정 xlsx 관리 (서버 ggom_scratch/schedule_supabase.sql)
+// 관리자 환경설정: 대입 일정 xlsx 관리
 import { ref, computed, onMounted } from 'vue'
 import {
   ADM_CATEGORIES, ADM_HEADERS, ADM_COL_WIDTHS, listAdmissionSchedule, rollbackAdmissionSchedule, replaceAdmissionSchedule,

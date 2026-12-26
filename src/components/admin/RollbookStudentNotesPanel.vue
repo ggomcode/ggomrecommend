@@ -137,7 +137,7 @@
 </template>
 
 <script setup>
-// 학년 출석관리 > 출결 관리 & 부가기능: 출결특기사항(개인별) (서버 ggom_scratch/rollbook_roster_supabase.sql, 관리 계정만)
+// 학년 출석관리 > 출결 관리 & 부가기능: 출결특기사항(개인별) (관리 계정만)
 import { ref, computed, onMounted } from 'vue'
 import {
   DAYS, NOTE_KINDS, noteKindInfo, listNotes, saveNote, deleteNote,

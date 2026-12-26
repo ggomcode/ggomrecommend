@@ -1,6 +1,6 @@
 /**
  * 학교장추천·농어촌 전형 모집요강 xlsx 업로드 (Supabase 직접 저장, 대입학년도별)
- *  서버 함수: ggom_scratch/track_xlsx_upload.sql (track_upload_replace / _rollback / _history)
+ *  서버 함수: track_upload_replace / _rollback / _history
  */
 import * as XLSX from 'xlsx'
 import { supabase } from '../utils/supabaseClient'
@@ -38,7 +38,7 @@ export async function trackYearCounts(kind, term) {
   return out
 }
 
-const NO_YEAR_COL_MSG = '서버 DB에 대입 연도(admission_year) 열이 없습니다. 이 학교 Supabase SQL Editor에서 ggom_scratch/track_xlsx_upload.sql 을 실행한 뒤 새로고침하세요.'
+const NO_YEAR_COL_MSG = '서버 DB에 대입 연도(admission_year) 열이 없습니다. 이 학교 Supabase SQL Editor에서 꼼스위트 서버 SQL 을 실행한 뒤 새로고침하세요.'
 const isNoYearCol = e => /admission_year/.test(e?.message || '') && /does not exist|schema cache/i.test(e?.message || '')
 
 /** 그 학년도 전체 행 (학추는 term 을 주면 그 구분(수시/정시)만) */
@@ -64,7 +64,7 @@ export async function readTrackFile(kind, file) {
  */
 export async function diffForYear(kind, parsed, year, term) {
   if (kind === 'principal' && !(await hasColumn('regional_recommendations', 'track_category'))) {
-    throw new Error('서버 DB에 전형유형(track_category) 열이 없습니다. 이 학교 Supabase SQL Editor에서 최신 ggom_scratch/track_xlsx_upload.sql 을 실행한 뒤 새로고침하세요.')
+    throw new Error('서버 DB에 전형유형(track_category) 열이 없습니다. 이 학교 Supabase SQL Editor에서 꼼스위트 서버 SQL 을 실행한 뒤 새로고침하세요.')
   }
   if (kind !== 'principal' || !term) {
     const current = await fetchTrackRows(kind, year)
@@ -73,7 +73,7 @@ export async function diffForYear(kind, parsed, year, term) {
     return { diff, currentCount: current.length }
   }
   if (!(await hasColumn('regional_recommendations', 'term_type'))) {
-    throw new Error('서버 DB에 수시/정시 구분(term_type) 열이 없습니다. ggom_scratch/kcue_supabase_phase30_principal_jungsi.sql 을 먼저 실행한 뒤 새로고침하세요.')
+    throw new Error('서버 DB에 수시/정시 구분(term_type) 열이 없습니다. 꼼스위트 서버 SQL 을 먼저 실행한 뒤 새로고침하세요.')
   }
   const wrong = parsed.rows.filter(r => r.term_type && r.term_type !== term)
   if (wrong.length) {

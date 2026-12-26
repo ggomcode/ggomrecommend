@@ -2288,7 +2288,7 @@ async function resetApplicationsOnly() {
   }
 }
 
-// 졸업생 로그인 정보 삭제 (서버: ggom_scratch/kcue_supabase_phase28_graduate_login_reset.sql)
+// 졸업생 로그인 정보 삭제 (서버 함수 app_reset_graduate_logins)
 //   비밀번호(연락처) 확인값 삭제 + 로그인 세션 종료 + 학번 아이디를 '_old_날짜'로 분리 (접수 데이터는 유지)
 async function resetGraduateLogins() {
   if (!supabase) return
@@ -2307,7 +2307,7 @@ async function resetGraduateLogins() {
     const { data, error } = await supabase.rpc('app_reset_graduate_logins')
     if (error) {
       if (/FORBIDDEN/.test(error.message || '')) throw new Error('관리자만 실행할 수 있습니다.')
-      if (/app_reset_graduate_logins/.test(error.message || '')) throw new Error('서버 설정이 필요합니다. ggom_scratch/kcue_supabase_phase28_graduate_login_reset.sql 을 먼저 실행해 주세요.')
+      if (/app_reset_graduate_logins/.test(error.message || '')) throw new Error('서버에 이 기능이 아직 설치되지 않았습니다. 꼼스위트 서버 SQL 을 먼저 실행하세요.')
       throw error
     }
     try {

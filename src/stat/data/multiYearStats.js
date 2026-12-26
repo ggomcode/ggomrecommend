@@ -245,7 +245,7 @@ export function computeYearMultiYearStats(year, rows, totalStudents = null, exam
   let essayCount = 0
   let essayPassCount = 0
   let csatMinCount = 0
-  let csatMinPassCount = 0          // (이전 방식) 최저 있는 지원 중 합격·등록한 건
+  let csatMinPassCount = 0          // 최저 있는 지원 중 합격·등록한 건 (충족 여부와 관계없이)
   let csatMinMet = 0, csatMinNotMet = 0, csatMinUnknown = 0
   let csatMetPassed = 0, csatMetFailed = 0, csatMetPending = 0
   let finalPassCount = 0

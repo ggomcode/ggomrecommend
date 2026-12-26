@@ -1,4 +1,4 @@
-// 학생 로그인·내 정보·회원가입 (서버 확인) — 서버: ggom_scratch/kcue_supabase_phase24_enrolled_students_lockdown.sql
+// 학생 로그인·내 정보·회원가입 (서버 확인)
 //  · 학생 명단(enrolled_students)은 교사·관리자만 직접 읽고 씀. 학생 화면은 이 함수들로만 접근
 import { supabase } from '../utils/supabaseClient'
 

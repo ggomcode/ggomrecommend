@@ -1,5 +1,4 @@
 // 학교 설정: 학년도별 1·2·3학년 학급 수·학생 수, 대입 학년도별 졸업생 학급
-//  서버: ggom_scratch/school_classes_supabase.sql
 //   · school_grade_stats (학사 학년도, 학년) → 학급 수·학생 수. 3학년 값은 대입 통계(대입 학년도 = 학사 + 1)와 같이 저장
 //   · graduate_class_members (대입 학년도, 학생 id) — 졸업생이 로그인할 때 서버가 넣음
 import { supabase } from '../utils/supabaseClient'
@@ -61,7 +60,7 @@ export async function saveGradeStats(schoolYear, rows) {
   const { data, error } = await supabase.rpc('school_grade_stats_save', { p_school_year: Number(schoolYear), p_rows: payload })
   if (error) {
     if (/Could not find the function|schema cache/.test(error.message || '')) {
-      throw new Error('서버 설정이 아직 끝나지 않았습니다. (ggom_scratch/school_classes_supabase.sql 실행 필요)')
+      throw new Error('서버에 이 기능이 아직 설치되지 않았습니다. 꼼스위트 서버 SQL 을 먼저 실행하세요.')
     }
     if (/forbidden/.test(error.message || '')) throw new Error('저장 권한이 없습니다. (허용 목록 교사·관리자만)')
     throw error
@@ -120,7 +119,7 @@ export async function setTeacherInitialPassword(password) {
   const { data, error } = await supabase.rpc('school_teacher_initial_password_set', { p_password: String(password || '') })
   if (error) {
     if (/Could not find the function|schema cache/.test(error.message || '')) {
-      throw new Error('서버 설정이 아직 끝나지 않았습니다. (ggom_scratch/school_classes_supabase.sql 실행 필요)')
+      throw new Error('서버에 이 기능이 아직 설치되지 않았습니다. 꼼스위트 서버 SQL 을 먼저 실행하세요.')
     }
     if (/forbidden/.test(error.message || '')) throw new Error('관리자만 초기 비밀번호를 정할 수 있습니다.')
     throw error

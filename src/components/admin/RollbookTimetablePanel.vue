@@ -72,7 +72,7 @@
 </template>
 
 <script setup>
-// 관리자 환경설정: 출석부 개인별 시간표 xlsx 관리 (서버 ggom_scratch/rollbook_roster_supabase.sql)
+// 관리자 환경설정: 출석부 개인별 시간표 xlsx 관리
 import { ref, computed, onMounted } from 'vue'
 import {
   DAYS, parseTimetableWorkbook, parseFlatTimetable, periodsPerDayFrom, timetablesToAoa,

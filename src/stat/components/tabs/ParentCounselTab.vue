@@ -2686,7 +2686,7 @@ function enrichResultDetail(app, targetGpaVal) {
     }
   }
 
-  // 4) 입력은 되었으나 판정 칸이 애매한 경우 (기존 추정 규칙 유지)
+  // 4) 입력은 되었으나 판정 칸이 애매한 경우 (대학 이름·전형으로 추정)
   const u = String(app.univName || '')
   const g = Number(app.allSubjectGrade || app.score9Grade || app.mainSubjectGrade || targetGpaVal)
   const isPass = evaluateAppPass(app, targetGpaVal)
