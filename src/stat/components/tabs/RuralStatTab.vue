@@ -231,7 +231,7 @@
           <div class="space-y-3">
             <div 
               v-for="t in typeStats" 
-              :key="t.type"
+              :key="t.key"
               class="p-3 rounded-xl border border-slate-100 bg-slate-50/60"
             >
               <div class="flex items-center justify-between text-xs mb-1.5">
@@ -239,9 +239,9 @@
                   <span :class="['w-2.5 h-2.5 rounded-full', t.dotColor]"></span>
                   <span class="font-black text-slate-800">{{ t.label }}</span>
                 </div>
-                <div class="font-mono text-xs">
-                  <strong class="text-slate-900">{{ t.count }}건</strong>
-                  <span class="text-slate-400 text-11 ml-1">({{ t.ratio }}%)</span>
+                <div class="text-xs">
+                  <span class="text-slate-500">지원 </span><strong class="text-slate-900">{{ t.count }}건</strong>
+                  <span class="text-slate-400 text-11 ml-1">· 농어촌 지원의 {{ t.ratio }}%</span>
                 </div>
               </div>
 
@@ -255,11 +255,15 @@
 
               <div class="flex items-center justify-between text-11 text-slate-500 font-medium">
                 <template v-if="!is2027Mode">
-                  <span>합격: <strong class="text-emerald-600 font-bold">{{ t.passCount }}건</strong> ({{ t.passRate }}%, 입력 {{ t.inputRate }}%)</span>
-                  <span>평균내신: <strong class="text-slate-800 font-mono">{{ t.avgGrade }}등급</strong></span>
+                  <span>
+                    합격 <strong class="text-emerald-600 font-bold">{{ t.passCount }}건</strong>
+                    / 결과 입력 {{ t.enteredCount }}건
+                    <template v-if="t.enteredCount > 0">(합격률 {{ t.passRate }}%)</template>
+                  </span>
+                  <span>평균내신 <strong class="text-slate-800 font-mono">{{ t.avgGrade === '-' ? '-' : `${t.avgGrade}등급` }}</strong></span>
                 </template>
                 <template v-else>
-                  <span>평균 지원성적: <strong class="text-slate-800 font-mono">{{ t.avgGrade }}등급</strong></span>
+                  <span>평균 지원성적 <strong class="text-slate-800 font-mono">{{ t.avgGrade === '-' ? '-' : `${t.avgGrade}등급` }}</strong></span>
                   <span>지망생 수: <strong class="text-emerald-700 font-bold">{{ t.uniqueStudents }}명</strong></span>
                 </template>
               </div>
@@ -675,6 +679,9 @@ const rawRuralList = computed(() => {
       dept: app.dept,
       admissionMajorType: app.admissionMajorType || '농어촌특별전형',
       admissionDetailType: app.admissionDetailType,
+      admissionType: app.admissionType || '',
+      schoolType: app.schoolType || '',
+      period: app.period || '',
       grade: app.score9Grade || app.allSubjectGrade || '-',
       region: app.region,
       finalStage: app.finalStage,
@@ -796,22 +803,35 @@ const maxUnivCount = computed(() => {
   return topUnivsList.value.length > 0 ? topUnivsList.value[0].count : 1
 })
 
+// 전형 유형 분류: 전문대는 전형과 상관없이 하나로, 그 밖은 전형 유형(교과·종합·실기·수능) 기준
+function ruralTypeKey(a) {
+  const univ = String(a.univName || '')
+  if (a.schoolType === '전문대' || /전문대|보건대|기능대|폴리텍/.test(univ)) return 'college'
+  const t = `${a.admissionType || ''} ${a.admissionMajorType || ''} ${a.admissionDetailType || ''}`
+  if (t.includes('교과')) return 'gyogwa'
+  if (t.includes('종합')) return 'jonghap'
+  if (t.includes('실기') || t.includes('실적')) return 'silgi'
+  if (t.includes('수능') || a.period === '정시' || a.termType === '정시') return 'csat'
+  return 'other'
+}
+
 // 전형 유형 및 성적대 분포
 const typeStats = computed(() => {
   const types = [
-    { label: '학생부교과 (농어촌)', match: k => k.includes('교과'), dotColor: 'bg-emerald-500', barColor: 'bg-emerald-500' },
-    { label: '학생부종합 (농어촌)', match: k => k.includes('종합'), dotColor: 'bg-teal-500', barColor: 'bg-teal-500' },
-    { label: '실기/실적 (농어촌)', match: k => k.includes('실기'), dotColor: 'bg-amber-500', barColor: 'bg-amber-500' },
-    { label: '기타/수능위주 (정시)', match: k => !k.includes('교과') && !k.includes('종합') && !k.includes('실기'), dotColor: 'bg-indigo-500', barColor: 'bg-indigo-500' }
+    { key: 'gyogwa', label: '학생부교과 (농어촌)', dotColor: 'bg-emerald-500', barColor: 'bg-emerald-500' },
+    { key: 'jonghap', label: '학생부종합 (농어촌)', dotColor: 'bg-teal-500', barColor: 'bg-teal-500' },
+    { key: 'silgi', label: '실기/실적 (농어촌)', dotColor: 'bg-amber-500', barColor: 'bg-amber-500' },
+    { key: 'csat', label: '수능위주 (정시)', dotColor: 'bg-indigo-500', barColor: 'bg-indigo-500' },
+    { key: 'college', label: '전문대 (전 전형)', dotColor: 'bg-pink-500', barColor: 'bg-pink-500' },
+    { key: 'other', label: '기타 (논술 등)', dotColor: 'bg-slate-400', barColor: 'bg-slate-400', hideWhenEmpty: true }
   ]
 
   const total = rawRuralList.value.length || 1
+  const grouped = new Map(types.map(t => [t.key, []]))
+  rawRuralList.value.forEach(a => grouped.get(ruralTypeKey(a)).push(a))
 
-  return types.map(t => {
-    const items = rawRuralList.value.filter(a => {
-      const typeStr = `${a.admissionMajorType || ''} ${a.dept || ''}`
-      return t.match(typeStr)
-    })
+  return types.filter(t => !(t.hideWhenEmpty && grouped.get(t.key).length === 0)).map(t => {
+    const items = grouped.get(t.key)
     const count = items.length
     const ratio = Math.round((count / total) * 100)
     const passCount = items.filter(a => a.isPass).length
@@ -828,6 +848,7 @@ const typeStats = computed(() => {
       ratio,
       passCount,
       passRate,
+      enteredCount,
       inputRate,
       avgGrade,
       uniqueStudents
