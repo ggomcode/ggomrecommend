@@ -2,92 +2,110 @@
   <div class="space-y-6">
     <!-- Top Action & Filter Bar (Screen only) -->
     <div class="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/80 shadow-xs space-y-4 no-print">
-      <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <!-- Title -->
-        <div>
-          <div class="flex-wrap items-center gap-2 flex">
-            <span class="text-xl">📈</span>
-            <h2 class="text-base sm:text-lg font-black text-slate-900 m-0">
-              대학별 대입 합불 산점도 (Scatter Plot)
-            </h2>
-            <span class="px-2 py-0.5 rounded-full text-xs font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
-              {{ chartYearBadgeLabel }}
-            </span>
-          </div>
+      <!-- 제목 · 인쇄 -->
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="text-xl">📈</span>
+          <h2 class="text-base sm:text-lg font-black text-slate-900 m-0">대학별 대입 합불 산점도</h2>
+          <span class="px-2 py-0.5 rounded-full text-xs font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
+            {{ chartYearBadgeLabel }}
+          </span>
         </div>
+        <button
+          v-if="auth.isAdmin"
+          type="button"
+          @click="triggerPrint"
+          class="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-extrabold text-white bg-slate-900 hover:bg-slate-800 rounded-xl transition-all shadow-xs cursor-pointer border-none"
+          :title="`A4 가로 방향 ${totalPages}페이지 전체 인쇄 또는 PDF 저장`"
+        >
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z" /></svg>
+          <span>A4 가로 {{ totalPages }}페이지 인쇄 / PDF</span>
+        </button>
+      </div>
 
-        <!-- Print & Mode Controls -->
-        <div class="flex-wrap items-center gap-2 flex">
-          <!-- View Mode Toggle: Paginated (20 per page) vs All Scroll -->
-          <div class="inline-flex rounded-xl bg-slate-100 p-1 text-xs font-bold">
-            <button
-              type="button"
-              @click="viewMode = 'paginated'"
-              :class="viewMode === 'paginated' ? 'bg-white text-indigo-700 shadow-2xs' : 'text-slate-600 hover:text-slate-900'"
-              class="px-3 py-1.5 rounded-lg border-none cursor-pointer transition-all"
-            >
-              📄 20개씩 분할 (페이지)
-            </button>
-            <button
-              type="button"
-              @click="viewMode = 'all'"
-              :class="viewMode === 'all' ? 'bg-white text-indigo-700 shadow-2xs' : 'text-slate-600 hover:text-slate-900'"
-              class="px-3 py-1.5 rounded-lg border-none cursor-pointer transition-all"
-            >
-              📜 전체 {{ filteredUnivNames.length || 174 }}개 대학 연속
-            </button>
-          </div>
-
-          <!-- 내신 등급제 변환 버튼 (2027 이하: 내신 5등급제 변환 / 2028 이상: 내신 9등급제 변환) -->
+      <!-- 설정: 줄마다 이름표 + 고르는 칸 (연도 → 보기 → 조건 → 결과) -->
+      <div class="rounded-xl border border-slate-200 divide-y divide-slate-100 text-xs text-slate-700">
+        <!-- 1. 연도 (여러 개 고르면 최근 연도일수록 진하게) -->
+        <div class="flex flex-wrap items-center gap-x-2 gap-y-2 px-3 py-2">
+          <span class="w-10 shrink-0 font-black text-slate-500">연도</span>
           <button
+            v-for="yrItem in multiYearLegendItems"
+            :key="yrItem.year"
             type="button"
-            @click="toggleGradeSystemConversion"
-            :class="isGradeSystemConverted
-              ? 'bg-violet-600 text-white border-violet-600 shadow-xs hover:bg-violet-700'
-              : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'"
-            class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-bold cursor-pointer transition-all"
+            :disabled="isLoadingMultiYear || (yrItem.hasDataKnown && !yrItem.hasData)"
+            @click="togglePlotYear(yrItem)"
+            :class="[
+              'inline-flex items-center gap-1 px-2 py-1 rounded-lg border font-bold transition-all',
+              yrItem.hasDataKnown && !yrItem.hasData
+                ? 'border-transparent text-slate-400 line-through opacity-50 cursor-not-allowed bg-transparent'
+                : (yrItem.isSelected
+                    ? 'bg-white border-blue-400 text-slate-900 shadow-2xs cursor-pointer'
+                    : 'bg-slate-50 border-slate-200 text-slate-500 hover:bg-white hover:text-slate-800 cursor-pointer')
+            ]"
+            :title="yrItem.hasDataKnown && !yrItem.hasData
+              ? `${yrItem.year}대입 데이터가 없습니다`
+              : (yrItem.isSelected ? `${yrItem.year}대입 표시 해제` : `${yrItem.year}대입 추가 표시`)"
           >
-            <span>{{ gradeToggleButtonLabel }}</span>
+            <span
+              class="w-2.5 h-2.5 rounded-full inline-block transition-opacity"
+              :class="yrItem.isSelected ? 'opacity-100' : 'opacity-40'"
+              :style="{ backgroundColor: yrItem.color }"
+            ></span>
+            <span>{{ yrItem.year }}</span>
           </button>
-
-          <!-- 최근 5개년 누적 버튼 -->
           <button
             type="button"
             @click="toggleMultiYearCumulative"
             :disabled="isLoadingMultiYear"
             :class="isAllFiveYearsMode
-              ? 'bg-blue-600 text-white border-blue-600 shadow-xs hover:bg-blue-700'
+              ? 'bg-blue-600 text-white border-blue-600 hover:bg-blue-700'
               : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'"
-            class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-bold cursor-pointer transition-all disabled:opacity-60 disabled:cursor-wait"
+            class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border font-bold cursor-pointer transition-all disabled:opacity-60 disabled:cursor-wait"
+            title="최근 5개년을 한꺼번에 켜거나 끕니다"
           >
             <span v-if="isLoadingMultiYear" class="inline-block w-3 h-3 border-2 border-current border-t-transparent rounded-full animate-spin"></span>
-            <span>{{ isLoadingMultiYear ? '5개년 불러오는 중...' : '최근 5개년 누적' }}</span>
-          </button>
-
-          <!-- Print / PDF Button -->
-          <button
-            v-if="auth.isAdmin"
-            type="button"
-            @click="triggerPrint"
-            class="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-extrabold text-white bg-slate-900 hover:bg-slate-800 rounded-xl transition-all shadow-xs cursor-pointer border-none"
-            :title="`A4 가로 방향 ${totalPages}페이지 전체 인쇄 또는 PDF 저장`"
-          >
-            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z" /></svg>
-            <span>A4 가로 {{ totalPages }}페이지 인쇄 / PDF</span>
+            <span>{{ isLoadingMultiYear ? '불러오는 중...' : '5개년 모두' }}</span>
           </button>
         </div>
-      </div>
 
-      <!-- Filters & Search Bar -->
-      <div class="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-100">
-        <div class="flex-wrap items-center gap-2 flex">
-          <!-- Search University -->
-          <div class="relative w-48 sm:w-60">
+        <!-- 2. 보기 (대학 배치 · 내신 등급제) -->
+        <div class="flex flex-wrap items-center gap-x-4 gap-y-2 px-3 py-2">
+          <span class="w-10 shrink-0 font-black text-slate-500">보기</span>
+          <div class="inline-flex rounded-lg bg-slate-100 p-0.5 font-bold">
+            <button
+              v-for="m in [{ v: 'paginated', t: '20개씩 페이지' }, { v: 'all', t: `전체 ${filteredUnivNames.length}개 연속` }]"
+              :key="m.v"
+              type="button"
+              @click="viewMode = m.v"
+              :class="viewMode === m.v ? 'bg-white text-indigo-700 shadow-2xs' : 'text-slate-500 hover:text-slate-900'"
+              class="px-2.5 py-1 rounded-md border-none cursor-pointer transition-all"
+            >{{ m.t }}</button>
+          </div>
+          <div class="inline-flex items-center gap-1.5">
+            <span class="text-slate-500 font-semibold">내신</span>
+            <div class="inline-flex rounded-lg bg-slate-100 p-0.5 font-bold">
+              <button
+                v-for="sys in ['9', '5']"
+                :key="sys"
+                type="button"
+                @click="activeGradeSystem !== sys && toggleGradeSystemConversion()"
+                :class="activeGradeSystem === sys ? 'bg-white text-violet-700 shadow-2xs' : 'text-slate-500 hover:text-slate-900'"
+                class="px-2.5 py-1 rounded-md border-none cursor-pointer transition-all"
+                :title="sys === defaultGradeSystem ? '이 학년도의 기본 등급제' : '기본 등급제에서 바꿔 보기'"
+              >{{ sys }}등급제{{ sys === defaultGradeSystem ? '' : ' (변환)' }}</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 3. 조건 (대학·전형·합불) -->
+        <div class="flex flex-wrap items-center gap-2 px-3 py-2">
+          <span class="w-10 shrink-0 font-black text-slate-500">조건</span>
+          <div class="relative w-48 sm:w-56">
             <input
               v-model="univSearchQuery"
               type="text"
-              placeholder="대학명 검색 (예: 강남대, 가천대...)"
-              class="w-full bg-slate-50 border border-slate-200 rounded-xl text-xs pl-8 pr-3 py-2 text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
+              placeholder="대학명 검색 (예: 강남대)"
+              class="w-full bg-slate-50 border border-slate-200 rounded-lg text-xs pl-8 pr-7 py-1.5 text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
             />
             <div class="absolute inset-y-0 left-0 pl-2.5 flex items-center pointer-events-none text-slate-400">
               <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" /></svg>
@@ -100,11 +118,9 @@
               ✕
             </button>
           </div>
-
-          <!-- Admission Type Filter -->
           <select
             v-model="filterAdmissionType"
-            class="min-w-30 sm:min-w-34 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 px-3 py-2 focus:outline-none"
+            class="bg-slate-50 border border-slate-200 rounded-lg text-xs font-semibold text-slate-700 pl-3 pr-8 py-1.5 focus:outline-none"
           >
             <option value="ALL">전형 전체</option>
             <option value="교과">학생부교과</option>
@@ -112,127 +128,94 @@
             <option value="실기">실기/실적</option>
             <option value="논술">논술</option>
           </select>
-
-          <!-- Result Filter: Pass vs Stage 1 vs Fail -->
           <select
             v-model="filterResult"
-            class="bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 px-3 py-2 focus:outline-none"
+            class="bg-slate-50 border border-slate-200 rounded-lg text-xs font-semibold text-slate-700 pl-3 pr-8 py-1.5 focus:outline-none"
           >
             <option value="ALL">합불 전체</option>
-            <option value="PASS">최종 합격만 (●)</option>
-            <option value="STAGE1">1차합격·최종 미확인만 (초록 ▲)</option>
-            <option value="FAIL">불합격만 (✕)</option>
-            <option value="WAIT_PASS">예비 후 최종합격 (보라 ●)</option>
-            <option value="WAIT_FAIL">예비 후 불합격 (보라 ✕)</option>
-            <option value="WAIT_PENDING">예비·최종 미확인 (보라 ▲)</option>
-            <option value="WAIT_S1_PASS">1차합격·예비 후 최종합격 (남색 ●)</option>
-            <option value="WAIT_S1_FAIL">1차합격·예비 후 불합격 (남색 ✕)</option>
+            <optgroup label="합격 ●">
+              <option value="PASS">합격 전체</option>
+              <option value="WAIT_PASS">예비 후 합격</option>
+              <option value="WAIT_S1_PASS">1차·예비 후 합격</option>
+            </optgroup>
+            <optgroup label="결과 미확인 ▲">
+              <option value="STAGE1">1차 합격 · 미확인</option>
+              <option value="WAIT_PENDING">예비 · 미확인</option>
+            </optgroup>
+            <optgroup label="불합격 ✕">
+              <option value="FAIL">불합격 전체</option>
+              <option value="WAIT_FAIL">예비 후 불합격</option>
+              <option value="WAIT_S1_FAIL">1차·예비 후 불합격</option>
+            </optgroup>
           </select>
-
-          <!-- 최종 결과가 아직 없는 지원을 ▲로 표시 (1차 합격 초록 · 예비 보라, 최종 결과가 있으면 그 결과대로) -->
-          <label class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer transition-colors shadow-2xs select-none">
-            <input
-              type="checkbox"
-              v-model="showStage1Pass"
-              class="rounded text-emerald-600 focus:ring-emerald-500 w-3.5 h-3.5 cursor-pointer"
-            />
-            <span class="inline-flex items-center gap-1 font-bold text-emerald-600">
-              <span class="text-xs">▲</span> 표시
-            </span>
-            <span>(최종 결과 미확인)</span>
-          </label>
-
-          <!-- Reset Filter -->
           <button
             v-if="hasActiveFilters"
             @click="resetScatterFilters"
-            class="px-2.5 py-2 text-xs font-bold text-rose-600 hover:bg-rose-50 rounded-xl transition-colors border border-rose-200 bg-white cursor-pointer"
+            class="px-2.5 py-1.5 text-xs font-bold text-rose-600 hover:bg-rose-50 rounded-lg transition-colors border border-rose-200 bg-white cursor-pointer"
           >
-            필터 초기화
+            조건 초기화
           </button>
         </div>
 
-        <!-- Legend and Count Info -->
-        <div class="flex flex-wrap items-center gap-2 text-xs">
-          <div class="flex items-center gap-2 bg-slate-50 px-3 py-1.5 rounded-xl border border-slate-200 text-slate-700">
-            <span class="inline-flex items-center gap-1 font-bold text-blue-700" title="1차 단계도 예비 번호도 없이 바로 합격 또는 등록">
-              <span class="w-3 h-3 rounded-full bg-blue-600 inline-block"></span> 최초합격 {{ totalDirectPassCount }}건
-            </span>
-            <span class="text-slate-300">|</span>
-            <span class="inline-flex items-center gap-1 font-bold text-emerald-700" title="1차 합격 후 최종 합격">
-              <span class="w-3 h-3 rounded-full bg-emerald-600 inline-block"></span> 1차후 합격 {{ totalStage1FinalPassCount }}건
-            </span>
-            <span class="text-slate-300">|</span>
-            <span 
-              class="inline-flex items-center gap-1 font-bold transition-opacity"
-              :class="showStage1Pass ? 'text-emerald-700' : 'text-slate-500'"
-              title="1차 합격 후 최종 합격·불합격이 아직 입력되지 않은 지원 (예비 번호를 받은 경우 포함). '▲ 표시' 체크를 풀면 산점도에서 숨김"
-            >
-              <span class="text-emerald-600 text-xs font-black">▲</span> 1차합격·최종 미확인 {{ totalStage1PassCount }}건
-            </span>
-            <span class="text-slate-300">|</span>
-            <span class="inline-flex items-center gap-1 font-bold text-rose-600" title="최종 불합격">
-              <span class="text-rose-500 font-black text-sm">✕</span> 불합격 {{ totalFailCount }}건
-            </span>
-            <span class="text-slate-300">|</span>
-            <span class="inline-flex items-center gap-1 font-bold" style="color:#6d28d9" title="예비 번호를 받은 뒤 최종 합격 (충원합격 등)">
-              <span class="w-3 h-3 rounded-full inline-block" style="background:#6d28d9"></span> 예비후 합격 {{ totalWaitPassCount }}건
-            </span>
-            <span class="inline-flex items-center gap-1 font-bold" style="color:#6d28d9" title="예비 번호를 받은 뒤 최종 불합격">
-              <span class="font-black text-sm">✕</span> 예비후 불합격 {{ totalWaitFailCount }}건
-            </span>
+        <!-- 4. 결과 (요약 한 줄, '자세히'로 경로별 건수 펼침) -->
+        <div class="px-3 py-2 space-y-2">
+          <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
+            <span class="w-10 shrink-0 font-black text-slate-500">결과</span>
             <span
-              class="inline-flex items-center gap-1 font-bold transition-opacity"
-              :class="showStage1Pass ? 'text-violet-700' : 'text-slate-500'"
-              title="예비 번호만 받고 최종 합격·불합격이 아직 입력되지 않은 지원. '▲ 표시' 체크를 풀면 산점도에서 숨김"
+              v-for="g in legendGroups"
+              :key="g.title"
+              class="inline-flex items-center gap-1.5 font-bold transition-opacity"
+              :class="g.dim ? 'opacity-40' : ''"
             >
-              <span class="font-black text-xs">▲</span> 예비·최종 미확인 {{ totalWaitPendingCount }}건
+              <span v-if="g.shape === 'dot'" class="w-2.5 h-2.5 rounded-full inline-block bg-blue-600"></span>
+              <span v-else class="font-black" :class="g.shape === 'tri' ? 'text-emerald-600' : 'text-rose-600'">{{ g.shape === 'tri' ? '▲' : '✕' }}</span>
+              <span class="text-slate-600">{{ g.title }}</span>
+              <strong class="text-sm font-black text-slate-900 tabular-nums">{{ g.total }}</strong>
+              <label
+                v-if="g.shape === 'tri'"
+                class="inline-flex items-center gap-1 ml-0.5 px-1.5 py-0.5 rounded-md border border-slate-200 bg-white font-semibold text-slate-500 cursor-pointer select-none"
+                title="체크를 풀면 ▲(최종 결과 미확인) 점을 산점도에서 숨깁니다"
+              >
+                <input type="checkbox" v-model="showStage1Pass" class="rounded text-emerald-600 focus:ring-emerald-500 w-3 h-3 cursor-pointer" />
+                표시
+              </label>
             </span>
-            <span class="inline-flex items-center gap-1 font-bold" style="color:#312e81" title="1차 합격 후 예비 번호를 받고 최종 합격">
-              <span class="w-3 h-3 rounded-full inline-block" style="background:#312e81"></span> 1차·예비후 합격 {{ totalWaitS1PassCount }}건
-            </span>
-            <span class="inline-flex items-center gap-1 font-bold" style="color:#312e81" title="1차 합격 후 예비 번호를 받고 최종 불합격">
-              <span class="font-black text-sm">✕</span> 1차·예비후 불합격 {{ totalWaitS1FailCount }}건
-            </span>
-            <span class="text-slate-300">|</span>
-            <span class="text-slate-500">총 {{ totalPlotItemsCount }}건 ({{ filteredUnivNames.length }}개교)</span>
+            <span class="text-slate-400">전체 <strong class="text-slate-700 tabular-nums">{{ totalPlotItemsCount }}</strong>건 · {{ filteredUnivNames.length }}개교</span>
+            <button
+              type="button"
+              @click="legendOpen = !legendOpen"
+              class="ml-auto px-2 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 font-bold text-slate-600 cursor-pointer"
+            >
+              {{ legendOpen ? '접기 ▴' : '자세히 ▾' }}
+            </button>
           </div>
 
-          <!-- 연도 선택 및 색상 농도 범례 (디폴트: 현재 대입학년도만 표시) -->
-          <div
-            class="flex flex-wrap items-center gap-1.5 bg-blue-50/70 px-3 py-1 rounded-xl border border-blue-200/80 text-11 font-bold text-slate-700"
-            title="연도를 클릭해 표시할 대입 연도를 선택하세요 (멀티 선택 시 최근 연도일수록 진하게 표시됩니다)"
-          >
-            <span class="text-slate-600 mr-0.5">연도:</span>
-            <button
-              v-for="yrItem in multiYearLegendItems"
-              :key="yrItem.year"
-              type="button"
-              :disabled="isLoadingMultiYear || (yrItem.hasDataKnown && !yrItem.hasData)"
-              @click="togglePlotYear(yrItem)"
-              :class="[
-                'inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border text-11 font-bold transition-all',
-                yrItem.hasDataKnown && !yrItem.hasData
-                  ? 'border-transparent text-slate-400 line-through opacity-50 cursor-not-allowed bg-transparent'
-                  : (yrItem.isSelected
-                      ? 'bg-white border-blue-400 text-slate-900 shadow-2xs cursor-pointer'
-                      : 'bg-transparent border-transparent text-slate-500 hover:bg-white/70 hover:text-slate-800 cursor-pointer')
-              ]"
-              :title="yrItem.hasDataKnown && !yrItem.hasData
-                ? `${yrItem.year}대입 데이터가 없습니다`
-                : (yrItem.isSelected ? `${yrItem.year}대입 표시 해제` : `${yrItem.year}대입 추가 표시`)"
-            >
-              <span
-                class="w-2.5 h-2.5 rounded-full inline-block transition-opacity"
-                :class="yrItem.isSelected ? 'opacity-100' : 'opacity-40'"
-                :style="{ backgroundColor: yrItem.color }"
-              ></span>
-              <span>{{ yrItem.year }}</span>
-            </button>
+          <!-- 경로별 건수: 색은 산점도 점과 같음 -->
+          <div v-if="legendOpen" class="flex flex-wrap gap-x-5 gap-y-2 pl-12">
+            <div v-for="g in legendGroups" :key="`d-${g.title}`" class="flex flex-col gap-1">
+              <div class="text-10 font-bold text-slate-400">{{ g.title }} {{ g.shape === 'dot' ? '●' : (g.shape === 'tri' ? '▲' : '✕') }}</div>
+              <div class="flex flex-wrap gap-1.5">
+                <div
+                  v-for="it in g.items"
+                  :key="it.label"
+                  :title="it.desc"
+                  class="flex flex-col px-2 py-1 rounded-lg bg-slate-50 border border-slate-200 min-w-16 transition-opacity"
+                  :class="g.dim ? 'opacity-40' : ''"
+                >
+                  <span class="inline-flex items-center gap-1 text-11 font-bold whitespace-nowrap" :style="{ color: it.color }">
+                    <span v-if="g.shape === 'dot'" class="w-2.5 h-2.5 rounded-full inline-block" :style="{ background: it.color }"></span>
+                    <span v-else class="font-black text-xs leading-none">{{ g.shape === 'tri' ? '▲' : '✕' }}</span>
+                    {{ it.label }}
+                  </span>
+                  <span class="text-sm font-black text-slate-800 tabular-nums">
+                    {{ it.count }}<span class="text-10 font-semibold text-slate-400 ml-0.5">건</span>
+                  </span>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       </div>
-
       <!-- Pagination Bar (When viewMode === 'paginated') -->
       <div v-if="viewMode === 'paginated' && !univSearchQuery" class="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-100">
         <div class="flex items-center gap-1.5">
@@ -650,9 +633,6 @@ const activeGradeSystem = computed(() => {
   if (!isGradeSystemConverted.value) return defaultGradeSystem.value
   return defaultGradeSystem.value === '9' ? '5' : '9'
 })
-const gradeToggleButtonLabel = computed(() => {
-  return activeGradeSystem.value === '9' ? '내신 5등급제 변환' : '내신 9등급제 변환'
-})
 
 function toggleGradeSystemConversion() {
   isGradeSystemConverted.value = !isGradeSystemConverted.value
@@ -1056,6 +1036,42 @@ const waitCount = (cat) => currentFilteredApplications.value.filter(app => evalu
 const totalWaitPassCount = computed(() => waitCount('WAIT_PASS'))
 const totalWaitFailCount = computed(() => waitCount('WAIT_FAIL'))
 const totalWaitPendingCount = computed(() => currentFilteredApplications.value.filter(app => evaluateResult(app).isWaitPending).length)
+
+// 결과 요약: 결과별 묶음 (색은 산점도 점과 같음), '자세히'를 누르면 경로별 건수
+const legendOpen = ref(false)
+const legendGroups = computed(() => {
+  const groups = [
+    {
+      title: '합격',
+      shape: 'dot',
+      items: [
+        { label: '최초', shape: 'dot', color: '#2563eb', count: totalDirectPassCount.value, desc: '1차 단계도 예비 번호도 없이 바로 합격 또는 등록' },
+        { label: '1차 후', shape: 'dot', color: '#059669', count: totalStage1FinalPassCount.value, desc: '1차 합격 후 최종 합격' },
+        { label: '예비 후', shape: 'dot', color: '#6d28d9', count: totalWaitPassCount.value, desc: '예비 번호를 받은 뒤 최종 합격 (충원합격 등)' },
+        { label: '1차·예비 후', shape: 'dot', color: '#312e81', count: totalWaitS1PassCount.value, desc: '1차 합격 후 예비 번호를 받고 최종 합격' }
+      ]
+    },
+    {
+      title: '결과 미확인',
+      shape: 'tri',
+      dim: !showStage1Pass.value,
+      items: [
+        { label: '1차 합격', shape: 'tri', color: '#059669', count: totalStage1PassCount.value, desc: '1차 합격 후 최종 결과가 아직 없음 (예비 번호를 받은 경우 포함). 표시 체크를 풀면 산점도에서 숨김' },
+        { label: '예비', shape: 'tri', color: '#7c3aed', count: totalWaitPendingCount.value, desc: '예비 번호만 받고 최종 결과가 아직 없음. 표시 체크를 풀면 산점도에서 숨김' }
+      ]
+    },
+    {
+      title: '불합격',
+      shape: 'cross',
+      items: [
+        { label: '예비 없이', shape: 'cross', color: '#e11d48', count: totalFailCount.value, desc: '예비 번호 없이 최종 불합격 (1차 합격 후 불합격 포함)' },
+        { label: '예비 후', shape: 'cross', color: '#6d28d9', count: totalWaitFailCount.value, desc: '예비 번호를 받은 뒤 최종 불합격' },
+        { label: '1차·예비 후', shape: 'cross', color: '#312e81', count: totalWaitS1FailCount.value, desc: '1차 합격 후 예비 번호를 받고 최종 불합격' }
+      ]
+    }
+  ]
+  return groups.map(g => ({ ...g, total: g.items.reduce((sum, it) => sum + it.count, 0) }))
+})
 const totalWaitS1PassCount = computed(() => waitCount('WAIT_S1_PASS'))
 const totalWaitS1FailCount = computed(() => waitCount('WAIT_S1_FAIL'))
 
