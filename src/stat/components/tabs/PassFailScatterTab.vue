@@ -24,7 +24,7 @@
       </div>
 
       <!-- 설정(왼쪽) + '자세히'를 누르면 경로별 건수 표(오른쪽) -->
-      <div class="flex flex-col xl:flex-row xl:items-start gap-3">
+      <div class="flex flex-col xl:flex-row xl:items-stretch gap-3">
       <!-- 설정: 줄마다 이름표 + 고르는 칸 (연도 → 보기 → 조건 → 결과) -->
       <div class="flex-1 min-w-0 rounded-xl border border-slate-200 divide-y divide-slate-100 text-xs text-slate-700">
         <!-- 1. 연도 (여러 개 고르면 최근 연도일수록 진하게) -->
@@ -195,9 +195,10 @@
       </div>
 
       <!-- 경로별 건수 표: 칸의 표시·색은 산점도 점과 같음 -->
+      <!-- 왼쪽 설정과 높이를 맞추고(줄 높이가 늘어남), 폭은 화면의 2/5 -->
+      <div v-if="legendOpen" class="xl:w-2/5 shrink-0 flex">
       <table
-        v-if="legendOpen"
-        class="shrink-0 self-start text-xs border border-slate-200 rounded-xl overflow-hidden border-separate border-spacing-0 bg-white"
+        class="w-full h-full text-sm border border-slate-200 rounded-xl overflow-hidden border-separate border-spacing-0 bg-white"
       >
         <thead>
           <tr class="bg-slate-50 text-slate-500">
@@ -234,6 +235,7 @@
           </tr>
         </tbody>
       </table>
+      </div>
       </div>
       <!-- Pagination Bar (When viewMode === 'paginated') -->
       <div v-if="viewMode === 'paginated' && !univSearchQuery" class="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-100">
@@ -1093,7 +1095,7 @@ const legendGroups = computed(() => {
   return groups.map(g => ({ ...g, total: g.items.reduce((sum, it) => sum + it.count, 0) }))
 })
 
-// 경로별 건수 표: 줄 = 경로(바로 / 1차 후 / 예비 후 / 1차·예비 후), 칸 = 합격·미확인·불합격
+// 경로별 건수 표: 줄 = 경로(최초 / 1차 후 / 예비 후 / 1차·예비 후), 칸 = 합격·미확인·불합격
 // 칸마다 산점도에 찍히는 표시와 색을 그대로 씀 (1차 합격 후 미확인은 예비를 받았어도 초록 ▲, 예비 없는 1차 후 불합격은 빨간 ✕)
 const resultMatrix = computed(() => {
   const n = { direct: [0, 0, 0], s1: [0, 0, 0], wait: [0, 0, 0], s1wait: [0, 0, 0] }
@@ -1109,7 +1111,7 @@ const resultMatrix = computed(() => {
   const RED = '#e11d48', GREEN = '#059669', VIOLET = '#6d28d9', INDIGO = '#312e81'
   // 예비 번호가 있어도 최종 결과가 없거나(1차 합격 → 초록 ▲) 예비 없이 불합격이면 그 표시를 따름
   const rows = [
-    { label: '바로', desc: '1차 단계도 예비 번호도 없음', cells: [cell(n.direct[0], '●', '#2563eb'), null, cell(n.direct[2], '✕', RED)] },
+    { label: '최초', desc: '1차 단계도 예비 번호도 없음', cells: [cell(n.direct[0], '●', '#2563eb'), null, cell(n.direct[2], '✕', RED)] },
     { label: '1차 후', desc: '1차 합격, 예비 번호 없음', cells: [cell(n.s1[0], '●', GREEN), cell(n.s1[1], '▲', GREEN), cell(n.s1[2], '✕', RED)] },
     { label: '예비 후', desc: '1차 없이 예비 번호를 받음', cells: [cell(n.wait[0], '●', VIOLET), cell(n.wait[1], '▲', '#7c3aed'), cell(n.wait[2], '✕', VIOLET)] },
     { label: '1차·예비 후', desc: '1차 합격 후 예비 번호를 받음', cells: [cell(n.s1wait[0], '●', INDIGO), cell(n.s1wait[1], '▲', GREEN), cell(n.s1wait[2], '✕', INDIGO)] }
