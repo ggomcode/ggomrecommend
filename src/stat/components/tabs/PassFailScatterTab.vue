@@ -23,8 +23,10 @@
         </button>
       </div>
 
+      <!-- 설정(왼쪽) + '자세히'를 누르면 경로별 건수 표(오른쪽) -->
+      <div class="flex flex-col xl:flex-row xl:items-start gap-3">
       <!-- 설정: 줄마다 이름표 + 고르는 칸 (연도 → 보기 → 조건 → 결과) -->
-      <div class="rounded-xl border border-slate-200 divide-y divide-slate-100 text-xs text-slate-700">
+      <div class="flex-1 min-w-0 rounded-xl border border-slate-200 divide-y divide-slate-100 text-xs text-slate-700">
         <!-- 1. 연도 (여러 개 고르면 최근 연도일수록 진하게) -->
         <div class="flex flex-wrap items-center gap-x-2 gap-y-2 px-3 py-2">
           <span class="w-10 shrink-0 font-black text-slate-500">연도</span>
@@ -157,8 +159,8 @@
           </button>
         </div>
 
-        <!-- 4. 결과 (요약 한 줄, '자세히'로 경로별 건수 펼침) -->
-        <div class="px-3 py-2 space-y-2">
+        <!-- 4. 결과 (요약 한 줄, '자세히'로 오른쪽에 경로별 건수 표) -->
+        <div class="px-3 py-2">
           <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
             <span class="w-10 shrink-0 font-black text-slate-500">결과</span>
             <span
@@ -186,35 +188,52 @@
               @click="legendOpen = !legendOpen"
               class="ml-auto px-2 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 font-bold text-slate-600 cursor-pointer"
             >
-              {{ legendOpen ? '접기 ▴' : '자세히 ▾' }}
+              {{ legendOpen ? '표 닫기 ◂' : '자세히 ▸' }}
             </button>
           </div>
-
-          <!-- 경로별 건수: 색은 산점도 점과 같음 -->
-          <div v-if="legendOpen" class="flex flex-wrap gap-x-5 gap-y-2 pl-12">
-            <div v-for="g in legendGroups" :key="`d-${g.title}`" class="flex flex-col gap-1">
-              <div class="text-10 font-bold text-slate-400">{{ g.title }} {{ g.shape === 'dot' ? '●' : (g.shape === 'tri' ? '▲' : '✕') }}</div>
-              <div class="flex flex-wrap gap-1.5">
-                <div
-                  v-for="it in g.items"
-                  :key="it.label"
-                  :title="it.desc"
-                  class="flex flex-col px-2 py-1 rounded-lg bg-slate-50 border border-slate-200 min-w-16 transition-opacity"
-                  :class="g.dim ? 'opacity-40' : ''"
-                >
-                  <span class="inline-flex items-center gap-1 text-11 font-bold whitespace-nowrap" :style="{ color: it.color }">
-                    <span v-if="g.shape === 'dot'" class="w-2.5 h-2.5 rounded-full inline-block" :style="{ background: it.color }"></span>
-                    <span v-else class="font-black text-xs leading-none">{{ g.shape === 'tri' ? '▲' : '✕' }}</span>
-                    {{ it.label }}
-                  </span>
-                  <span class="text-sm font-black text-slate-800 tabular-nums">
-                    {{ it.count }}<span class="text-10 font-semibold text-slate-400 ml-0.5">건</span>
-                  </span>
-                </div>
-              </div>
-            </div>
-          </div>
         </div>
+      </div>
+
+      <!-- 경로별 건수 표: 칸의 표시·색은 산점도 점과 같음 -->
+      <table
+        v-if="legendOpen"
+        class="shrink-0 self-start text-xs border border-slate-200 rounded-xl overflow-hidden border-separate border-spacing-0 bg-white"
+      >
+        <thead>
+          <tr class="bg-slate-50 text-slate-500">
+            <th class="px-3 py-1.5 text-left font-bold border-b border-slate-200">경로</th>
+            <th class="px-3 py-1.5 text-right font-bold border-b border-slate-200">합격 ●</th>
+            <th class="px-3 py-1.5 text-right font-bold border-b border-slate-200" :class="showStage1Pass ? '' : 'opacity-40'">미확인 ▲</th>
+            <th class="px-3 py-1.5 text-right font-bold border-b border-slate-200">불합격 ✕</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="row in resultMatrix.rows" :key="row.label">
+            <td class="px-3 py-1 font-bold text-slate-600 whitespace-nowrap border-b border-slate-100" :title="row.desc">{{ row.label }}</td>
+            <td
+              v-for="(cell, ci) in row.cells"
+              :key="ci"
+              class="px-3 py-1 text-right whitespace-nowrap border-b border-slate-100"
+              :class="ci === 1 && !showStage1Pass ? 'opacity-40' : ''"
+            >
+              <template v-if="cell">
+                <span class="font-black mr-1" :style="{ color: cell.color }">{{ cell.mark }}</span>
+                <strong class="font-black text-slate-800 tabular-nums">{{ cell.count }}</strong>
+              </template>
+              <span v-else class="text-slate-300">–</span>
+            </td>
+          </tr>
+          <tr class="bg-slate-50">
+            <td class="px-3 py-1 font-black text-slate-700">합계</td>
+            <td
+              v-for="(t, ti) in resultMatrix.totals"
+              :key="ti"
+              class="px-3 py-1 text-right font-black text-slate-900 tabular-nums"
+              :class="ti === 1 && !showStage1Pass ? 'opacity-40' : ''"
+            >{{ t }}</td>
+          </tr>
+        </tbody>
+      </table>
       </div>
       <!-- Pagination Bar (When viewMode === 'paginated') -->
       <div v-if="viewMode === 'paginated' && !univSearchQuery" class="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-100">
@@ -887,6 +906,7 @@ function evaluateResult(app) {
     isStage1Pending,
     isWaitPending,
     isStage1Passed,
+    hasWaitNumber,
     isFail: !isFinalPass && !isStage1Pending && !isWaitPending
   }
 }
@@ -1071,6 +1091,31 @@ const legendGroups = computed(() => {
     }
   ]
   return groups.map(g => ({ ...g, total: g.items.reduce((sum, it) => sum + it.count, 0) }))
+})
+
+// 경로별 건수 표: 줄 = 경로(바로 / 1차 후 / 예비 후 / 1차·예비 후), 칸 = 합격·미확인·불합격
+// 칸마다 산점도에 찍히는 표시와 색을 그대로 씀 (1차 합격 후 미확인은 예비를 받았어도 초록 ▲, 예비 없는 1차 후 불합격은 빨간 ✕)
+const resultMatrix = computed(() => {
+  const n = { direct: [0, 0, 0], s1: [0, 0, 0], wait: [0, 0, 0], s1wait: [0, 0, 0] }
+  for (const app of currentFilteredApplications.value) {
+    const r = evaluateResult(app)
+    const col = r.isFinalPass ? 0 : (r.isStage1Pending || r.isWaitPending) ? 1 : 2
+    const row = r.isStage1Passed
+      ? (r.hasWaitNumber ? 's1wait' : 's1')
+      : (r.hasWaitNumber ? 'wait' : 'direct')
+    n[row][col]++
+  }
+  const cell = (count, mark, color) => ({ count, mark, color })
+  const RED = '#e11d48', GREEN = '#059669', VIOLET = '#6d28d9', INDIGO = '#312e81'
+  // 예비 번호가 있어도 최종 결과가 없거나(1차 합격 → 초록 ▲) 예비 없이 불합격이면 그 표시를 따름
+  const rows = [
+    { label: '바로', desc: '1차 단계도 예비 번호도 없음', cells: [cell(n.direct[0], '●', '#2563eb'), null, cell(n.direct[2], '✕', RED)] },
+    { label: '1차 후', desc: '1차 합격, 예비 번호 없음', cells: [cell(n.s1[0], '●', GREEN), cell(n.s1[1], '▲', GREEN), cell(n.s1[2], '✕', RED)] },
+    { label: '예비 후', desc: '1차 없이 예비 번호를 받음', cells: [cell(n.wait[0], '●', VIOLET), cell(n.wait[1], '▲', '#7c3aed'), cell(n.wait[2], '✕', VIOLET)] },
+    { label: '1차·예비 후', desc: '1차 합격 후 예비 번호를 받음', cells: [cell(n.s1wait[0], '●', INDIGO), cell(n.s1wait[1], '▲', GREEN), cell(n.s1wait[2], '✕', INDIGO)] }
+  ]
+  const totals = [0, 1, 2].map(i => Object.values(n).reduce((sum, v) => sum + v[i], 0))
+  return { rows, totals }
 })
 const totalWaitS1PassCount = computed(() => waitCount('WAIT_S1_PASS'))
 const totalWaitS1FailCount = computed(() => waitCount('WAIT_S1_FAIL'))
