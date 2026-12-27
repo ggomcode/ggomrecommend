@@ -120,26 +120,26 @@
           >
             <option value="ALL">합불 전체</option>
             <option value="PASS">최종 합격만 (●)</option>
-            <option value="STAGE1">1차합격 후 불합격만 (초록 ✕)</option>
+            <option value="STAGE1">1차합격·최종 미확인만 (초록 ▲)</option>
             <option value="FAIL">불합격만 (✕)</option>
-            <option value="WAIT_PASS">예비 후 최종합격 (보라 ○)</option>
+            <option value="WAIT_PASS">예비 후 최종합격 (보라 ●)</option>
             <option value="WAIT_FAIL">예비 후 불합격 (보라 ✕)</option>
-            <option value="WAIT_S1_PASS">1차합격·예비 후 최종합격 (남색 ○)</option>
+            <option value="WAIT_PENDING">예비·최종 미확인 (보라 ▲)</option>
+            <option value="WAIT_S1_PASS">1차합격·예비 후 최종합격 (남색 ●)</option>
             <option value="WAIT_S1_FAIL">1차합격·예비 후 불합격 (남색 ✕)</option>
           </select>
 
-          <!-- Option Checkbox: 1차합격 표시 (불합격은 초록 ✕, 최종 결과 미기재는 초록 ▲) -->
+          <!-- 최종 결과가 아직 없는 지원을 ▲로 표시 (1차 합격 초록 · 예비 보라, 최종 결과가 있으면 그 결과대로) -->
           <label class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer transition-colors shadow-2xs select-none">
             <input
               type="checkbox"
               v-model="showStage1Pass"
               class="rounded text-emerald-600 focus:ring-emerald-500 w-3.5 h-3.5 cursor-pointer"
             />
-            <span>1차합격 표시 (</span>
             <span class="inline-flex items-center gap-1 font-bold text-emerald-600">
-              <span class="text-xs">✕</span> 초록 표시
+              <span class="text-xs">▲</span> 표시
             </span>
-            <span>)</span>
+            <span>(최종 결과 미확인)</span>
           </label>
 
           <!-- Reset Filter -->
@@ -155,8 +155,8 @@
         <!-- Legend and Count Info -->
         <div class="flex flex-wrap items-center gap-2 text-xs">
           <div class="flex items-center gap-2 bg-slate-50 px-3 py-1.5 rounded-xl border border-slate-200 text-slate-700">
-            <span class="inline-flex items-center gap-1 font-bold text-blue-700" title="1차 단계 없이 최종 합격 또는 등록">
-              <span class="w-3 h-3 rounded-full bg-blue-600 inline-block"></span> 최종합격 {{ totalDirectPassCount }}건
+            <span class="inline-flex items-center gap-1 font-bold text-blue-700" title="1차 단계도 예비 번호도 없이 바로 합격 또는 등록">
+              <span class="w-3 h-3 rounded-full bg-blue-600 inline-block"></span> 최초합격 {{ totalDirectPassCount }}건
             </span>
             <span class="text-slate-300">|</span>
             <span class="inline-flex items-center gap-1 font-bold text-emerald-700" title="1차 합격 후 최종 합격">
@@ -166,9 +166,9 @@
             <span 
               class="inline-flex items-center gap-1 font-bold transition-opacity"
               :class="showStage1Pass ? 'text-emerald-700' : 'text-slate-500'"
-              title="1차 합격 후 최종 불합격(초록 ✕) 또는 최종 결과 미기재(초록 ▲). 체크를 풀면 빨간 ✕로 표시"
+              title="1차 합격 후 최종 합격·불합격이 아직 입력되지 않은 지원 (예비 번호를 받은 경우 포함). '▲ 표시' 체크를 풀면 산점도에서 숨김"
             >
-              <span class="text-emerald-600 text-xs font-black">✕</span> 1차합격 후 불합격·미기재 {{ totalStage1PassCount }}건
+              <span class="text-emerald-600 text-xs font-black">▲</span> 1차합격·최종 미확인 {{ totalStage1PassCount }}건
             </span>
             <span class="text-slate-300">|</span>
             <span class="inline-flex items-center gap-1 font-bold text-rose-600" title="최종 불합격">
@@ -176,13 +176,20 @@
             </span>
             <span class="text-slate-300">|</span>
             <span class="inline-flex items-center gap-1 font-bold" style="color:#6d28d9" title="예비 번호를 받은 뒤 최종 합격 (충원합격 등)">
-              <span class="font-black text-sm">○</span> 예비후 합격 {{ totalWaitPassCount }}건
+              <span class="w-3 h-3 rounded-full inline-block" style="background:#6d28d9"></span> 예비후 합격 {{ totalWaitPassCount }}건
             </span>
             <span class="inline-flex items-center gap-1 font-bold" style="color:#6d28d9" title="예비 번호를 받은 뒤 최종 불합격">
               <span class="font-black text-sm">✕</span> 예비후 불합격 {{ totalWaitFailCount }}건
             </span>
+            <span
+              class="inline-flex items-center gap-1 font-bold transition-opacity"
+              :class="showStage1Pass ? 'text-violet-700' : 'text-slate-500'"
+              title="예비 번호만 받고 최종 합격·불합격이 아직 입력되지 않은 지원. '▲ 표시' 체크를 풀면 산점도에서 숨김"
+            >
+              <span class="font-black text-xs">▲</span> 예비·최종 미확인 {{ totalWaitPendingCount }}건
+            </span>
             <span class="inline-flex items-center gap-1 font-bold" style="color:#312e81" title="1차 합격 후 예비 번호를 받고 최종 합격">
-              <span class="font-black text-sm">○</span> 1차·예비후 합격 {{ totalWaitS1PassCount }}건
+              <span class="w-3 h-3 rounded-full inline-block" style="background:#312e81"></span> 1차·예비후 합격 {{ totalWaitS1PassCount }}건
             </span>
             <span class="inline-flex items-center gap-1 font-bold" style="color:#312e81" title="1차 합격 후 예비 번호를 받고 최종 불합격">
               <span class="font-black text-sm">✕</span> 1차·예비후 불합격 {{ totalWaitS1FailCount }}건
@@ -422,7 +429,7 @@
           <span 
             :class="[
               'px-1.5 py-0.5 rounded text-10 font-black shrink-0',
-              (hoveredPoint.markerType === 'wait_pass' || hoveredPoint.markerType === 'wait_fail')
+              (hoveredPoint.markerType === 'wait_pass' || hoveredPoint.markerType === 'wait_fail' || hoveredPoint.markerType === 'wait_pending')
                 ? 'bg-violet-600 text-white'
                 : (hoveredPoint.markerType === 'wait_s1_pass' || hoveredPoint.markerType === 'wait_s1_fail')
                 ? 'bg-indigo-900 text-white'
@@ -634,7 +641,7 @@ const univSearchQuery = ref('')
 // 전형 필터 = 위쪽 공통 필터의 '전형'(selectedType)과 같은 값 (이 탭에서는 위쪽 전형 칸을 숨김)
 const filterAdmissionType = selectedType // ALL, 교과, 종합, 실기, 논술
 const filterResult = ref('ALL') // ALL, PASS, STAGE1, FAIL
-const showStage1Pass = ref(true) // 1차합격 후 불합격을 초록 ✕(최종 결과 미기재는 초록 ▲)로 구분 표시 (기본 켬)
+const showStage1Pass = ref(true) // 최종 결과 미확인 ▲ 표시 (1차 합격 초록 · 예비 보라, 끄면 숨김, 기본 켬)
 
 // 내신 등급제 변환 (2027 이하: 디폴트 9등급 + '내신 5등급제 변환' / 2028 이상: 디폴트 5등급 + '내신 9등급제 변환')
 const isGradeSystemConverted = ref(false)
@@ -878,25 +885,29 @@ function evaluateResult(app) {
   const finalRes = String(app.finalStage || '').trim()
   const isFinalPass = (finalRes.includes('합격') || finalRes.includes('충원') || finalRes.includes('최초') || app.registerStatus === 'Y') && !finalRes.includes('불합')
 
-  const isStage1PassFinalFail = !isFinalPass && isStage1Passed
+  const isFinalFail = finalRes.includes('불합')
+  // 1차 합격 후 최종 합격·불합격이 아직 없는 상태 (초록 ▲)
+  const isStage1Pending = isStage1Passed && !isFinalPass && !isFinalFail
 
   // 예비 번호를 받은 뒤 결과 (후보순위가 있고 '후보순위없음'이 아님 + 최종 합격 또는 불합격이 확정된 경우)
   const rank = String(app.candidateRank || '').trim()
   const hasWaitNumber = rank !== '' && !rank.includes('없음')
-  const isFinalFail = finalRes.includes('불합')
   let waitCategory = null
   if (hasWaitNumber && (isFinalPass || isFinalFail)) {
     waitCategory = isFinalPass
       ? (isStage1Passed ? 'WAIT_S1_PASS' : 'WAIT_PASS')
       : (isStage1Passed ? 'WAIT_S1_FAIL' : 'WAIT_FAIL')
   }
+  // 예비 번호만 받고 최종 결과가 아직 없는 상태 (보라 ▲)
+  const isWaitPending = hasWaitNumber && !isStage1Passed && !isFinalPass && !isFinalFail
 
   return {
     waitCategory,
     isFinalPass,
-    isStage1PassFinalFail,
+    isStage1Pending,
+    isWaitPending,
     isStage1Passed,
-    isFail: !isFinalPass
+    isFail: !isFinalPass && !isStage1Pending && !isWaitPending
   }
 }
 
@@ -951,9 +962,9 @@ const filteredUnivNames = computed(() => {
       if (filterResult.value !== 'ALL') {
         const res = evaluateResult(app)
         if (filterResult.value === 'PASS' && !res.isFinalPass) continue
-        if (filterResult.value === 'STAGE1' && !res.isStage1PassFinalFail) continue
+        if (filterResult.value === 'STAGE1' && !res.isStage1Pending) continue
         if (filterResult.value === 'FAIL' && !res.isFail) continue
-        if (filterResult.value.startsWith('WAIT_') && res.waitCategory !== filterResult.value) continue
+        if (filterResult.value === 'WAIT_PENDING' ? !res.isWaitPending : (filterResult.value.startsWith('WAIT_') && res.waitCategory !== filterResult.value)) continue
       }
       univHasMatch.add(uName)
     }
@@ -1008,9 +1019,9 @@ const currentFilteredApplications = computed(() => {
     if (filterResult.value !== 'ALL') {
       const res = evaluateResult(app)
       if (filterResult.value === 'PASS' && !res.isFinalPass) return false
-      if (filterResult.value === 'STAGE1' && !res.isStage1PassFinalFail) return false
+      if (filterResult.value === 'STAGE1' && !res.isStage1Pending) return false
       if (filterResult.value === 'FAIL' && !res.isFail) return false
-      if (filterResult.value.startsWith('WAIT_') && res.waitCategory !== filterResult.value) return false
+      if (filterResult.value === 'WAIT_PENDING' ? !res.isWaitPending : (filterResult.value.startsWith('WAIT_') && res.waitCategory !== filterResult.value)) return false
     }
     return true
   })
@@ -1033,17 +1044,18 @@ const totalStage1FinalPassCount = computed(() => {
 })
 
 const totalStage1PassCount = computed(() => {
-  return currentFilteredApplications.value.filter(app => { const r = evaluateResult(app); return r.isStage1PassFinalFail && !r.waitCategory }).length
+  return currentFilteredApplications.value.filter(app => { const r = evaluateResult(app); return r.isStage1Pending && !r.waitCategory }).length
 })
 
 const totalFailCount = computed(() => {
   return currentFilteredApplications.value.filter(app => { const r = evaluateResult(app); return r.isFail && !r.waitCategory }).length
 })
 
-// 예비 번호를 받은 뒤 결과 4종 (보라 ○/✕ · 남색 ○/✕)
+// 예비 번호를 받은 뒤 결과 4종 (보라 ●/✕ · 남색 ●/✕)
 const waitCount = (cat) => currentFilteredApplications.value.filter(app => evaluateResult(app).waitCategory === cat).length
 const totalWaitPassCount = computed(() => waitCount('WAIT_PASS'))
 const totalWaitFailCount = computed(() => waitCount('WAIT_FAIL'))
+const totalWaitPendingCount = computed(() => currentFilteredApplications.value.filter(app => evaluateResult(app).isWaitPending).length)
 const totalWaitS1PassCount = computed(() => waitCount('WAIT_S1_PASS'))
 const totalWaitS1FailCount = computed(() => waitCount('WAIT_S1_FAIL'))
 

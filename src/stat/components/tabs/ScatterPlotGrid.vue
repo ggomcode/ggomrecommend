@@ -89,12 +89,12 @@
                 @mouseenter="handleMouseEnter(pt, $event)"
                 @mouseleave="handleMouseLeave"
               >
-                <!-- 예비 번호를 받은 뒤: 최종합격 ○ / 불합격 ✕ — 보라(바로 지원) · 남색(1차 합격 후) -->
+                <!-- 예비 번호를 받은 뒤: 최종합격 ● / 불합격 ✕ — 보라(바로 지원) · 남색(1차 합격 후) -->
                 <span
                   v-if="pt.markerType === 'wait_pass' || pt.markerType === 'wait_s1_pass'"
-                  :class="ui.waitRing(pt.markerType === 'wait_s1_pass')"
+                  :class="ui.waitDot(pt.markerType === 'wait_s1_pass')"
                   :style="pt.customColor ? { color: pt.customColor } : undefined"
-                >○</span>
+                >●</span>
                 <span
                   v-else-if="pt.markerType === 'wait_fail' || pt.markerType === 'wait_s1_fail'"
                   :class="ui.cross(pt.markerType === 'wait_s1_fail' ? 'waitS1' : 'waitP')"
@@ -106,12 +106,12 @@
                   :class="ui.dot(pt.markerType === 'pass_stage1')"
                   :style="pt.customColor ? { color: pt.customColor } : undefined"
                 >●</span>
-                <!-- 1차 합격 후 최종 불합격: 초록 ✕ / 1차 합격 후 최종 결과 미기재: 초록 ▲ -->
+                <!-- 최종 결과 미확인: 1차 합격 후 초록 ▲ / 예비 번호만 받은 경우 보라 ▲ -->
                 <span
-                  v-else-if="pt.markerType === 'stage1' && pt.stage1FinalFail"
-                  :class="ui.cross('stage1')"
+                  v-else-if="pt.markerType === 'wait_pending'"
+                  :class="ui.waitTriangle"
                   :style="pt.customColor ? { color: pt.customColor } : undefined"
-                >✕</span>
+                >▲</span>
                 <span
                   v-else-if="pt.markerType === 'stage1'"
                   :class="ui.triangle"
@@ -175,15 +175,16 @@ const ui = {
   vLine: 'absolute top-0 bottom-0 w-px bg-slate-200 translate-x-[-0.5px] print:bg-slate-300!',
   vLineHalf: 'absolute top-0 bottom-0 w-px border-l border-dotted border-slate-100 translate-x-[-0.5px] print:border-slate-200!',
   markerItem: 'absolute top-1/2 -translate-x-1/2 -translate-y-1/2 flex items-center justify-center transition-transform duration-100 select-none',
-  // 표시: ● 최종합격(파랑, 1차 합격 후 초록) / ○ 예비 후 합격(보라, 1차 합격 후 남색) / ▲ 1차 합격 / ✕ 불합격
+  // 표시: ● 최초합격(파랑, 1차 합격 후 초록) / ● 예비 후 합격(보라, 1차 합격 후 남색) / ▲ 결과 미확인(1차 합격 초록, 예비 보라) / ✕ 불합격
   dot: (stage1) => `text-13 ${SYMBOL} ${stage1 ? 'text-emerald-600 print:text-emerald-700' : 'text-blue-600 print:text-blue-700'}`,
-  waitRing: (s1) => `text-14 font-black ${SYMBOL} ${s1 ? 'text-indigo-900' : 'text-violet-600 print:text-violet-700'}`,
+  waitDot: (s1) => `text-13 ${SYMBOL} ${s1 ? 'text-indigo-900' : 'text-violet-600 print:text-violet-700'}`,
   triangle: `text-11 ${SYMBOL} text-emerald-600 print:text-emerald-700`,
+  waitTriangle: `text-11 ${SYMBOL} text-violet-600 print:text-violet-700`,
   cross: (kind) => `text-11 font-extrabold ${SYMBOL} ${
     kind === 'stage1' ? 'text-emerald-600' : kind === 'waitS1' ? 'text-indigo-900' : kind === 'waitP' ? 'text-violet-600 print:text-violet-700' : 'text-rose-600 print:text-rose-700'}`,
 }
 
-// 합격 계열 표시(●·○)인지
+// 합격 계열 표시(●)인지
 const isPassLikeMarker = (t) => t === 'pass' || t === 'pass_stage1' || t === 'wait_pass' || t === 'wait_s1_pass'
 
 const given = defineProps({
@@ -363,12 +364,28 @@ const scatterLayoutData = computed(() => {
       markerType = isStage1Passed ? 'pass_stage1' : 'pass'
       isPass = true
       resultText = app.registerStatus === 'Y' ? '최종합격(등록)' : (finalRes || '최종합격')
-      resultBadge = isStage1Passed ? '1차후 최종합격' : '최종합격'
-    } else if (isStage1Passed) {
+      resultBadge = isStage1Passed ? '1차후 최종합격' : '최초합격'
+    } else if (isStage1Passed && !isFinalFail) {
+      // 1차 합격 후 최종 결과 미확인 (예비 번호를 받은 경우 포함): 초록 ▲ (표시를 끄면 찍지 않음)
+      if (!given.showStage1Pass) continue
       isStage1Pass = true
-      markerType = given.showStage1Pass ? 'stage1' : 'fail'
-      resultText = finalRes ? `1차합격 후 ${finalRes}` : '1차합격 (최종결과 미기재)'
-      resultBadge = finalRes.includes('불합') ? '1차합격 후 불합격' : '1차합격'
+      markerType = 'stage1'
+      resultText = finalRes
+        ? `1차합격 후 ${finalRes}`
+        : (hasWaitNumber ? `1차합격 · 예비 ${waitRank} (최종결과 미확인)` : '1차합격 (최종결과 미확인)')
+      resultBadge = '1차합격 · 최종 미확인'
+    } else if (hasWaitNumber && !isStage1Passed && !isFinalFail) {
+      // 예비 번호만 받고 최종 결과 미확인: 보라 ▲ (표시를 끄면 찍지 않음)
+      if (!given.showStage1Pass) continue
+      markerType = 'wait_pending'
+      resultText = `예비 ${waitRank} (최종결과 미확인)`
+      resultBadge = '예비 · 최종 미확인'
+    } else if (isStage1Passed) {
+      // 1차 합격 후 최종 불합격: 최종 결과대로 불합격 ✕
+      isStage1Pass = true
+      markerType = 'fail'
+      resultText = `1차합격 후 ${finalRes}`
+      resultBadge = '1차합격 후 불합격'
     } else {
       markerType = 'fail'
       resultText = finalRes || s1 || '불합격'
@@ -381,7 +398,7 @@ const scatterLayoutData = computed(() => {
       ? getMultiYearMarkerColor(markerType, given.baseAcademicYear, appYear)
       : null
     const yearDiff = Math.max(0, Math.min(4, Number(given.baseAcademicYear) - Number(appYear)))
-    const basePriority = isPassLikeMarker(markerType) ? 30 : ((markerType === 'stage1' || markerType === 'wait_fail' || markerType === 'wait_s1_fail') ? 20 : 10)
+    const basePriority = isPassLikeMarker(markerType) ? 30 : ((markerType === 'stage1' || markerType === 'wait_pending' || markerType === 'wait_fail' || markerType === 'wait_s1_fail') ? 20 : 10)
     const zIndex = basePriority + (4 - yearDiff)
 
     map[uName].push({
@@ -396,7 +413,6 @@ const scatterLayoutData = computed(() => {
       percentile: pos.percentile,
       leftPct: scaledLeftPct,
       customColor,
-      stage1FinalFail: isStage1Pass && finalRes.includes('불합'),   // 1차 합격 후 최종 불합격 → 초록 ✕
       zIndex,
       isPass,
       isStage1Pass,
@@ -421,7 +437,7 @@ const scatterLayoutData = computed(() => {
   for (const uName of Object.keys(map)) {
     const list = map[uName]
     // Sort primarily by axis position, secondarily by marker precedence (pass/pass_stage1 -> stage1 -> fail), then newer year first
-    const markerOrder = { pass: 1, pass_stage1: 2, wait_pass: 2, wait_s1_pass: 2, stage1: 3, wait_fail: 3, wait_s1_fail: 3, fail: 4 }
+    const markerOrder = { pass: 1, pass_stage1: 2, wait_pass: 2, wait_s1_pass: 2, stage1: 3, wait_pending: 3, wait_fail: 3, wait_s1_fail: 3, fail: 4 }
     list.sort((a, b) =>
       a.leftPct - b.leftPct ||
       ((markerOrder[a.markerType] || 3) - (markerOrder[b.markerType] || 3)) ||

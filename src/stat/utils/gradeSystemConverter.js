@@ -138,6 +138,7 @@ export const MULTI_YEAR_COLOR_PALETTES = {
   // 예비 번호를 받은 뒤 결과: 보라(바로 지원) / 남색(1차 합격 후). 파랑·초록·빨강과 겹치지 않게 보라는 밝은 쪽, 남색은 어두운 쪽 계열
   wait_pass: ['#7c3aed', '#8b5cf6', '#a78bfa', '#c4b5fd', '#ddd6fe'],
   wait_fail: ['#7c3aed', '#8b5cf6', '#a78bfa', '#c4b5fd', '#ddd6fe'],
+  wait_pending: ['#7c3aed', '#8b5cf6', '#a78bfa', '#c4b5fd', '#ddd6fe'],
   wait_s1_pass: ['#312e81', '#3730a3', '#4338ca', '#6366f1', '#818cf8'],
   wait_s1_fail: ['#312e81', '#3730a3', '#4338ca', '#6366f1', '#818cf8']
 }
