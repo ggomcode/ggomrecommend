@@ -68,6 +68,48 @@ export async function saveGradeStats(schoolYear, rows) {
   return data || []
 }
 
+/**
+ * 반별 학생 수 (대입 통계의 '○반 재학생')
+ *  학교 설정에서 입력한 값(manual)이 있으면 그것, 없고 지금 학년도면 학생 관리 명단(roster)을 반별로 센 값
+ * → { manual: {1: 28, …}, roster: {…}, source: 'manual'|'roster'|'none', counts: {…} } (서버 SQL 실행 전이면 null)
+ */
+export async function getClassStudentCounts(schoolYear, grade = 3) {
+  if (!supabase) return null
+  const { data, error } = await supabase.rpc('school_class_student_counts_get', {
+    p_school_year: Number(schoolYear),
+    p_grade: Number(grade),
+    p_allow_roster: Number(schoolYear) === getSeniorSchoolYear(),
+  })
+  if (error || !data) return null
+  const toNum = (o) => Object.fromEntries(Object.entries(o || {}).map(([k, v]) => [Number(k), Number(v)]))
+  const manual = toNum(data.manual)
+  const roster = toNum(data.roster)
+  return { manual, roster, source: data.source || 'none', counts: Object.keys(manual).length ? manual : roster }
+}
+
+/** 반별 학생 수 저장 (관리자). counts = {1: 28, 2: '', …} 빈 값은 지움 */
+export async function saveClassStudentCounts(schoolYear, grade, counts) {
+  if (!supabase) throw new Error('Supabase가 설정되지 않았습니다.')
+  const payload = {}
+  for (const [k, v] of Object.entries(counts || {})) {
+    if (v === '' || v == null) continue
+    const n = Number(v)
+    if (!Number.isInteger(n) || n < 0 || n > 100) throw new Error(`${k}반 학생 수는 0~100 사이 정수로 입력하세요.`)
+    payload[String(Number(k))] = n
+  }
+  const { error } = await supabase.rpc('school_class_student_counts_save', {
+    p_school_year: Number(schoolYear), p_grade: Number(grade), p_counts: payload,
+  })
+  if (error) {
+    if (/Could not find the function|schema cache/.test(error.message || '')) {
+      throw new Error('서버에 반별 학생 수 기능이 아직 없습니다. class_student_counts.sql 을 먼저 실행하세요.')
+    }
+    if (/forbidden/.test(error.message || '')) throw new Error('저장 권한이 없습니다. (관리자만)')
+    throw error
+  }
+  return getClassStudentCounts(schoolYear, grade)
+}
+
 /** 학년도·학년의 학급 수 (없으면 null) */
 export function classCountOf(stats, schoolYear, grade) {
   const row = (stats || []).find((s) => Number(s.school_year) === Number(schoolYear) && Number(s.grade) === Number(grade))

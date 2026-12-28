@@ -42,6 +42,7 @@ import {
  * (기기 시간대와 무관하게 한국시간 기준으로 전환)
  */
 import { getCurrentAcademicYear } from '../../utils/academicYear.js'
+import { getClassStudentCounts } from '../../api/schoolClassesApi.js'
 export { getCurrentAcademicYear }
 
 /**
@@ -526,6 +527,16 @@ const isLoadingYearData = ref(false)
 const hasLoadedYearData = ref(false)
 const yearDataError = ref(null)
 const basicSchoolStats = ref({})
+// 반별 3학년 학생 수 { 대입학년도: { 반: 명 } } — 학교 설정 입력값, 없으면 (지금 학년도만) 학생 관리 명단으로 셈
+const classStudentCountsByYear = ref({})
+async function loadClassStudentCounts(admissionYear, forceReload = false) {
+  const y = String(admissionYear)
+  if (!forceReload && classStudentCountsByYear.value[y]) return
+  try {
+    const res = await getClassStudentCounts(Number(y) - 1, 3)
+    classStudentCountsByYear.value = { ...classStudentCountsByYear.value, [y]: res?.counts || {} }
+  } catch (e) { /* 없으면 '-' */ }
+}
 
 let activeLoadSeq = 0
 let initInFlightPromise = null
@@ -1039,6 +1050,7 @@ async function applyYearAndScope(year, scope, forceReload = false) {
   localStorage.setItem('ggs_stat_selected_scope', scope)
   // 대입통계시스템 전체 AI 분석 리포트 비동기 동반 로드
   loadComprehensiveAiReport(strYear)
+  loadClassStudentCounts(strYear, forceReload)
   yearDataError.value = null
 
   isLoadingYearData.value = true
@@ -1537,7 +1549,7 @@ export function useStatData() {
     if (!applications.value || applications.value.length === 0) return '-'
     const cls = Number(selectedClass.value)
     if (!isNaN(cls) && cls >= 1 && cls <= 30) {
-      return CLASS_STUDENT_COUNTS[cls] || '-'
+      return classStudentCountsByYear.value[selectedAcademicYear.value]?.[cls] || CLASS_STUDENT_COUNTS[cls] || '-'
     }
     if (selectedClass.value === '졸업생' || selectedClass.value === 'GRADUATE') {
       return currentStats.value.totalStudents

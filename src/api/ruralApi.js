@@ -1459,117 +1459,19 @@ export async function checkRuralSystemOpenStatus() {
     const jungsiStartStr = configMap['jungsi_apply_start_date'];
     const jungsiEndStr = configMap['jungsi_apply_end_date'];
 
-    let isSusiOpen = false;
-    let isJungsiOpen = false;
-    let activeTerm = '수시';
+    // 열기/닫기는 관리자가 [모듈 관리]의 농어촌 모듈 토글로만 정함 (원서접수 일정으로 자동 오픈하지 않음)
+    //  일정은 지금이 수시인지 정시인지 표시(구분)에만 씀: 수시 접수 마감일이 지나면 '정시'
+    const todayStr = now.toLocaleDateString('sv-SE', { timeZone: 'Asia/Seoul' });
+    const activeTerm = (susiEndStr && todayStr > susiEndStr) ? '정시' : '수시';
+    const isOpen = isEnabled;
+    const isSusiOpen = isOpen && activeTerm === '수시';
+    const isJungsiOpen = isOpen && activeTerm === '정시';
+    const periodState = isOpen ? 'open' : 'closed';
+    const statusText = isOpen ? `🟢 접수 진행 중 (${activeTerm})` : '🔒 접수 마감';
     let reason = '';
-
-    // 1. 수시 원서접수 기간 검사 (수시 시작일 18일 전부터 마감일까지)
-    if (susiStartStr && susiEndStr) {
-      const susiStart = new Date(`${susiStartStr}T00:00:00`);
-      const susiEnd = new Date(`${susiEndStr}T23:59:59`);
-
-      if (!isNaN(susiStart.getTime()) && !isNaN(susiEnd.getTime())) {
-        const susiOpenStart = new Date(susiStart);
-        susiOpenStart.setDate(susiOpenStart.getDate() - 18);
-
-        if (now >= susiOpenStart && now <= susiEnd) {
-          isSusiOpen = true;
-          activeTerm = '수시';
-        }
-      }
-    } else if (susiEndStr) {
-      const susiEnd = new Date(`${susiEndStr}T23:59:59`);
-      if (!isNaN(susiEnd.getTime()) && now <= susiEnd) {
-        isSusiOpen = true;
-        activeTerm = '수시';
-      }
-    } else {
-      // 마감일/시작일 미설정 시 기본 오픈
-      isSusiOpen = true;
-      activeTerm = '수시';
-    }
-
-    // 2. 정시 원서접수 기간 검사 (시작일 15일 전부터 마감일까지 오픈)
-    if (jungsiStartStr && jungsiEndStr) {
-      const jungsiStart = new Date(`${jungsiStartStr}T00:00:00`);
-      const jungsiEnd = new Date(`${jungsiEndStr}T23:59:59`);
-
-      if (!isNaN(jungsiStart.getTime()) && !isNaN(jungsiEnd.getTime())) {
-        const jungsiOpenStart = new Date(jungsiStart);
-        jungsiOpenStart.setDate(jungsiOpenStart.getDate() - 15); // 15일 전부터
-
-        if (now >= jungsiOpenStart && now <= jungsiEnd) {
-          isJungsiOpen = true;
-          if (!isSusiOpen) {
-            activeTerm = '정시';
-          }
-        }
-      }
-    }
-
-    const isOpen = isEnabled && (isSusiOpen || isJungsiOpen);
-
-    let periodState = 'open';
-    let statusText = `🟢 접수 진행 중 (${activeTerm})`;
-
-    if (!isOpen) {
-      let isBeforeSusi = false;
-      let isAfterSusi = false;
-      let isBeforeJungsi = false;
-
-      if (susiStartStr) {
-        const susiStart = new Date(`${susiStartStr}T00:00:00`);
-        if (!isNaN(susiStart.getTime())) {
-          const susiOpenStart = new Date(susiStart);
-          susiOpenStart.setDate(susiOpenStart.getDate() - 18);
-          if (now < susiOpenStart) {
-            isBeforeSusi = true;
-          }
-        }
-      }
-
-      if (susiEndStr) {
-        const susiEnd = new Date(`${susiEndStr}T23:59:59`);
-        if (!isNaN(susiEnd.getTime()) && now > susiEnd) {
-          isAfterSusi = true;
-        }
-      }
-
-      if (jungsiStartStr) {
-        const jungsiStart = new Date(`${jungsiStartStr}T00:00:00`);
-        if (!isNaN(jungsiStart.getTime())) {
-          const jungsiOpenStart = new Date(jungsiStart);
-          jungsiOpenStart.setDate(jungsiOpenStart.getDate() - 15);
-          if (now < jungsiOpenStart) {
-            isBeforeJungsi = true;
-          }
-        }
-      }
-
-      if (isBeforeSusi) {
-        periodState = 'before';
-        statusText = '⚪ 접수 전';
-      } else if (isAfterSusi) {
-        if (jungsiStartStr && isBeforeJungsi) {
-          periodState = 'before';
-          statusText = '⚪ 접수 전 (정시)';
-        } else {
-          periodState = 'closed';
-          statusText = '🔒 접수 마감';
-        }
-      } else {
-        periodState = 'closed';
-        statusText = '🔒 접수 마감';
-      }
-    }
 
     if (!isEnabled) {
       reason = '농어촌 전형 추천자 관리 시스템이 비활성화되어 있습니다.';
-    } else if (!isOpen) {
-      reason = periodState === 'before'
-        ? '현재 농어촌 전형 원서접수 전 기간입니다.'
-        : '현재 농어촌 전형 원서접수가 마감되었습니다.';
     }
 
     return {
@@ -1634,9 +1536,9 @@ export function sortRuralTracks(rows) {
 
 /**
  * 정시 원서접수 일정 기준 농어촌 모집요강 기본 구분 (수시/정시/전체) 반환
- * - 정시원서접수 16일전까지: '수시'
- * - 정시원서접수 15일전부터 마감일까지: '정시'
- * - 정시원서접수 마감일 다음날부터: 'all' (전체)
+ * - 수시 원서접수 마감일까지: '수시'
+ * - 수시 마감 다음날부터 정시 마감일까지: '정시'
+ * - 정시 원서접수 마감일 다음날부터: 'all' (전체)
  */
 export async function getRuralDefaultTerm() {
   try {
@@ -1648,34 +1550,14 @@ export async function getRuralDefaultTerm() {
       }
     });
 
-    const jungsiStartStr = configMap['jungsi_apply_start_date'];
+    const susiEndStr = configMap['susi_apply_end_date'];
     const jungsiEndStr = configMap['jungsi_apply_end_date'];
+    const todayStr = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Seoul' });
 
-    const now = new Date();
-    const todayStr = now.toLocaleDateString('sv-SE', { timeZone: 'Asia/Seoul' });
-
-    if (jungsiStartStr && jungsiEndStr) {
-      const jungsiStart = new Date(`${jungsiStartStr}T00:00:00`);
-      const jungsiEnd = new Date(`${jungsiEndStr}T23:59:59`);
-
-      if (!isNaN(jungsiStart.getTime()) && !isNaN(jungsiEnd.getTime())) {
-        const fifteenDaysBefore = new Date(jungsiStart);
-        fifteenDaysBefore.setDate(fifteenDaysBefore.getDate() - 15);
-        const fifteenDaysBeforeStr = fifteenDaysBefore.toLocaleDateString('sv-SE', { timeZone: 'Asia/Seoul' });
-
-        const dayAfterEnd = new Date(jungsiEnd);
-        dayAfterEnd.setDate(dayAfterEnd.getDate() + 1);
-        const dayAfterEndStr = dayAfterEnd.toLocaleDateString('sv-SE', { timeZone: 'Asia/Seoul' });
-
-        if (todayStr < fifteenDaysBeforeStr) {
-          return '수시';
-        } else if (todayStr >= fifteenDaysBeforeStr && todayStr <= jungsiEndStr) {
-          return '정시';
-        } else if (todayStr >= dayAfterEndStr) {
-          return 'all';
-        }
-      }
-    }
+    // 정시 접수 마감 뒤: 전체 / 수시 접수 마감 뒤: 정시 / 그 전: 수시
+    if (jungsiEndStr && todayStr > jungsiEndStr) return 'all';
+    if (susiEndStr && todayStr > susiEndStr) return '정시';
+    return '수시';
   } catch (e) {
     console.error('Failed to compute rural default term:', e);
   }

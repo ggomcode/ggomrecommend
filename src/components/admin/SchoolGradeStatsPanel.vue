@@ -82,6 +82,37 @@
       <p class="text-10 text-slate-400 m-0 mt-1">한 학년의 학급 수·학생 수를 모두 비우고 저장하면 그 학년 값이 지워집니다 (그 학년도는 등록된 반을 모두 보여 줌).</p>
     </div>
 
+    <!-- 3학년 반별 학생 수 (대입 통계에서 학급을 골랐을 때 '○반 재학생' 인원) -->
+    <div class="pt-3 border-t border-slate-100 space-y-2">
+      <div class="flex flex-wrap items-center gap-2">
+        <p class="text-sm font-bold text-slate-900 m-0">👥 3학년 반별 학생 수</p>
+        <select v-model="ccYear" @change="loadClassCounts" class="text-xs px-2 py-1 rounded border border-slate-300 bg-white font-bold" style="min-width: 7.5rem">
+          <option v-for="y in ccYearOptions" :key="y" :value="y">{{ y }}학년도</option>
+        </select>
+        <span class="text-11 text-slate-500">대입 통계에서 학급을 고르면 이 인원이 '○반 재학생'으로 나옵니다.</span>
+      </div>
+      <p class="text-11 text-slate-500 m-0 leading-relaxed">
+        비워 두면 <b>지금 학년도</b>는 학생 관리 명단의 3학년 재학생을 반별로 세어 씁니다 (회색 숫자). 지난 학년도는 입력해야 나옵니다.
+      </p>
+      <div v-if="ccLoading" class="text-xs text-slate-400">불러오는 중…</div>
+      <template v-else>
+        <div class="flex flex-wrap gap-1.5">
+          <label v-for="c in ccClassNos" :key="c" class="flex flex-col items-center text-10 font-bold text-slate-600">
+            {{ c }}반
+            <input v-model="ccInputs[c]" type="number" min="0" max="100" :placeholder="ccRoster[c] != null ? String(ccRoster[c]) : '명'"
+              class="w-14 mt-0.5 px-1 py-1 rounded border border-slate-300 text-center text-xs placeholder:text-slate-400" @keydown.enter="saveClassCounts" />
+          </label>
+        </div>
+        <div class="flex flex-wrap items-center gap-2 text-11">
+          <button type="button" :disabled="ccBusy" @click="saveClassCounts"
+            class="px-3 py-1 rounded bg-blue-600 text-white font-bold disabled:opacity-40">{{ ccBusy ? '저장 중…' : '반별 학생 수 저장' }}</button>
+          <span class="text-slate-500">입력 합계 <b class="text-slate-800">{{ ccSum }}명</b><template v-if="ccTotal"> / 3학년 학생 수 {{ ccTotal }}명</template></span>
+          <span v-if="ccTotal && ccSum && ccSum !== ccTotal" class="text-amber-600 font-bold">합계가 3학년 학생 수와 다릅니다</span>
+          <span v-if="ccMsg" class="font-bold" :class="ccMsg.startsWith('❌') ? 'text-rose-600' : 'text-emerald-600'">{{ ccMsg }}</span>
+        </div>
+      </template>
+    </div>
+
     <!-- % 인원 재계산 (정보공시 학생 수 기준) -->
     <div class="pt-3 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
       <p class="text-xs text-slate-500 m-0 flex-1 leading-relaxed">
@@ -109,9 +140,9 @@
 <script setup>
 // 관리자 > 학교 설정: 학년도별 1·2·3학년 학급 수·학생 수 (서버 school_grade_stats, 3학년은 대입 통계와 같이 저장)
 //  저장 → 그 학년도 학급 수만큼 교사 계정(teacher_학년_반)이 없으면 만듦 + 졸업생 학급 계정(teacher_0_0)
-import { ref, onMounted } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { supabase } from '../../utils/supabaseClient'
-import { getGradeStats, saveGradeStats, disclosureFromStats, getTeacherInitialPassword, setTeacherInitialPassword } from '../../api/schoolClassesApi'
+import { getGradeStats, saveGradeStats, disclosureFromStats, getTeacherInitialPassword, setTeacherInitialPassword, getClassStudentCounts, saveClassStudentCounts } from '../../api/schoolClassesApi'
 import { listClassRooms, saveClassRoom, setDisclosureCount, syncRegionalToUniversities } from '../../api/selectionDesk.js'
 import { getSeniorSchoolYear } from '../../utils/academicYear'
 
@@ -190,7 +221,63 @@ async function load() {
     isLoading.value = false
   }
 }
-onMounted(() => { load(); loadPassword() })
+// ── 3학년 반별 학생 수 ──
+const ccYear = ref(String(seniorYear))
+const ccInputs = ref({})
+const ccRoster = ref({})
+const ccLoading = ref(false)
+const ccBusy = ref(false)
+const ccMsg = ref('')
+const ccYearOptions = computed(() => {
+  const ys = new Set(rows.value.filter((r) => !r.isNew && /^\d{4}$/.test(String(r.year))).map((r) => String(r.year)))
+  ys.add(String(seniorYear))
+  return [...ys].sort((a, b) => Number(b) - Number(a))
+})
+const ccRow = computed(() => rows.value.find((r) => !r.isNew && String(r.year) === ccYear.value))
+const ccClassNos = computed(() => {
+  const n = countOf(ccRow.value?.v?.[3]?.c)
+  const keys = [...Object.keys(ccInputs.value), ...Object.keys(ccRoster.value)].map(Number).filter((k) => k > 0)
+  const max = Math.max(n, ...keys, 0) || 11
+  return Array.from({ length: max }, (_, i) => i + 1)
+})
+const ccTotal = computed(() => countOf(ccRow.value?.v?.[3]?.s))
+const ccSum = computed(() => ccClassNos.value.reduce((sum, c) => {
+  const v = ccInputs.value[c]
+  const n = v === '' || v == null ? Number(ccRoster.value[c] || 0) : Number(v)
+  return sum + (Number.isFinite(n) ? n : 0)
+}, 0))
+
+async function loadClassCounts() {
+  ccLoading.value = true
+  ccMsg.value = ''
+  try {
+    const res = await getClassStudentCounts(ccYear.value, 3)
+    const m = res?.manual || {}
+    ccInputs.value = Object.fromEntries(Object.entries(m).map(([k, v]) => [Number(k), String(v)]))
+    ccRoster.value = res?.roster || {}
+    if (!res) ccMsg.value = '❌ 서버에 반별 학생 수 기능이 아직 없습니다 (class_student_counts.sql 실행 필요)'
+  } finally {
+    ccLoading.value = false
+  }
+}
+
+async function saveClassCounts() {
+  ccBusy.value = true
+  ccMsg.value = ''
+  try {
+    const res = await saveClassStudentCounts(ccYear.value, 3, ccInputs.value)
+    ccInputs.value = Object.fromEntries(Object.entries(res?.manual || {}).map(([k, v]) => [Number(k), String(v)]))
+    ccRoster.value = res?.roster || {}
+    ccMsg.value = '✓ 저장됨'
+    setTimeout(() => { ccMsg.value = '' }, 2000)
+  } catch (e) {
+    ccMsg.value = '❌ ' + e.message
+  } finally {
+    ccBusy.value = false
+  }
+}
+
+onMounted(() => { load(); loadPassword(); loadClassCounts() })
 defineExpose({ reload: load })
 
 function addYear() {

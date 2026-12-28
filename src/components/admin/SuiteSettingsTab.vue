@@ -13,7 +13,7 @@
       <div class="bg-white dark:bg-slate-800 border border-slate-200/60 dark:border-slate-700 rounded-xl p-6 shadow-sm">
         <h2 class="text-base font-bold text-slate-800 dark:text-white mb-2 flex items-center gap-2">
           <span class="w-1 h-3 bg-blue-600 rounded-full"></span>
-          📅 수시 원서 접수 마감일 설정 (추천 포기원 제출 마감 기준)
+          📅 수시 원서접수 일정 설정
         </h2>
         <!-- 설명 숨김 (화면 단순화)
         <p class="text-xs text-slate-400 mb-4">
@@ -75,11 +75,8 @@
       <div class="bg-white dark:bg-slate-800 border border-slate-200/60 dark:border-slate-700 rounded-xl p-6 shadow-sm">
         <h2 class="text-base font-bold text-slate-800 dark:text-white mb-2 flex items-center gap-2">
           <span class="w-1 h-3 bg-emerald-600 rounded-full"></span>
-          📅 정시 원서 접수 일정 설정 (농어촌 추천 시스템 재오픈 기준)
+          📅 정시 원서접수 일정 설정
         </h2>
-        <p class="text-xs text-slate-400 mb-4">
-          정시 원서 접수 기간을 설정합니다. 설정된 <strong>정시 접수 시작일 15일 전부터 마감일까지</strong> 농어촌 추천 시스템이 자동으로 재오픈됩니다.
-        </p>
 
         <form @submit.prevent="saveJungsiApplyPeriod" class="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center w-full justify-between">
           <div class="items-center gap-2 flex">
@@ -113,9 +110,6 @@
 
         <p v-if="jungsiApplyStartDate && jungsiApplyEndDate" class="text-xs text-slate-500 mt-3">
           현재 정시 일정: <strong class="text-emerald-600 dark:text-emerald-400">{{ jungsiApplyStartDate }} ~ {{ jungsiApplyEndDate }}</strong>
-          <span class="ml-2 text-slate-400 text-11">
-            (시작일 15일 전인 {{ calculate15DaysBefore(jungsiApplyStartDate) }}부터 자동 오픈)
-          </span>
         </p>
       </div>
 
@@ -259,33 +253,6 @@
               {{ comprehensiveAiReportState.overallSummary }}
             </p>
           </div>
-        </div>
-      </div>
-
-      <!-- 4. 전형요소 등록 후 세부 수정 허용 (테스트/수정 모드) -->
-      <div class="bg-white dark:bg-slate-800 border border-slate-200/60 dark:border-slate-700 rounded-xl p-6 shadow-sm">
-        <div class="flex items-center justify-between gap-4">
-          <div>
-            <h2 class="text-base font-bold text-slate-800 dark:text-white mb-1 flex items-center gap-2">
-              <span class="w-1 h-3 bg-blue-600 rounded-full"></span>
-              전형요소 등록 후 세부 수정 허용 (테스트/수정 모드)
-            </h2>
-            <p class="text-xs text-slate-400">
-              전형요소를 생성한 후에도 이름, 만점 배점, 산출 방식, 탐색 방향 등 세부 옵션을 자유롭게 수정할 수 있도록 허용합니다. (테스트 기간 권장)
-            </p>
-          </div>
-          <button
-            type="button"
-            @click="toggleAllowAreaEdit"
-            :disabled="areaEditLoading"
-            class="relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none"
-            :class="allowAreaEdit ? 'bg-blue-600' : 'bg-slate-300 dark:bg-slate-700'"
-          >
-            <span
-              class="pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out"
-              :class="allowAreaEdit ? 'translate-x-5' : 'translate-x-0'"
-            />
-          </button>
         </div>
       </div>
 
@@ -1175,8 +1142,6 @@ const isGeneratingAllAi = ref(false)
 const allAiProgressMessage = ref('')
 
 
-const allowAreaEdit = ref(false)
-const areaEditLoading = ref(false)
 
 const enableRuralSystem = ref(false)
 const ruralSystemLoading = ref(false)
@@ -1804,14 +1769,6 @@ const jungsiApplyStartDate = ref('')
 const jungsiApplyEndDate = ref('')
 const jungsiPeriodLoading = ref(false)
 
-function calculate15DaysBefore(dateStr) {
-  if (!dateStr) return ''
-  const d = new Date(`${dateStr}T00:00:00`)
-  if (isNaN(d.getTime())) return ''
-  d.setDate(d.getDate() - 15)
-  return d.toISOString().split('T')[0]
-}
-
 function getStatusText(startDate, endDate) {
   if (!startDate || !endDate) return '미설정'
   const today = new Date().toISOString().split('T')[0]
@@ -1833,9 +1790,6 @@ const isSusiPeriodActive = computed(() => susiPeriodStatus.value === 'ACTIVE')
 async function loadConfig() {
   suiteModules.value = await fetchSuiteModules()
   await refreshModuleSecretUrls()
-  const localEdit = localStorage.getItem('ggs_allow_area_edit') === 'true'
-  allowAreaEdit.value = localEdit
-
   if (!supabase) return
   try {
     const { data: rows, error } = await supabase
@@ -1881,10 +1835,6 @@ async function loadConfig() {
       handleFetchGeminiModels(true).catch(() => {})
     }
 
-    if (configMap['allow_area_edit']) {
-      allowAreaEdit.value = configMap['allow_area_edit'] === 'true'
-      localStorage.setItem('ggs_allow_area_edit', configMap['allow_area_edit'])
-    }
     if (configMap['enable_rural_system']) {
       enableRuralSystem.value = configMap['enable_rural_system'] === 'true'
       localStorage.setItem('ggs_enable_rural_system', configMap['enable_rural_system'])
@@ -1955,25 +1905,6 @@ async function saveSusiApplyPeriod() {
     alert('기간 저장 중 오류가 발생했습니다.')
   } finally {
     susiPeriodLoading.value = false
-  }
-}
-
-async function toggleAllowAreaEdit() {
-  allowAreaEdit.value = !allowAreaEdit.value
-  areaEditLoading.value = true
-  localStorage.setItem('ggs_allow_area_edit', String(allowAreaEdit.value))
-  if (supabase) {
-    try {
-      await supabase
-        .from('config')
-        .upsert({ key: 'allow_area_edit', value: String(allowAreaEdit.value) }, { onConflict: 'key' })
-    } catch (e) {
-      console.error(e)
-    } finally {
-      areaEditLoading.value = false
-    }
-  } else {
-    areaEditLoading.value = false
   }
 }
 
