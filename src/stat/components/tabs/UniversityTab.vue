@@ -3,7 +3,21 @@
     <!-- 🖨️ 인쇄 전용 제목 -->
     <h1 class="hidden print:block text-center text-[20pt] font-black text-black tracking-tight m-0 print:mb-[15mm]!">{{ selectedAcademicYear }}대입 주요대학 합격 현황표</h1>
     <!-- 📊 상단 7대 대입 지원 핵심 KPI 카드 (3학년 총원, 지원자, 접수건수, 수도권, 학추, 농어촌, 주요대) -->
-    <StatOverviewKpiGrid />
+    <section>
+      <!-- 구역 제목: 아래 '주요 대학 합격 실적 현황'과 같은 모양 -->
+      <div class="mb-3 print:hidden">
+        <div class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-11 font-extrabold bg-indigo-50 text-indigo-700 border border-indigo-200/80 mb-1">
+          <span>📝</span>
+          <span>원서 접수 현황</span>
+          <span class="text-indigo-300">|</span>
+          <span class="text-slate-500 font-semibold">{{ selectedAcademicYear }}대입 집계</span>
+        </div>
+        <h3 class="text-base sm:text-lg font-black text-slate-900 tracking-tight m-0">
+          지원자 및 원서 접수 건수 현황
+        </h3>
+      </div>
+      <StatOverviewKpiGrid />
+    </section>
 
     <!-- 🏛️ 1단계: 주요 대학 및 권역별 합격 인원 단순 표 (실적 집계 & 인쇄 최적화) -->
     <UnivPassCountTableWidget />

@@ -1,6 +1,7 @@
 import { ref } from 'vue'
 import { supabase } from '../utils/supabaseClient'
 import { fetchManagedSheet, fetchSupabaseSheetNames } from './kcueSheetFilesApi'
+import { markPrincipalTracks, keywordRecommendation } from '../utils/principalTrackMatch'
 import * as XLSX from 'xlsx'
 import { isMedicalDept } from '../stat/utils/medicalDept.js'
 
@@ -282,10 +283,8 @@ export function parseKcueRows(csvText, _unused = null, preparsedObjects = null) 
     const admissionDetailType = String(getVal('세부유형')).trim()
     const minScoreReq = String(getVal('최저학력기준')).trim()
 
-    const isRecommendation = admissionMajorType.includes('추천') || 
-      admissionMajorType.includes('지역균형') || 
-      admissionDetailType.includes('추천') || 
-      admissionDetailType.includes('지역균형')
+    // 우선 전형명 규칙(자기추천 제외)으로 정하고, 불러온 뒤 학추 '대학 설정' 목록 기준으로 다시 정함 (markPrincipalTracks)
+    const isRecommendation = keywordRecommendation({ admissionMajorType, admissionDetailType })
 
     const isRural = admissionMajorType.includes('농어촌') || admissionDetailType.includes('농어촌')
     const isOpportunity = admissionMajorType.includes('기회균형') || 
@@ -643,7 +642,8 @@ export async function fetchAndParseKcueYearData(sheetId, year, type = '수시', 
         const formatted = formatSyncedAtKorean(stamp)
         if (formatted) latestSheetSyncedAt.value = formatted
       }
-      return parseKcueRows(null, null, sb.rows)
+      // 학추 = 학추 '대학 설정' 목록에 있는 대학·전형 (목록이 없으면 전형명 규칙)
+      return await markPrincipalTracks(parseKcueRows(null, null, sb.rows), '수시')
     } catch (e) {
       console.warn(`[statApi] Supabase 통계 행 처리 실패 (${year}):`, e)
       if (throwOnError) throw e
@@ -657,7 +657,7 @@ export async function fetchAndParseKcueYearData(sheetId, year, type = '수시', 
 
   try {
     const csv = await fetchKcueSheetTabCsv(sheetId, tabName)
-    return parseKcueRows(csv, customPassword)
+    return await markPrincipalTracks(parseKcueRows(csv, customPassword), type)
   } catch (err) {
     console.warn(`[statApi] '${tabName}' 탭 로드 실패:`, err)
     if (throwOnError) {

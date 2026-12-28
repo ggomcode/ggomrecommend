@@ -8,6 +8,7 @@ import {
   lookupMasterGradCondition,
   cleanUnivName
 } from './recommendationMasterData.js';
+import { isUnivCampusMatch } from './principalTrackMatch';
 
 // 2027 대교협 수시 원서접수 원장
 //  → 필요할 때 대입통계 자료(Supabase, 교사·관리자 권한)에서 읽어 메모리에만 둠
@@ -108,34 +109,8 @@ export function getKcueRecommendationApps() {
  * 성적순 정렬 함수: 환산점수 내림차순 -> 내신등급 오름차순 -> 학번순
  */
 
-/**
- * 대학명 및 캠퍼스 정밀 매칭 헬퍼
- * - 캠퍼스가 명시된 경우(예: '명지대학교(용인)' vs '명지대학교(서울)') 서로 다른 캠퍼스 간 오매칭 원천 차단
- */
-export function isUnivCampusMatch(nameA, nameB) {
-  const normKey = s => (s || '').trim().toLowerCase().replace(/\s+/g, '');
-  const normA = normKey(nameA);
-  const normB = normKey(nameB);
-  if (normA === normB) return true;
-
-  const campA = (nameA.match(/\(([^)]+)\)/) || [])[1] || '';
-  const campB = (nameB.match(/\(([^)]+)\)/) || [])[1] || '';
-
-  // 둘 다 캠퍼스가 명시되어 있는데 서로 다르면 불일치 (복합 캠퍼스인 경우 포함 여부 검사)
-  if (campA && campB && campA !== campB) {
-    const multiCampus = campA.includes('/') || campA.includes('=') || campB.includes('/') || campB.includes('=');
-    if (multiCampus) {
-      const matchInMulti = campA.includes(campB) || campB.includes(campA);
-      if (!matchInMulti) return false;
-    } else {
-      return false;
-    }
-  }
-
-  const cleanA = normKey(cleanUnivName(nameA));
-  const cleanB = normKey(cleanUnivName(nameB));
-  return cleanA === cleanB || normA.includes(cleanB) || normB.includes(cleanA);
-}
+// 대학명·캠퍼스 매칭은 principalTrackMatch.js (대입 통계 학추 판정과 같이 씀)
+export { isUnivCampusMatch }
 
 function sortApplicants(apps) {
   return apps.sort((a, b) => {
