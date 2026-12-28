@@ -4,7 +4,7 @@
 
 ## 1. 데이터베이스
 
-- [ ] `supabase_sca_kiosk.sql` 전체 실행 → 맨 아래 확인 결과가 **64줄**
+- [ ] `supabase/migrations/supabase_sca_kiosk.sql` 전체 실행 → 맨 아래 확인 결과가 **64줄**
 - [ ] pogok: 환경 설정에서 카페 이름이 **청람재**인지 확인 (화면 머리글이 '청람재 / STUDY CAFE'로 나오는지)
 
 ## 2. 운영 설정 (관리자 화면)
@@ -36,7 +36,7 @@
 
 ## 5. 시험 데이터 정리 (운영 시작 직전)
 
-- [ ] `supabase_sca_reset_test_data.sql`을 SQL 편집기에 붙여 넣고, **맨 아래 `[미리 보기]` 부분(SELECT ~ 끝)만 마우스로 선택해 실행** → 지울 건수 확인
+- [ ] `supabase/scripts/supabase_sca_reset_test_data.sql`을 SQL 편집기에 붙여 넣고, **맨 아래 `[미리 보기]` 부분(SELECT ~ 끝)만 마우스로 선택해 실행** → 지울 건수 확인
 - [ ] 이상 없으면 **파일 전체 실행** → 맨 아래 8줄이 모두 **0**이면 완료
 - [ ] (선택) Supabase → Storage → `sca-signatures`의 시험 서명 그림 삭제
 

@@ -20,7 +20,10 @@
 
 - `src/` 꼼스위트 화면 (Vue)
 - `sca/` 꼼스카 화면 (React) → 배포 주소 `/<저장소>/sca/`
-- `schema.sql`, `supabase_*.sql` 새 Supabase 프로젝트를 꾸릴 때 쓰는 SQL
+- `supabase/migrations/` DB 구조 SQL (테이블·함수·권한). Supabase SQL Editor 에서 두 DB(ggomrecommend, pogokrecommend) 각각 직접 실행
+  - 새 프로젝트를 꾸릴 때 순서: `schema.sql` → `supabase_suite_modules.sql` → `supabase_sca.sql` → `supabase_sca_kiosk.sql` → 그 밖의 파일
+  - 학생 자료·비밀번호·API 키가 들어간 SQL 은 저장소가 공개이므로 절대 올리지 않음
+- `supabase/scripts/` 운영용 SQL (예: 청람재 시험 기록 정리)
 
 ## 내 컴퓨터에서 띄우기
 
