@@ -7,8 +7,8 @@
       </div>
       <p class="m-0 flex items-center gap-2 text-sm text-slate-600">
         <CalendarDays :size="16" class="text-blue-500" />
-        {{ AY }} 수시 원서 접수
-        <b class="rounded-md bg-blue-50 px-2 py-0.5 text-blue-700">{{ applyPeriod }}</b>
+        {{ headline.label }}
+        <b v-if="headline.period" class="rounded-md bg-blue-50 px-2 py-0.5 text-blue-700">{{ headline.period }}</b>
       </p>
     </header>
 
@@ -191,13 +191,12 @@
 <script setup>
 import { ref, computed, onMounted, inject } from 'vue'
 import { ArrowRight, CalendarDays, CheckCircle2, CircleDashed, Printer, RefreshCw } from 'lucide-vue-next'
-import { supabase } from '../../utils/supabaseClient.js'
 import { getCurrentAcademicYear } from '../../utils/academicYear.js'
-import { roundLabel, getTermRoundRange } from '../../utils/principalTerm'
+import { roundLabel, getTermRoundRange, getPrincipalTermState } from '../../utils/principalTerm'
 import { fetchDeskSummary, listClassRooms, listStudentsPage, listUnivRows } from '../../api/selectionDesk.js'
 import { countGpaReadiness } from './ranking/gpaReadiness.js'
 import { phaseName } from '../../utils/roundPhaseNames.js'
-import { fetchRoundSchedulesMap, computeRoundDisplayStatus, isRoundAnnouncedOrDone } from '../../utils/roundSchedule.js'
+import { fetchRoundSchedulesMap, computeRoundDisplayStatus, isRoundAnnouncedOrDone, principalScheduleHeadline } from '../../utils/roundSchedule.js'
 import { printClassApplicationsReport, printAllClassesApplicationsReport } from '../../utils/printTemplates.js'
 import RatioRing from './RatioRing.vue'
 import GuideFold from '../common/GuideFold.vue'
@@ -217,12 +216,13 @@ const loadFailure = ref('')
 const schedules = ref({})
 const roundCount = ref(3)
 const roundBase = ref(0) // 수시 0, 정시 100
-const applyStart = ref('')
-const applyEnd = ref('')
+const termLimits = ref({ 수시: 3, 정시: 1 }) // 수시·정시 총 선발 회수
 const prep = ref(null) // 준비 단계 개수 (못 불러오면 null → 카드 숨김)
 const picked = ref(null) // 차수 id 또는 'cumulative'
 
-const applyPeriod = computed(() => (applyStart.value && applyEnd.value ? `${applyStart.value} ~ ${applyEnd.value}` : '미설정'))
+// 오른쪽 위 문구: '차수별 선발 일정'에서 오늘과 가까운 차수 (수시 → 수시 종료 → 정시 → 전체 종료)
+const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Seoul' })
+const headline = computed(() => principalScheduleHeadline(schedules.value, termLimits.value, AY, today))
 const multi = computed(() => roundCount.value > 1)
 const roundIds = computed(() => Array.from({ length: roundCount.value }, (_, i) => roundBase.value + i + 1))
 
@@ -354,22 +354,15 @@ const totals = computed(() => {
 })
 
 // ── 시작 ─────────────────────────────────────────────────
-async function loadApplyPeriod() {
-  if (!supabase) return
-  try {
-    const { data } = await supabase.from('config').select('key, value').in('key', ['susi_apply_start_date', 'susi_apply_end_date'])
-    for (const row of data || []) {
-      if (row.key === 'susi_apply_start_date') applyStart.value = row.value || ''
-      if (row.key === 'susi_apply_end_date') applyEnd.value = row.value || ''
-    }
-  } catch { /* 기간 표시는 '미설정'으로 둔다 */ }
+async function loadTermLimits() {
+  try { termLimits.value = (await getPrincipalTermState()).limits } catch { /* 기본값 유지 */ }
 }
 
 onMounted(async () => {
   const range = await getTermRoundRange()
   roundCount.value = range.limit
   roundBase.value = range.base
-  loadApplyPeriod()
+  loadTermLimits()
   loadPrep() // 실패해도 준비 카드만 숨긴다
   try {
     schedules.value = await fetchRoundSchedulesMap()

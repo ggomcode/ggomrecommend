@@ -331,3 +331,62 @@ export function isRoundAnnouncedOrDone(round, rawSchedule) {
 
   return false
 }
+
+/** 'YYYY-MM-DD' 날짜에 달 수 더하기 (음수면 빼기) */
+function addMonths(ymd, n) {
+  const [y, m, d] = ymd.split('-').map(Number)
+  const dt = new Date(Date.UTC(y, m - 1 + n, d))
+  return dt.toISOString().slice(0, 10)
+}
+const dayNum = ymd => Date.parse(`${ymd}T00:00:00Z`) / 86400000
+
+/**
+ * 학추 현황판 오른쪽 위 문구 ('차수별 선발 일정' 기준, 날짜는 한국 날짜 'YYYY-MM-DD')
+ *  · 수시 시작 전 ~ 수시 마지막 날: 오늘과 가장 가까운 수시 차수(사전 선발 포함)와 기간
+ *  · 수시 끝난 다음 날 ~ 정시 시작 1달 전 전날: '수시 학교장 추천 종료'
+ *  · 정시 시작 1달 전 ~ 정시 마지막 날: 오늘과 가장 가까운 정시 차수와 기간
+ *  · 정시 끝난 다음 날부터: '20XX대입 수시/정시 학교장 추천 종료'
+ * @param schedules fetchRoundSchedulesMap() 결과 (차수 id → 일정)
+ * @param limits { 수시, 정시 } 총 선발 회수
+ * @returns {{ label: string, period: string }}
+ */
+export function principalScheduleHeadline(schedules, limits, ay, today) {
+  const spanOf = (id) => {
+    const s = normalizeSchedule(schedules?.[id])
+    const start = (s?.apply_start || '').slice(0, 10)
+    const end = (s?.announce_end || s?.eval_end || s?.apply_end || '').slice(0, 10)
+    return start && end ? { id: Number(id), start, end } : null
+  }
+  const build = (ids) => ids.map(spanOf).filter(Boolean).sort((a, b) => a.start.localeCompare(b.start))
+  const susiIds = Array.from({ length: limits?.수시 || 1 }, (_, i) => i + 1)
+  if (schedules?.[0]) susiIds.unshift(0) // 사전 선발 일정이 있으면 포함
+  const susi = build(susiIds)
+  const jungsi = build(Array.from({ length: limits?.정시 || 1 }, (_, i) => JUNGSI_BASE_ID + i + 1))
+
+  const nameOf = (r, term) => {
+    if (r.id === 0) return `${ay} 수시 사전 선발`
+    const no = r.id > JUNGSI_BASE_ID ? r.id - JUNGSI_BASE_ID : r.id
+    return `${ay} ${term} ${no}차`
+  }
+  const nearest = (list) => {
+    const inside = list.find(r => r.start <= today && today <= r.end)
+    if (inside) return inside
+    const dist = r => (today < r.start ? dayNum(r.start) - dayNum(today) : dayNum(today) - dayNum(r.end))
+    return [...list].sort((a, b) => dist(a) - dist(b) || (a.start > today ? -1 : 1))[0]
+  }
+  const show = (list, term) => {
+    const r = nearest(list)
+    return { label: nameOf(r, term), period: `${r.start} ~ ${r.end}` }
+  }
+
+  const susiEnd = susi.length ? susi[susi.length - 1].end : ''
+  const jungsiStart = jungsi.length ? jungsi[0].start : ''
+  const jungsiEnd = jungsi.length ? jungsi[jungsi.length - 1].end : ''
+
+  if (jungsiEnd && today > jungsiEnd) return { label: `${ay}대입 수시/정시 학교장 추천 종료`, period: '' }
+  if (jungsiStart && today >= addMonths(jungsiStart, -1)) return show(jungsi, '정시')
+  if (susiEnd && today > susiEnd) return { label: '수시 학교장 추천 종료', period: '' }
+  if (susi.length) return show(susi, '수시')
+  return { label: '학교장 추천 일정', period: '미설정' }
+}
+const JUNGSI_BASE_ID = 100

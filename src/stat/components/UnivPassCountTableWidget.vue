@@ -1,22 +1,63 @@
 <template>
-  <div class="univ-pass-count-widget bg-white rounded-3xl p-5 sm:p-6 border border-slate-200/90 shadow-xs transition-all duration-300 print:p-0 print:border-none print:shadow-none print:m-0">
+  <div class="univ-pass-count-widget relative bg-white rounded-3xl p-5 sm:p-6 border border-slate-200/90 shadow-xs transition-all duration-300 print:p-0 print:border-none print:shadow-none print:m-0">
+    <!-- 전형 골라 보기 버튼을 누른 뒤 표가 다시 그려질 때까지 로딩 원반 -->
+    <div
+      v-if="isFiltering"
+      class="absolute inset-0 z-20 flex items-start justify-center pt-40 rounded-3xl bg-white/60 print:hidden"
+      role="status"
+      aria-live="polite"
+    >
+      <div class="flex flex-col items-center gap-2">
+        <div class="w-10 h-10 rounded-full border-4 border-indigo-200 border-t-indigo-600 animate-spin"></div>
+        <span class="text-xs font-bold text-indigo-700">합격 현황을 다시 집계하는 중…</span>
+      </div>
+    </div>
     <!-- 화면 전용 상단 헤더 & 인쇄 버튼 (인쇄 시 완전 숨김) -->
-    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 mb-4 border-b border-slate-100 print:hidden">
-      <div>
-        <div class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-11 font-extrabold bg-indigo-50 text-indigo-700 border border-indigo-200/80 mb-1">
-          <span>🏛️</span>
-          <span>주요 대학 합격 실적 현황</span>
-          <span class="text-indigo-300">|</span>
-          <span class="text-slate-500 font-semibold">{{ selectedAcademicYear }}대입 집계</span>
+    <div class="pb-4 mb-4 border-b border-slate-100 print:hidden">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <div class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-11 font-extrabold bg-indigo-50 text-indigo-700 border border-indigo-200/80 mb-1">
+            <span>🏛️</span>
+            <span>주요 대학 합격 실적 현황</span>
+            <span class="text-indigo-300">|</span>
+            <span class="text-slate-500 font-semibold">{{ selectedAcademicYear }}대입 집계</span>
+          </div>
+          <h3 class="text-base sm:text-lg font-black text-slate-900 tracking-tight m-0">
+            주요 대학 및 권역별 합격 건수 현황표
+          </h3>
         </div>
-        <h3 class="text-base sm:text-lg font-black text-slate-900 tracking-tight m-0">
-          주요 대학 및 권역별 합격 건수 현황표
-        </h3>
-        <p class="text-xs text-slate-500 m-0 mt-0.5">
-          대학·전형별 최종 합격 건수(건) 집계표입니다. (동일 대학·권역 내 복수 합격 시 실인원(명) 병기)
-        </p>
-        <!-- 전형 골라 보기: 아무것도 안 누르면 전체, 둘 다 누르면 학추 또는 농어촌 -->
-        <div class="flex flex-wrap items-center gap-1.5 mt-2">
+
+        <!-- Quick Metrics & Print Button -->
+        <div class="flex items-center gap-2 self-start sm:self-center shrink-0">
+          <div class="flex flex-col items-end">
+            <div class="bg-indigo-50/70 border border-indigo-200/80 px-3 py-1.5 rounded-xl text-right">
+              <span class="text-10 text-slate-500 font-medium block">총 합격 건수 (중복포함)</span>
+              <span class="text-xs sm:text-sm font-black text-indigo-700 font-mono">
+                {{ totalPassedAppsCount }}건
+                <span class="text-10 font-semibold text-slate-500">(실인원 {{ totalUniquePassedStudents }}명)</span>
+              </span>
+            </div>
+            <span v-if="sheetSyncedAt" class="text-10 text-slate-400 font-mono mt-1 pr-0.5">
+              ({{ sheetSyncedAt }} 현재)
+            </span>
+          </div>
+
+          <button
+            v-if="canPrint"
+            type="button"
+            @click="handlePrint"
+            class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-200 hover:border-slate-300 transition-all cursor-pointer shadow-2xs"
+            title="현황표 A4 인쇄 / PDF 저장"
+          >
+            <Printer class="w-3.5 h-3.5 text-slate-600" />
+            <span>현황표 인쇄</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- 전형 골라 보기: 아무것도 안 누르면 전체, 여러 개 누르면 그중 하나라도 해당 -->
+      <div class="mt-3 rounded-xl bg-slate-50 border border-slate-200/80 px-3 py-2.5">
+        <div class="flex flex-wrap items-center gap-1.5">
           <span class="text-11 font-bold text-slate-500">전형 골라 보기</span>
           <button
             v-for="f in TRACK_FILTERS"
@@ -32,35 +73,14 @@
           >
             {{ trackFilters.includes(f.key) ? '✓ ' : '' }}{{ f.label }}
           </button>
-          <span class="text-10 text-slate-400">{{ trackFilters.length ? trackFilterLabel + ' 합격만 표시 중' : '전체 전형' }}</span>
+          <span class="text-10 text-slate-400">{{ appliedTrackFilters.length ? trackFilterLabel + ' 합격만 표시 중' : '전체 전형' }}</span>
         </div>
-      </div>
-
-      <!-- Quick Metrics & Print Button -->
-      <div class="flex items-center gap-2 self-start sm:self-center shrink-0">
-        <div class="flex flex-col items-end">
-          <div class="bg-indigo-50/70 border border-indigo-200/80 px-3 py-1.5 rounded-xl text-right">
-            <span class="text-10 text-slate-500 font-medium block">총 합격 건수 (중복포함)</span>
-            <span class="text-xs sm:text-sm font-black text-indigo-700 font-mono">
-              {{ totalPassedAppsCount }}건
-              <span class="text-10 font-semibold text-slate-500">(실인원 {{ totalUniquePassedStudents }}명)</span>
-            </span>
-          </div>
-          <span v-if="sheetSyncedAt" class="text-10 text-slate-400 font-mono mt-1 pr-0.5">
-            ({{ sheetSyncedAt }} 현재)
-          </span>
-        </div>
-
-        <button
-          v-if="canPrint"
-          type="button"
-          @click="handlePrint"
-          class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-200 hover:border-slate-300 transition-all cursor-pointer shadow-2xs"
-          title="현황표 A4 인쇄 / PDF 저장"
-        >
-          <Printer class="w-3.5 h-3.5 text-slate-600" />
-          <span>현황표 인쇄</span>
-        </button>
+        <!-- 버튼 기준 안내 -->
+        <ul class="m-0 mt-2 pl-0 list-none grid gap-x-4 gap-y-0.5 sm:grid-cols-3 text-10 leading-relaxed text-slate-500">
+          <li><b class="text-blue-700">학추</b>: 학교장추천·지역균형 등 학교의 추천을 받아 지원하는 전형</li>
+          <li><b class="text-emerald-700">농어촌</b>: 농어촌학생 + 고른기회·기회균형 전형 (저소득층 대상 사회배려·수급자 전형 포함)</li>
+          <li><b class="text-slate-700">학추+농어촌 제외</b>: 위 두 가지에 해당하지 않는 일반 전형</li>
+        </ul>
       </div>
     </div>
 
@@ -68,7 +88,7 @@
     <div class="hidden print:block mb-3 border-b-2 border-black pb-2">
       <div class="flex items-center justify-between text-11 font-mono text-slate-700 mb-1">
         <span class="font-bold text-black">{{ displaySchoolName }} 대입 진학 지도 시스템</span>
-        <span>기준: {{ selectedAcademicYear }}대입 최종 합격 실적{{ trackFilters.length ? ` (${trackFilterLabel} 전형만)` : '' }}</span>
+        <span>기준: {{ selectedAcademicYear }}대입 최종 합격 실적{{ appliedTrackFilters.length ? ` (${trackFilterLabel} 전형만)` : '' }}</span>
       </div>
       <div class="flex items-baseline justify-between mt-1">
         <h2 class="text-sm font-black text-black tracking-tight m-0">
@@ -308,6 +328,16 @@
                     <span class="font-medium text-slate-800">{{ app.dept || '-' }}</span>
                     <span class="text-slate-300">•</span>
                     <span class="text-slate-500">{{ app.admissionType || app.admissionMajorType || '-' }}</span>
+                    <!-- 세부 전형명 (예: 지역균형선발, 농어촌학생, 기회균형 …) -->
+                    <template v-if="detailTrackName(app)">
+                      <span class="text-slate-300">•</span>
+                      <span class="font-semibold text-slate-700">{{ detailTrackName(app) }}</span>
+                    </template>
+                    <span
+                      v-for="tag in trackTags(app)"
+                      :key="tag.label"
+                      :class="['px-1.5 py-0.5 rounded text-10 font-bold border', tag.cls]"
+                    >{{ tag.label }}</span>
                   </div>
                 </div>
 
@@ -353,7 +383,7 @@
 </template>
 
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, computed, nextTick } from 'vue'
 import { usePrintPage, usePrintScope } from '../../utils/printPage'
 import { useRoute } from 'vue-router'
 import { Printer } from 'lucide-vue-next'
@@ -371,22 +401,51 @@ const displaySchoolName = computed(() => (schoolName.value && schoolName.value !
 const { filteredApplications: baseApplications, selectedAcademicYear, sheetSyncedAt } = useData()
 
 // 전형 골라 보기 (이 표 안에서만): 학추 = 학교장추천·지역균형, 농어촌 = 농어촌·고른기회·기회균형
-//  아무것도 안 누르면 전체. 둘 다 누르면 둘 중 하나에 해당하는 지원
+//  농어촌은 언제나 고른기회·기회균형(사회배려·수급자 포함)까지 묶음
+//  아무것도 안 누르면 전체. 여러 개 누르면 그중 하나라도 해당하는 지원
+const isRecTrack = (a) => !!a.isRecommendation
+const isRuralTrack = (a) => !!(a.isRural || a.isOpportunity)
 const TRACK_FILTERS = [
-  { key: 'rec', label: '학추', title: '학교장추천·지역균형 등 추천 전형', onClass: 'bg-blue-600 text-white border-blue-600', test: (a) => !!a.isRecommendation },
-  { key: 'rural', label: '농어촌', title: '농어촌·고른기회·기회균형 전형', onClass: 'bg-emerald-600 text-white border-emerald-600', test: (a) => !!(a.isRural || a.isOpportunity) },
+  { key: 'rec', label: '학추', title: '학교장추천·지역균형 등 추천 전형', onClass: 'bg-blue-600 text-white border-blue-600', test: isRecTrack },
+  { key: 'rural', label: '농어촌', title: '농어촌·고른기회·기회균형 전형', onClass: 'bg-emerald-600 text-white border-emerald-600', test: isRuralTrack },
+  { key: 'other', label: '학추+농어촌 제외', title: '학추·농어촌(고른기회·기회균형 포함)이 아닌 일반 전형', onClass: 'bg-slate-700 text-white border-slate-700', test: (a) => !isRecTrack(a) && !isRuralTrack(a) },
 ]
-const trackFilters = ref([])
-function toggleTrackFilter(key) {
+const trackFilters = ref([]) // 버튼 눌림 상태
+const appliedTrackFilters = ref([]) // 표 집계에 실제로 쓰는 값 (로딩 원반을 먼저 보인 뒤 바꿈)
+const isFiltering = ref(false)
+let filterJob = 0
+const waitPaint = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+async function toggleTrackFilter(key) {
   trackFilters.value = trackFilters.value.includes(key)
     ? trackFilters.value.filter((k) => k !== key)
     : [...trackFilters.value, key]
+  const job = ++filterJob
+  isFiltering.value = true
+  await nextTick()
+  await waitPaint() // 원반이 화면에 그려진 뒤 집계 시작
+  if (job !== filterJob) return
+  appliedTrackFilters.value = [...trackFilters.value]
+  await nextTick()
+  await waitPaint() // 표가 다 그려진 뒤 원반 숨김
+  if (job === filterJob) isFiltering.value = false
 }
-const trackFilterLabel = computed(() => TRACK_FILTERS.filter((f) => trackFilters.value.includes(f.key)).map((f) => f.label).join('·'))
+// 모달: 세부 전형명 (전형유형과 같으면 생략)
+function detailTrackName(app) {
+  const name = (app.admissionDetailType || app.admissionMajorType || '').trim()
+  return name && name !== (app.admissionType || '').trim() ? name : ''
+}
+// 모달: 학추 / 농어촌(고른기회·기회균형 포함) 표시
+function trackTags(app) {
+  const tags = []
+  if (isRecTrack(app)) tags.push({ label: '학추', cls: 'bg-blue-50 text-blue-700 border-blue-200' })
+  if (isRuralTrack(app)) tags.push({ label: '농어촌', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' })
+  return tags
+}
+const trackFilterLabel = computed(() => TRACK_FILTERS.filter((f) => appliedTrackFilters.value.includes(f.key)).map((f) => f.label).join('·'))
 const filteredApplications = computed(() => {
   const list = baseApplications.value || []
-  if (!trackFilters.value.length) return list
-  const tests = TRACK_FILTERS.filter((f) => trackFilters.value.includes(f.key)).map((f) => f.test)
+  if (!appliedTrackFilters.value.length) return list
+  const tests = TRACK_FILTERS.filter((f) => appliedTrackFilters.value.includes(f.key)).map((f) => f.test)
   return list.filter((a) => tests.some((t) => t(a)))
 })
 
