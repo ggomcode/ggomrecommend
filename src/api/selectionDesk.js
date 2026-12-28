@@ -2540,7 +2540,7 @@ export const fetchSeatUsage = async (term) => {
   return groupedList
 }
 
-export const buildSeatWorkbook = async (param = null) => {
+export const buildSeatWorkbook = async (param = null, term = null) => {
   let selectedRound = null
   let filterUnivId = null
 
@@ -2554,7 +2554,7 @@ export const buildSeatWorkbook = async (param = null) => {
     }
   }
 
-  const stats = await fetchSeatUsage()
+  const stats = await fetchSeatUsage(term || undefined)
   const disclosureCount = await getDisclosureCount()
 
   // 1. 지원서 전체 조회 (차수별 이전 선발 인원 및 해당 차수 선발 인원 계산용)

@@ -10,6 +10,19 @@
 
         <!-- 우측 액션 버튼들 -->
         <div class="flex gap-3 items-center flex-wrap">
+          <!-- 수시/정시 선택 (정시 기간에도 지난 수시 결과를 볼 수 있게) -->
+          <div class="h-9.5 flex items-center gap-2.5 bg-white px-4 rounded-xl border border-slate-300 shadow-sm box-border">
+            <span class="text-xs font-bold text-slate-500 whitespace-nowrap">구분:</span>
+            <select
+              v-model="reportTerm"
+              class="bg-transparent border-none text-xs font-black text-blue-700 focus:outline-none cursor-pointer pr-3 py-0 leading-tight min-w-14"
+              :disabled="isLoading"
+              @change="onReportTermChange"
+            >
+              <option v-for="t in TERMS" :key="t" :value="t">{{ t }}</option>
+            </select>
+          </div>
+
           <!-- 차수 선택 드롭다운 -->
           <div class="h-9.5 flex items-center gap-2.5 bg-white px-4 rounded-xl border border-slate-300 shadow-sm box-border">
             <span class="text-xs font-bold text-slate-500 whitespace-nowrap">선택 차수:</span>
@@ -18,7 +31,7 @@
               class="bg-transparent border-none text-xs font-black text-blue-700 focus:outline-none cursor-pointer pr-3 py-0 leading-tight min-w-19"
             >
               <option value="all">전체</option>
-              <option :value="0">사전 선발</option>
+              <option v-if="reportTerm === '수시'" :value="0">사전 선발</option>
               <option v-for="r in roundOptions" :key="r" :value="r">{{ rLabel(r) }} 선발</option>
             </select>
           </div>
@@ -741,7 +754,7 @@
 
 <script setup>
 import { saveFile } from '../../utils/saveFile.js'
-import { roundLabel as rLabel, getTermRoundRange, filterRoundsInRange, filterByTerm, JUNGSI_BASE } from '../../utils/principalTerm'
+import { roundLabel as rLabel, getTermRoundRange, getPrincipalTerm, filterRoundsInRange, filterByTerm, JUNGSI_BASE, TERMS } from '../../utils/principalTerm'
 import { getCurrentAcademicYear, isArchive2027Year } from '../../utils/academicYear.js'
 const AY = getCurrentAcademicYear() // 대입 연도 (한국시간 3월 1일 자동 전환)
 import { ref, onMounted, onUnmounted, computed, nextTick } from 'vue'
@@ -769,6 +782,7 @@ const allApplicantsMap = ref({})
 const studentMap = ref({})
 const gradConditionMap = ref({})
 const selectedRoundFilter = ref('all')
+const reportTerm = ref('수시') // 보고서 구분 (처음엔 지금 운영 구분)
 const roundsList = ref([])
 const schedulesMap = ref({})
 const isUsingKcueArchive = ref(false)
@@ -886,7 +900,7 @@ function getStudentRoundBadge(std) {
 
 const roundBaseR = ref(0) // 정시면 100 (차수 번호 101~)
 const roundOptions = computed(() => {
-  const tr = Math.max(totalRounds.value || 1, 2)
+  const tr = totalRounds.value || 1
   const list = []
   for (let i = 1; i <= tr; i++) {
     list.push(roundBaseR.value + i)
@@ -898,12 +912,12 @@ const roundLabelText = computed(() => {
   if (selectedRoundFilter.value === 'all') {
     const completedCount = (roundsList.value || []).filter(r => isRoundAnnouncedOrDone(r, schedulesMap.value[r.id])).length
     if (completedCount >= totalRounds.value && totalRounds.value > 1) {
-      return `(전체 ${totalRounds.value}차 합산)`
+      return `(${reportTerm.value} 전체 ${totalRounds.value}차 합산)`
     }
     if (completedCount >= 2) {
-      return `(1~${completedCount}차 누적 합산)`
+      return `(${reportTerm.value} 1~${completedCount}차 누적 합산)`
     }
-    return '(전체 합산)'
+    return `(${reportTerm.value} 전체 합산)`
   }
   if (Number(selectedRoundFilter.value) === 0) return '(사전 선발)'
   return `(${rLabel(selectedRoundFilter.value)} 선발)`
@@ -1318,8 +1332,7 @@ async function loadData() {
   try {
     // 2027 원장(보관 자료)은 필요할 때 서버에서 읽음 (앱 안에 학생 실명 자료를 묶어 두지 않음)
     // 2027 원장(보관 자료)은 수시 자료라 수시일 때만 씀
-    const reportTerm = (await getTermRoundRange()).term
-    useArchive = isArchive2027Year() && reportTerm === '수시'
+    useArchive = isArchive2027Year() && reportTerm.value === '수시'
     if (useArchive) await loadKcueArchiveApps()
     try {
       await repairCorruptedAbandonSignatures()
@@ -1331,10 +1344,10 @@ async function loadData() {
       return
     }
 
-    stats.value = await fetchSeatUsage()
+    stats.value = await fetchSeatUsage(reportTerm.value)
     if (supabase) {
       // 1. 지원서, 학생 마스터, 프로필, 수도권/지역 추천 전형(졸업조건), 차수 목록, 차수 일정 로드
-      const termRange = await getTermRoundRange()
+      const termRange = await getTermRoundRange(reportTerm.value)
       totalRounds.value = termRange.limit
       roundBaseR.value = termRange.base
       const [{ data: allAppsAll }, { data: students }, { data: profilesData }, { data: regRecsAll }, { data: roundsAll }, sMap] = await Promise.all([
@@ -1670,7 +1683,7 @@ async function saveExcelReport() {
     }
 
     const roundParam = selectedRoundFilter.value === 'all' ? null : Number(selectedRoundFilter.value)
-    const blob = await buildSeatWorkbook(roundParam)
+    const blob = await buildSeatWorkbook(roundParam, reportTerm.value)
     saveFile(blob, `학교장추천전형_${roundStr}_추천명단_및_정원현황_${new Date().toISOString().slice(0, 10)}.xlsx`)
   } catch (e) {
     await popup.tell({ title: '내보내기 실패', message: e.message || '엑셀 다운로드 중 오류가 발생했습니다.' })
@@ -1709,8 +1722,9 @@ async function printAbandonedReport() {
 
 onMounted(async () => {
   try {
-    // 지금 운영 구분(수시/정시)의 총 선발 회수
-    const range = await getTermRoundRange()
+    // 처음엔 지금 운영 구분(수시/정시)의 총 선발 회수
+    reportTerm.value = await getPrincipalTerm()
+    const range = await getTermRoundRange(reportTerm.value)
     totalRounds.value = range.limit
     roundBaseR.value = range.base
   } catch {}
@@ -1722,6 +1736,17 @@ onMounted(async () => {
 onUnmounted(() => {
   window.removeEventListener('afterprint', resetPrintMode)
 })
+
+/** 수시/정시를 바꾸면 차수는 '전체'로 돌리고 그 구분 자료를 다시 읽음 */
+async function onReportTermChange() {
+  selectedRoundFilter.value = 'all'
+  try {
+    const range = await getTermRoundRange(reportTerm.value)
+    totalRounds.value = range.limit
+    roundBaseR.value = range.base
+  } catch {}
+  loadData()
+}
 
 function resetPrintMode() {
   printOnlyWithRecommendations.value = false
