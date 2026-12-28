@@ -416,9 +416,13 @@ const isFiltering = ref(false)
 let filterJob = 0
 const waitPaint = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
 async function toggleTrackFilter(key) {
-  trackFilters.value = trackFilters.value.includes(key)
-    ? trackFilters.value.filter((k) => k !== key)
-    : [...trackFilters.value, key]
+  if (trackFilters.value.includes(key)) {
+    trackFilters.value = trackFilters.value.filter((k) => k !== key)
+  } else if (key === 'other') {
+    trackFilters.value = ['other'] // '학추+농어촌 제외'를 누르면 학추·농어촌은 풀림
+  } else {
+    trackFilters.value = [...trackFilters.value.filter((k) => k !== 'other'), key] // 학추·농어촌을 누르면 '제외'는 풀림
+  }
   const job = ++filterJob
   isFiltering.value = true
   await nextTick()

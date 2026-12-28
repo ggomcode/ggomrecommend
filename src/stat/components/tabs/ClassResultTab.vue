@@ -264,7 +264,7 @@ import { admissionTypeGroup, ADMISSION_TYPE_GROUPS } from '../../utils/admission
 //  · 관리자(합불 입력 허용 계정)는 칸을 눌러 합불 입력·수정
 //    → 학생 입력 화면(KcueResultPanel)과 같은 규칙의 값으로 kcue_staff_submit_result 에 저장
 // ────────────────────────────────────────────────────────────────
-import { ref, computed, watch, nextTick } from 'vue'
+import { ref, computed, watch, nextTick, onBeforeUnmount } from 'vue'
 import { Doughnut, Bar } from 'vue-chartjs'
 import { Chart as ChartJS, BarController, LineController } from 'chart.js'
 import { useData } from '../../composables/useStatData'
@@ -519,19 +519,37 @@ const hasLinkedRows = computed(() => rows.value.some((a) => appKeyOf(a)))
 const ready = computed(() => !isStaffUser.value || staffChecked.value)
 const canEdit = computed(() => isStaffUser.value && staffOk.value && hasLinkedRows.value)
 // 이 화면의 기본 보기('재학생 전체')는 StatView 의 탭별 기본값(applyTabDefaultClass)이 맞춤
-// 로그인 정보가 늦게 들어와도 교사·관리자로 확인되는 순간 한 번만 권한 확인
+// 로그인 정보가 늦게 들어와도 교사·관리자로 확인되는 순간 권한 확인 시작
+//  확인이 '안 됨'으로 나오면 로그인 정보가 덜 준비됐거나 순간 오류일 수 있어 자동으로 다시 확인
+//  (2초 뒤 1번만. 그래도 안 되면 '보기 전용'으로 둠 → 새로고침하면 처음부터 다시)
+const STAFF_RETRY_DELAYS = [2000]
 let staffCheckStarted = false
-watch(isStaffUser, async (v) => {
-  if (!v || staffCheckStarted) return
-  staffCheckStarted = true
+let staffRetryTimer = null
+let staffLeft = false // 화면을 떠났으면 더 확인하지 않음
+async function checkStaff() {
   try {
     staffOk.value = await staffIsAllowed()
   } catch {
     staffOk.value = false
-  } finally {
-    staffChecked.value = true
+  }
+}
+watch(isStaffUser, async (v) => {
+  if (!v || staffCheckStarted) return
+  staffCheckStarted = true
+  await checkStaff()
+  staffChecked.value = true
+  for (const delay of STAFF_RETRY_DELAYS) {
+    if (staffOk.value) break
+    await new Promise((r) => { staffRetryTimer = setTimeout(r, delay) })
+    staffRetryTimer = null
+    if (staffLeft) return
+    await checkStaff()
   }
 }, { immediate: true })
+onBeforeUnmount(() => {
+  staffLeft = true
+  if (staffRetryTimer) clearTimeout(staffRetryTimer)
+})
 const editableApp = (a) => canEdit.value && !!appKeyOf(a)
 
 // ── '*' 표시: 학생·교사가 화면에서 입력·수정·삭제했고, 지금 결과가 마지막 대교협 xlsx 값과 다른 지원 ──
