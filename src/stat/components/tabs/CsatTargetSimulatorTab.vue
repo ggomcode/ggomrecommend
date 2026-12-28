@@ -89,17 +89,29 @@
         <!-- A. 학생 선택 모드 UI -->
         <div v-if="scoreInputMode === 'student'" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
           <div>
-            <label class="block text-11 font-bold text-slate-500 mb-1">학생 선택 (2027 모의가채점 연계)</label>
-            <select
-              v-model="selectedStudentKey"
-              @change="onStudentChange"
-              class="w-full text-xs font-bold px-3 py-2 bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
-            >
-              <option value="">-- 학생을 선택하세요 --</option>
-              <option v-for="s in studentOptionList" :key="s.key" :value="s.key">
-                {{ s.label }} ({{ s.examCount }}회 응시)
-              </option>
-            </select>
+            <label class="block text-11 font-bold text-slate-500 mb-1">학급 · 학생 선택 (2027 모의가채점 연계)</label>
+            <div class="flex gap-1.5">
+              <select
+                v-model="selectedStudentClass"
+                @change="onStudentClassChange"
+                class="shrink-0 text-xs font-bold px-3 py-2 bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
+                style="min-width: 6.5rem"
+                title="학급 선택"
+              >
+                <option value="">전체 반</option>
+                <option v-for="c in studentClassOptions" :key="c" :value="String(c)">{{ c }}반</option>
+              </select>
+              <select
+                v-model="selectedStudentKey"
+                @change="onStudentChange"
+                class="flex-1 min-w-0 text-xs font-bold px-3 py-2 bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
+              >
+                <option value="">-- 학생을 선택하세요 --</option>
+                <option v-for="s in filteredStudentOptionList" :key="s.key" :value="s.key">
+                  {{ s.label }} ({{ s.examCount }}회 응시)
+                </option>
+              </select>
+            </div>
           </div>
 
           <div>
@@ -652,6 +664,23 @@ function applyStudentExam(exam) {
   activeExamRecord.inq1Grade = exam.inq1Grade || null
   activeExamRecord.inq2Grade = exam.inq2Grade || null
   activeExamRecord.histGrade = exam.histGrade || 2
+}
+
+// 학급 칸 (학생 목록을 그 반 학생만으로 줄임). 비우면 전체 반
+const selectedStudentClass = ref('')
+const studentClassOptions = computed(() =>
+  [...new Set(studentOptionList.value.map((s) => s.classNum).filter((c) => c > 0))].sort((a, b) => a - b)
+)
+const filteredStudentOptionList = computed(() =>
+  selectedStudentClass.value
+    ? studentOptionList.value.filter((s) => String(s.classNum) === selectedStudentClass.value)
+    : studentOptionList.value
+)
+function onStudentClassChange() {
+  // 고른 학생이 새 학급에 없으면 학생 선택을 비움
+  if (selectedStudentKey.value && !filteredStudentOptionList.value.some((s) => s.key === selectedStudentKey.value)) {
+    clearStudentSelection()
+  }
 }
 
 function clearStudentSelection() {

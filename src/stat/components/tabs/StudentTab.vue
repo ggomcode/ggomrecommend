@@ -996,7 +996,8 @@ const {
   studentMockExamsMap, 
   loadMockExamData, 
   isLoadingMockExams,
-  selectedAcademicYear
+  selectedAcademicYear,
+  selectedClass
 } = useData()
 
 // 마운트 시 모의고사 및 수능최저충족률 데이터 로드
@@ -1009,7 +1010,8 @@ const handleManualMockLoad = () => {
   loadMockExamData(true)
 }
 
-const studentClassFilter = ref('ALL')
+// 학급 칸은 다른 탭과 같은 공통 학급 값을 씀 (탭을 옮겨도 고른 학급이 이어짐)
+const studentClassFilter = selectedClass
 const activeStudentKey = ref('')
 
 // 신규 상태: 서브 탭, 수능 예측 시뮬레이터 옵셋, 인쇄 모달, 합의 주체, 카드 스왑, 상담 메모
