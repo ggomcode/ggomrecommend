@@ -187,6 +187,7 @@ defineProps({ hide: { type: Array, default: () => [] }, multiYearMode: { type: B
 const { 
   applications,
   selectedClass, 
+  defaultClass,
   multiYearClass,
   selectedField, 
   selectedType, 
@@ -200,7 +201,7 @@ const {
 } = useData()
 
 const hasActiveFilter = computed(() => {
-  return selectedClass.value !== 'ENROLLED' ||   // 기본값 '재학생 전체'와 다르면 필터가 걸린 것
+  return selectedClass.value !== defaultClass.value ||   // 탭 기본값('대입 통계'=재학생+졸업생, 그 밖=재학생 전체)과 다르면 필터가 걸린 것
     selectedField.value !== 'ALL' ||
     selectedType.value !== 'ALL' ||
     selectedMajorType.value !== 'ALL' ||

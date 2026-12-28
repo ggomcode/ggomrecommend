@@ -264,7 +264,7 @@ import { admissionTypeGroup, ADMISSION_TYPE_GROUPS } from '../../utils/admission
 //  · 관리자(합불 입력 허용 계정)는 칸을 눌러 합불 입력·수정
 //    → 학생 입력 화면(KcueResultPanel)과 같은 규칙의 값으로 kcue_staff_submit_result 에 저장
 // ────────────────────────────────────────────────────────────────
-import { ref, computed, onMounted, watch, nextTick } from 'vue'
+import { ref, computed, watch, nextTick } from 'vue'
 import { Doughnut, Bar } from 'vue-chartjs'
 import { Chart as ChartJS, BarController, LineController } from 'chart.js'
 import { useData } from '../../composables/useStatData'
@@ -518,10 +518,7 @@ const hasLinkedRows = computed(() => rows.value.some((a) => appKeyOf(a)))
 // 교사·관리자는 입력 권한 확인이 끝난 뒤에 표를 그림 (확인 전 '보기 전용' 모양이 잠깐 보였다가 바뀌는 것 방지)
 const ready = computed(() => !isStaffUser.value || staffChecked.value)
 const canEdit = computed(() => isStaffUser.value && staffOk.value && hasLinkedRows.value)
-onMounted(async () => {
-  // 이 화면의 기본 보기는 '재학생 전체' (위쪽 학급 칸이 기본값 '재학생+졸업생'일 때만 바꿈)
-  if (String(selectedClass.value ?? 'ALL') === 'ALL') selectedClass.value = 'ENROLLED'
-})
+// 이 화면의 기본 보기('재학생 전체')는 StatView 의 탭별 기본값(applyTabDefaultClass)이 맞춤
 // 로그인 정보가 늦게 들어와도 교사·관리자로 확인되는 순간 한 번만 권한 확인
 let staffCheckStarted = false
 watch(isStaffUser, async (v) => {

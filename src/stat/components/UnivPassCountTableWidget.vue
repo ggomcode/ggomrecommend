@@ -15,6 +15,25 @@
         <p class="text-xs text-slate-500 m-0 mt-0.5">
           대학·전형별 최종 합격 건수(건) 집계표입니다. (동일 대학·권역 내 복수 합격 시 실인원(명) 병기)
         </p>
+        <!-- 전형 골라 보기: 아무것도 안 누르면 전체, 둘 다 누르면 학추 또는 농어촌 -->
+        <div class="flex flex-wrap items-center gap-1.5 mt-2">
+          <span class="text-11 font-bold text-slate-500">전형 골라 보기</span>
+          <button
+            v-for="f in TRACK_FILTERS"
+            :key="f.key"
+            type="button"
+            @click="toggleTrackFilter(f.key)"
+            :aria-pressed="trackFilters.includes(f.key)"
+            :title="f.title"
+            :class="[
+              'px-2.5 py-1 rounded-lg text-11 font-bold border transition-colors cursor-pointer',
+              trackFilters.includes(f.key) ? f.onClass : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'
+            ]"
+          >
+            {{ trackFilters.includes(f.key) ? '✓ ' : '' }}{{ f.label }}
+          </button>
+          <span class="text-10 text-slate-400">{{ trackFilters.length ? trackFilterLabel + ' 합격만 표시 중' : '전체 전형' }}</span>
+        </div>
       </div>
 
       <!-- Quick Metrics & Print Button -->
@@ -49,7 +68,7 @@
     <div class="hidden print:block mb-3 border-b-2 border-black pb-2">
       <div class="flex items-center justify-between text-11 font-mono text-slate-700 mb-1">
         <span class="font-bold text-black">{{ displaySchoolName }} 대입 진학 지도 시스템</span>
-        <span>기준: {{ selectedAcademicYear }}대입 최종 합격 실적</span>
+        <span>기준: {{ selectedAcademicYear }}대입 최종 합격 실적{{ trackFilters.length ? ` (${trackFilterLabel} 전형만)` : '' }}</span>
       </div>
       <div class="flex items-baseline justify-between mt-1">
         <h2 class="text-sm font-black text-black tracking-tight m-0">
@@ -349,7 +368,27 @@ const canPrint = computed(() => auth.isAdmin && !auth.isGuest && !route.query?.s
 
 const displaySchoolName = computed(() => (schoolName.value && schoolName.value !== '우리학교') ? schoolName.value : '우리고등학교')
 
-const { filteredApplications, selectedAcademicYear, sheetSyncedAt } = useData()
+const { filteredApplications: baseApplications, selectedAcademicYear, sheetSyncedAt } = useData()
+
+// 전형 골라 보기 (이 표 안에서만): 학추 = 학교장추천·지역균형, 농어촌 = 농어촌·고른기회·기회균형
+//  아무것도 안 누르면 전체. 둘 다 누르면 둘 중 하나에 해당하는 지원
+const TRACK_FILTERS = [
+  { key: 'rec', label: '학추', title: '학교장추천·지역균형 등 추천 전형', onClass: 'bg-blue-600 text-white border-blue-600', test: (a) => !!a.isRecommendation },
+  { key: 'rural', label: '농어촌', title: '농어촌·고른기회·기회균형 전형', onClass: 'bg-emerald-600 text-white border-emerald-600', test: (a) => !!(a.isRural || a.isOpportunity) },
+]
+const trackFilters = ref([])
+function toggleTrackFilter(key) {
+  trackFilters.value = trackFilters.value.includes(key)
+    ? trackFilters.value.filter((k) => k !== key)
+    : [...trackFilters.value, key]
+}
+const trackFilterLabel = computed(() => TRACK_FILTERS.filter((f) => trackFilters.value.includes(f.key)).map((f) => f.label).join('·'))
+const filteredApplications = computed(() => {
+  const list = baseApplications.value || []
+  if (!trackFilters.value.length) return list
+  const tests = TRACK_FILTERS.filter((f) => trackFilters.value.includes(f.key)).map((f) => f.test)
+  return list.filter((a) => tests.some((t) => t(a)))
+})
 
 // 합격 판정·주요 대학·권역 규칙은 utils/univPassTargets.js (공식 인쇄 보고서와 같이 씀)
 

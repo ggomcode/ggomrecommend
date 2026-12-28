@@ -304,11 +304,14 @@ const {
   reloadCurrentYear,
   ensureStatDataInitialized,
   resetStatSessionData,
-  setAcademicYear
+  setAcademicYear,
+  applyTabDefaultClass
 } = useStatData()
 
 const narrow = ref(false)
 const currentTab = ref('university')
+// 탭별 학급 기본값 ('대입 통계' = 재학생+졸업생, '대입 통계(학급별)' 등 = 재학생 전체)
+watch(currentTab, (t) => applyTabDefaultClass(t), { immediate: true })
 
 
 // 농어촌 전형 모집요강 자료가 있을 때만 '농어촌 전형 분석' 메뉴 표시

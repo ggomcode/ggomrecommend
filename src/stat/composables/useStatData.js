@@ -1280,7 +1280,16 @@ async function resetMultiYearStatsForYear(year) {
 // Filters
 // 5개년 추이 분석 전용 대상 (학급 대신): ENROLLED 재학생 · ALL 재학생+졸업생 · 졸업생
 const multiYearClass = ref('ENROLLED')
-const selectedClass = ref('ENROLLED') // ALL, ENROLLED, 1..11, 졸업생 — 처음 진입·초기화 때 기본은 '재학생 전체'
+const selectedClass = ref('ENROLLED') // ALL, ENROLLED, 1..11, 졸업생
+// 탭별 학급 기본값: '대입 통계'는 재학생+졸업생(ALL), 그 밖의 탭('대입 통계(학급별)' 등)은 재학생 전체(ENROLLED)
+const defaultClass = ref('ENROLLED')
+const defaultClassForTab = (tabId) => (tabId === 'university' ? 'ALL' : 'ENROLLED')
+// 탭에 들어갈 때 호출: 학급을 직접 바꾸지 않았으면(= 이전 탭 기본값 그대로면) 새 탭 기본값으로 맞춤
+function applyTabDefaultClass(tabId) {
+  const next = defaultClassForTab(tabId)
+  if (selectedClass.value === defaultClass.value) selectedClass.value = next
+  defaultClass.value = next
+}
 const selectedField = ref('ALL') // ALL, 인문, 자연, 예체능
 const selectedType = ref('ALL') // ALL, 교과, 종합, 실기, 논술
 const selectedMajorType = ref('ALL') // ALL, 일반학생, GROUP_RURAL, GROUP_OPP_NON_RURAL, or specific admissionMajorType
@@ -1494,7 +1503,7 @@ export function useStatData() {
 
   // Reset all filters
   const resetFilters = () => {
-    selectedClass.value = 'ENROLLED'
+    selectedClass.value = defaultClass.value
     selectedField.value = 'ALL'
     selectedType.value = 'ALL'
     selectedMajorType.value = 'ALL'
@@ -1976,6 +1985,8 @@ export function useStatData() {
     applications,
     officialStats,
     selectedClass,
+    defaultClass,
+    applyTabDefaultClass,
     multiYearClass,
     selectedField,
     selectedType,
