@@ -257,6 +257,7 @@
 </template>
 
 <script setup>
+import { admissionTypeGroup, ADMISSION_TYPE_GROUPS } from '../../utils/admissionTypeGroup.js'
 // ────────────────────────────────────────────────────────────────
 // 대입 통계(학급별): 학생별 지원 대학과 합불을 한 줄로 보여 주는 표 + 그래프
 //  · 보기: 재학생 전체 / 각 학급 / 졸업생 / 재학생+졸업생
@@ -460,18 +461,10 @@ const stackedOptions = {
   scales: { x: { stacked: true, ticks: { font: { size: 10 } } }, y: { stacked: true, beginAtZero: true, ticks: { precision: 0 } } },
 }
 
-const typeOf = (a) => {
-  // 전문대는 전형유형 구분이 일반대와 달라(일반전형·특별전형 등) 따로 셈 (대입 통계 '전형 유형별 지원 현황'과 같은 기준)
-  if (a.schoolType === '전문대') return '전문대'
-  const t = `${a.admissionType || ''} ${a.admissionMajorType || ''}`
-  if (t.includes('교과')) return '학생부교과'
-  if (t.includes('종합')) return '학생부종합'
-  if (t.includes('논술')) return '논술'
-  if (t.includes('실기') || t.includes('특기')) return '실기/실적'
-  return '기타'
-}
+// 전형 유형 (대입 통계 '전형 유형별 지원 현황'과 같은 규칙: utils/admissionTypeGroup.js)
+const typeOf = admissionTypeGroup
 const typeStats = computed(() => {
-  const order = ['학생부교과', '학생부종합', '논술', '실기/실적', '기타', '전문대']
+  const order = ADMISSION_TYPE_GROUPS
   const stats = order.map((t) => {
     const apps = inView.value.filter((a) => typeOf(a) === t)
     const decided = apps.filter((a) => !['pending', 'stage1Pass', 'wait'].includes(statusOf(a)))

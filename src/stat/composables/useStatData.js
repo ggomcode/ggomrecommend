@@ -43,6 +43,7 @@ import {
  */
 import { getCurrentAcademicYear } from '../../utils/academicYear.js'
 import { getClassStudentCounts } from '../../api/schoolClassesApi.js'
+import { admissionTypeGroup } from '../utils/admissionTypeGroup.js'
 export { getCurrentAcademicYear }
 
 /**
@@ -1719,16 +1720,10 @@ export function useStatData() {
     })
 
     // 전형 유형별 건수 — 전문대는 전형(교과·종합·실기 등)을 나누지 않고 '전문대' 하나로 셈
-    const univApps = list.filter(a => a.schoolType !== '전문대')
-    const typeCounts = {
-      gyogwa: univApps.filter(a => a.admissionType.includes('교과')).length,
-      jonghap: univApps.filter(a => a.admissionType.includes('종합')).length,
-      silgi: univApps.filter(a => a.admissionType.includes('실기')).length,
-      nonsul: univApps.filter(a => a.admissionType.includes('논술')).length,
-      college: totalApps - univApps.length,
-      other: 0
-    }
-    typeCounts.other = univApps.length - (typeCounts.gyogwa + typeCounts.jonghap + typeCounts.silgi + typeCounts.nonsul)
+    // 전형 유형 (학급별 그래프와 같은 규칙: utils/admissionTypeGroup.js)
+    const typeCounts = { gyogwa: 0, jonghap: 0, silgi: 0, nonsul: 0, college: 0, other: 0 }
+    const TYPE_KEY = { '학생부교과': 'gyogwa', '학생부종합': 'jonghap', '실기/실적': 'silgi', '논술': 'nonsul', '전문대': 'college', '기타': 'other' }
+    for (const a of list) typeCounts[TYPE_KEY[admissionTypeGroup(a)]]++
 
     // Field counts
     const fieldCounts = {
