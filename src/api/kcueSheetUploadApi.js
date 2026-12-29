@@ -254,7 +254,10 @@ export async function uploadAndPreview({ year, header, rows, fileName, asOf }, o
     // 앱 값이 그대로 남는 건 (파일이 못 바꿈 → 대입 통계 '*' 유지). 서버 함수가 없으면 목록 없이
     let kept = []
     try { kept = (await rpc('kcue_staff_sheet_upload_kept', { p_batch_id: batchId })) || [] } catch (e) { kept = null }
-    return { batchId, preview, conflicts, kept }
+    // 후보 번호를 덮지 않고 이력으로 합치는 건 (예: 468→422). 서버 함수가 없으면 null
+    let rankMerges = []
+    try { rankMerges = (await rpc('kcue_staff_sheet_upload_rank_merges', { p_batch_id: batchId })) || [] } catch (e) { rankMerges = null }
+    return { batchId, preview, conflicts, kept, rankMerges }
   } catch (e) {
     await cancelUpload(batchId).catch(() => {})
     throw e

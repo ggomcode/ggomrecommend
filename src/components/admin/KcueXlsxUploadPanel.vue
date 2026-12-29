@@ -132,6 +132,7 @@
                 <span class="text-indigo-700">앱 {{ f.mine || '(빈칸)' }}</span>
                 <span class="text-slate-400">({{ f.by || '입력' }} {{ fmt(f.at) }})</span>
                 → <span class="font-bold text-rose-700">파일 {{ f.sheet }}</span>
+                <span v-if="f.merged" class="font-bold text-emerald-700"> ⇒ 저장 {{ f.merged }}</span>
               </span>
             </span>
           </label>
@@ -141,6 +142,21 @@
         </p>
       </div>
       <p v-else-if="conflicts" class="m-0 text-11 text-emerald-700">파일 값으로 바뀌는 앱 입력이 없습니다.</p>
+
+      <!-- 후보 번호 이력 합치기 (덮지 않고 큰 수부터 이어 저장) -->
+      <details v-if="rankMerges && rankMerges.length" class="p-2 rounded-lg border border-emerald-200 bg-emerald-50/50 dark:bg-emerald-950/20 text-11">
+        <summary class="cursor-pointer font-bold text-emerald-900 dark:text-emerald-200">
+          후보 번호 이력 합치기 {{ rankMerges.length }}건 <span class="font-normal text-emerald-800">(덮지 않고 큰 수부터 이어 저장)</span>
+        </summary>
+        <p class="m-0 mt-1 text-emerald-800">앱 값과 파일 값이 다르면 두 번호를 모두 남깁니다. 위 목록에서 체크를 푼 건('앱 값 유지')은 합치지 않습니다.</p>
+        <div class="mt-1 max-h-56 overflow-auto space-y-1">
+          <div v-for="m in rankMerges" :key="m.app_key" class="px-2 py-1 rounded bg-white dark:bg-slate-800 border border-emerald-100"
+            :class="excluded.includes(m.app_key) ? 'opacity-40 line-through' : ''">
+            <b>{{ m['반'] }}-{{ m['번호'] }} {{ m['이름'] }}</b> · {{ m['대학'] }} {{ m['모집단위'] }}<br />
+            <span class="text-slate-600">지금 {{ m.cur }} · 파일 {{ m.file }}</span> → <span class="font-bold text-emerald-700">{{ m.merged }}</span>
+          </div>
+        </div>
+      </details>
 
       <!-- 앱 값이 그대로 남는 건 (파일이 바꾸지 못함 → 대입 통계(학급별) '*' 유지) -->
       <details v-if="kept && kept.length" class="p-2 rounded-lg border border-indigo-200 bg-indigo-50/50 dark:bg-indigo-950/20 text-11">
@@ -189,6 +205,7 @@ const asOfFromFile = ref(false)   // 파일 안의 생성 시각을 그대로 �
 const preview = ref(null)
 const conflicts = ref([])   // null = 서버 함수 없음
 const kept = ref([])        // 앱 값이 그대로 남는 건 (null = 서버 함수 없음)
+const rankMerges = ref([])  // 후보 번호 이력 합치기 (null = 서버 함수 없음)
 const applied = ref([])     // 체크 = 대교협(파일) 값으로 바꿀 app_key (기본: 모두 체크)
 // 서버에는 '앱 값 유지'(체크 안 한 것) 목록을 보냄
 const excluded = computed(() => (conflicts.value || []).map(c => c.app_key).filter(k => !applied.value.includes(k)))
@@ -274,6 +291,7 @@ async function upload() {
     preview.value = r.preview
     conflicts.value = r.conflicts
     kept.value = r.kept
+    rankMerges.value = r.rankMerges
     applied.value = (r.conflicts || []).map(c => c.app_key)   // 기본: 모두 대교협 값 반영
   } catch (e) {
     say(e.message, true)
@@ -289,11 +307,12 @@ async function commit() {
   try {
     const r = await commitUpload(batchId.value, excluded.value)
     try { await rebuildNow() } catch (e) { /* 1분 안에 자동 재계산됨 */ }
-    say(`${r.year}대입 ${r.rows}행을 반영했습니다.${r.excluded ? ` 앱 입력값 유지 ${r.excluded}건.` : ''} 통계에는 1분 안에 나타납니다.`)
+    say(`${r.year}대입 ${r.rows}행을 반영했습니다.${r.excluded ? ` 앱 입력값 유지 ${r.excluded}건.` : ''}${r.rank_merged ? ` 후보 번호 이력 합침 ${r.rank_merged}건.` : ''} 통계에는 1분 안에 나타납니다.`)
     batchId.value = ''
     preview.value = null
     conflicts.value = []
     kept.value = []
+    rankMerges.value = []
     applied.value = []
     parsed.value = null
     file.value = null
@@ -312,6 +331,7 @@ async function discardBatch() {
   preview.value = null
   conflicts.value = []
   kept.value = []
+  rankMerges.value = []
   applied.value = []
 }
 async function cancel() {
