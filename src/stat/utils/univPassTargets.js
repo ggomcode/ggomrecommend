@@ -30,7 +30,7 @@ function isMedical(app) {
 }
 
 // -------------------------------------------------------------
-// 3. 주요 대학 목록 정의 (사용자 지정 31개 순서)
+// 3. 주요 대학 목록 정의 (사용자 지정 32개 순서)
 // -------------------------------------------------------------
 export const MAJOR_TARGETS = [
   {
@@ -298,6 +298,15 @@ export const MAJOR_TARGETS = [
       ]
       return gyodaeList.some(k => u.includes(k)) || ((u.includes('교육대') || u.includes('교대')) && !u.includes('기술교육') && !u.includes('교원대'))
     }
+  },
+  {
+    id: 'MILITARY_POLICE',
+    name: '사관학교+경찰대',
+    // 육군·해군·공군·국군간호사관학교 + 경찰대학
+    matcher: (app) => {
+      const u = String(app.univName || '').replace(/\s+/g, '')
+      return u.includes('사관학교') || u.includes('경찰대')
+    }
   }
 ]
 
@@ -328,8 +337,9 @@ MAJOR_TARGETS.forEach((t) => {
 })
 
 export function matchesAnyMajorTarget(app) {
-  // 의치한약수(MED)를 제외한 30개 대학 중 하나에 해당하면 주요 대학으로 분류
-  return MAJOR_TARGETS.slice(1).some(t => t.matcher(app))
+  // 32개 항목(의치한약수 포함) 중 하나에 해당하면 주요 대학으로 분류
+  //  → 목록 밖 대학의 의치한약수 합격도 주요 대학 합계에 들어가고, 권역별 합계에서는 빠짐 (중복 없음)
+  return MAJOR_TARGETS.some(t => t.matcher(app))
 }
 
 export const REGIONAL_TARGETS = [

@@ -703,7 +703,8 @@ const SHORT_UNIV_NAME = {
   TECH_GIST_ETC: '과기원(GIST 등)',
   HANYANG_ERICA: '한양대(ERICA)',
   JIGEOGUK: '지거국(본교)',
-  GYODAE: '교대'
+  GYODAE: '교대',
+  MILITARY_POLICE: '사관·경찰대'
 }
 const TOP_UNIV_IDS = new Set(['SNU', 'YONSEI', 'KOREA', 'KAIST', 'POSTECH', 'SOGANG', 'SKKU', 'HANYANG', 'EWHA'])
 const univPassRows = computed(() => {

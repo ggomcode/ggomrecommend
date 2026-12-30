@@ -100,13 +100,13 @@
       </div>
     </div>
 
-    <!-- 1. 주요 대학 및 특수목적대 (31개 라인) -->
+    <!-- 1. 주요 대학 및 특수목적대 (32개 라인) -->
     <div class="mb-5 print:mb-4">
       <div class="flex items-center justify-between mb-2">
         <div class="flex items-center gap-1.5">
           <span class="w-2 h-2 rounded-full bg-indigo-600 print:hidden"></span>
           <h4 class="text-xs font-bold text-slate-700 m-0 print:text-xs print:font-black">
-            주요 대학 및 특수목적대 (31개)
+            주요 대학 및 특수목적대 (32개)
           </h4>
           <span class="text-10 text-slate-400 font-semibold" title="연세대(원주)·중앙대(안성)·한국외대(글로벌)·건국대(글로컬)·동국대(경주)·홍익대(세종)·단국대(천안)·고려대(세종)은 '그 밖의 대학(권역별)'에 셉니다. 한양대(에리카)는 따로 칸이 있습니다.">
             · 본교 기준 (분교 캠퍼스는 권역별 집계)
@@ -476,7 +476,7 @@ const statsMap = computed(() => {
   const allApps = filteredApplications.value || []
   const passed = allPassedApps.value
 
-  // 주요 31개 대학 매칭
+  // 주요 32개 항목 매칭
   MAJOR_TARGETS.forEach(target => {
     const totalMatchedApps = allApps.filter(target.matcher)
     const matchedApps = passed.filter(target.matcher)
@@ -510,7 +510,7 @@ const statsMap = computed(() => {
 })
 
 const majorGroupPassedStudentCount = computed(() => {
-  // 의치한약수 제외 30개 주요대학의 순수 합격 학생 수
+  // 32개 항목(의치한약수 포함)의 순수 합격 학생 수
   const majorPassedApps = allPassedApps.value.filter(matchesAnyMajorTarget)
   return new Set(majorPassedApps.map(getStudentKey)).size
 })
