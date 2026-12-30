@@ -178,19 +178,19 @@ export const MAJOR_TARGETS = [
     }
   },
   {
-    id: 'SOOKMYUNG',
-    name: '숙명여대',
-    matcher: (app) => {
-      const u = String(app.univName || '')
-      return u.includes('숙명여대') || u.includes('숙명여자대')
-    }
-  },
-  {
     id: 'KOOKMIN',
     name: '국민대',
     matcher: (app) => {
       const u = String(app.univName || '')
       return u.includes('국민대') || u.includes('국민대학교')
+    }
+  },
+  {
+    id: 'SOOKMYUNG',
+    name: '숙명여대',
+    matcher: (app) => {
+      const u = String(app.univName || '')
+      return u.includes('숙명여대') || u.includes('숙명여자대')
     }
   },
   {
@@ -258,14 +258,6 @@ export const MAJOR_TARGETS = [
     }
   },
   {
-    id: 'KNUE',
-    name: '한국교원대',
-    matcher: (app) => {
-      const u = String(app.univName || '')
-      return u.includes('한국교원대') || u.includes('교원대')
-    }
-  },
-  {
     id: 'JIGEOGUK',
     name: '지방거점국립대(본교)',
     matcher: (app) => {
@@ -284,6 +276,14 @@ export const MAJOR_TARGETS = [
       if (jigeogukMain.some(k => u.includes(k))) return true
       const jigeogukNames = ['강원대', '경북대', '경상국립대', '부산대', '전남대', '전북대', '제주대', '충남대', '충북대']
       return jigeogukNames.some(k => u.includes(k)) && !['삼척', '상주', '통영', '도계', '익산', '여수', '밀양'].some(c => u.includes(c))
+    }
+  },
+  {
+    id: 'KNUE',
+    name: '한국교원대',
+    matcher: (app) => {
+      const u = String(app.univName || '')
+      return u.includes('한국교원대') || u.includes('교원대')
     }
   },
   {

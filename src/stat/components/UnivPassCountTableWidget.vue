@@ -128,7 +128,9 @@
             'print:rounded-none print:bg-white pc-cell',
             statsMap[target.id]?.studentCount > 0
               ? 'bg-white border-2 border-indigo-300 hover:border-indigo-500 hover:shadow-xs cursor-pointer'
-              : 'bg-slate-50/70 border border-slate-200/70 cursor-default opacity-85'
+              : statsMap[target.id]?.totalApplyCount > 0
+                ? 'bg-slate-50/70 border border-slate-200/70 opacity-85 cursor-pointer hover:border-slate-400'
+                : 'bg-slate-50/70 border border-slate-200/70 cursor-default opacity-85'
           ]"
         >
           <!-- Cell Top: University Name -->
@@ -211,7 +213,9 @@
             'print:rounded-none print:bg-white pc-cell',
             statsMap[target.id]?.studentCount > 0
               ? 'bg-white border-2 border-emerald-300 hover:border-emerald-500 hover:shadow-xs cursor-pointer'
-              : 'bg-slate-50/70 border border-slate-200/70 cursor-default opacity-85'
+              : statsMap[target.id]?.totalApplyCount > 0
+                ? 'bg-slate-50/70 border border-slate-200/70 opacity-85 cursor-pointer hover:border-slate-400'
+                : 'bg-slate-50/70 border border-slate-200/70 cursor-default opacity-85'
           ]"
         >
           <!-- Regional Cell Top -->
@@ -304,9 +308,11 @@
 
           <!-- Modal Body: Student & Application List -->
           <div class="overflow-y-auto flex-1 py-4 pr-1">
-            <div v-if="selectedCategoryModal.apps.length > 0" class="space-y-2">
+            <template v-for="sec in modalSections" :key="sec.key">
+            <div v-if="sec.apps.length > 0" class="space-y-2" :class="sec.key === 'other' ? 'mt-4' : ''">
+              <p class="m-0 text-11 font-bold" :class="sec.key === 'pass' ? 'text-indigo-700' : 'text-slate-500'">{{ sec.title }} {{ sec.apps.length }}건</p>
               <div
-                v-for="(app, idx) in selectedCategoryModal.apps"
+                v-for="(app, idx) in sec.apps"
                 :key="idx"
                 class="p-3 rounded-2xl bg-slate-50 border border-slate-200/80 hover:bg-white hover:border-indigo-300 transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
               >
@@ -343,6 +349,7 @@
 
                 <div class="flex items-center gap-2 self-start sm:self-center shrink-0">
                   <span
+                    v-if="sec.key === 'pass'"
                     :class="[
                       'px-2 py-0.5 rounded-md font-bold text-11',
                       String(app.finalStage).includes('최초')
@@ -351,6 +358,9 @@
                     ]"
                   >
                     {{ app.finalStage || '합격' }}
+                  </span>
+                  <span v-else class="px-2 py-0.5 rounded-md font-bold text-11 bg-slate-200 text-slate-600">
+                    {{ otherResultLabel(app) }}
                   </span>
                   <span
                     v-if="app.registerStatus === 'Y'"
@@ -361,8 +371,9 @@
                 </div>
               </div>
             </div>
-            <div v-else class="text-center py-8 text-xs text-slate-400">
-              해당 대학/권역에 합격한 학생 데이터가 없습니다.
+            </template>
+            <div v-if="!selectedCategoryModal.allApps.length" class="text-center py-8 text-xs text-slate-400">
+              해당 대학/권역에 지원한 학생 데이터가 없습니다.
             </div>
           </div>
 
@@ -487,7 +498,8 @@ const statsMap = computed(() => {
       studentCount: studentKeys.size,
       applyCount: matchedApps.length,
       totalApplyCount: totalMatchedApps.length,
-      apps: matchedApps
+      apps: matchedApps,
+      allApps: totalMatchedApps
     }
   })
 
@@ -502,7 +514,8 @@ const statsMap = computed(() => {
       studentCount: studentKeys.size,
       applyCount: matchedApps.length,
       totalApplyCount: totalMatchedApps.length,
-      apps: matchedApps
+      apps: matchedApps,
+      allApps: totalMatchedApps
     }
   })
 
@@ -532,10 +545,28 @@ const regionalGroupPassedApplyCount = computed(() => {
 // 6. 클릭 상세 모달 상태
 // -------------------------------------------------------------
 const selectedCategoryModal = ref(null)
+// 모달 목록: 합격 → 그 밖의 지원(불합격·발표 전 등)
+const modalSections = computed(() => {
+  const m = selectedCategoryModal.value
+  if (!m) return []
+  const passSet = new Set(m.apps)
+  return [
+    { key: 'pass', title: '합격', apps: m.apps },
+    { key: 'other', title: m.apps.length ? '그 밖의 지원' : '지원', apps: (m.allApps || []).filter(a => !passSet.has(a)) }
+  ]
+})
+function otherResultLabel(app) {
+  const f = String(app.finalStage || '').trim()
+  if (f) return f
+  const s1 = String(app.stage1 || '').trim()
+  if (s1.includes('불합')) return '1단계 불합격'
+  if (s1 === '합격') return '1단계 합격'
+  return '발표 전'
+}
 
 function openCategoryDetail(target) {
   const stat = statsMap.value[target.id]
-  if (!stat || stat.studentCount === 0) return
+  if (!stat || !stat.totalApplyCount) return   // 합격이 없어도 지원이 있으면 지원자를 보여 줌
   selectedCategoryModal.value = {
     ...stat,
     isRegional: target.isRegional || false
