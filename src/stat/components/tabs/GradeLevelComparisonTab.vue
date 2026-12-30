@@ -1030,6 +1030,7 @@
               <th class="py-3 px-3 text-center">영어 평균</th>
               <th class="py-3 px-3 text-center">탐구 평균</th>
               <th class="py-3 px-3 text-center">한국사</th>
+              <th class="py-3 px-3 text-center">최상위권(1~1.5등급)</th>
               <th class="py-3 px-3 text-center">상위권(1~3등급)</th>
               <th class="py-3 px-3 text-center">중위권(4~6등급)</th>
               <th class="py-3 px-3 text-center">하위권(7~9등급)</th>
@@ -1079,6 +1080,9 @@
               </td>
               <td class="py-3 px-3 text-center text-slate-600">
                 {{ st.histAvg }}
+              </td>
+              <td class="py-3 px-3 text-center font-bold" :class="st.eliteTierRate && st.eliteTierRate !== '-' ? 'text-indigo-700' : 'text-slate-400'">
+                {{ st.eliteTierRate && st.eliteTierRate !== '-' ? `${st.eliteTierRate}%` : '-' }}
               </td>
               <td class="py-3 px-3 text-center font-bold" :class="st.topTierRate !== '-' ? 'text-slate-800' : 'text-slate-400'">
                 {{ st.topTierRate !== '-' ? `${st.topTierRate}%` : '-' }}
@@ -1581,6 +1585,7 @@ function getDefaultGraduateData(yearStr) {
     engAvg: '-',
     inqAvg: '-',
     histAvg: '-',
+    eliteTierRate: '-',
     topTierRate: '-',
     midTierRate: '-',
     lowTierRate: '-',
@@ -1659,6 +1664,7 @@ function computeGraduateCsatStats(rows, yearStr) {
     ? (validAvgs.reduce((a, b) => a + b, 0) / validAvgs.length).toFixed(2)
     : defaultGrad.overallAvg
 
+  let eliteCount = 0   // 최상위권(평균 1.5등급 이내, 상위권에도 함께 셈)
   let topCount = 0
   let midCount = 0
   let lowCount = 0
@@ -1667,6 +1673,7 @@ function computeGraduateCsatStats(rows, yearStr) {
   validStudents.forEach(s => {
     const list = [s.kor, s.math, s.eng, s.inq1, s.inq2].filter(g => g !== null && g > 0)
     const mAvg = list.reduce((a, b) => a + b, 0) / list.length
+    if (mAvg <= 1.5) eliteCount++
     if (mAvg <= 3.0) topCount++
     else if (mAvg <= 6.0) midCount++
     else lowCount++
@@ -1678,6 +1685,7 @@ function computeGraduateCsatStats(rows, yearStr) {
   })
 
   const sampleCount = validStudents.length
+  const eliteTierRate = sampleCount > 0 ? ((eliteCount / sampleCount) * 100).toFixed(1) : '-'
   const topTierRate = sampleCount > 0 ? ((topCount / sampleCount) * 100).toFixed(1) : '-'
   const midTierRate = sampleCount > 0 ? ((midCount / sampleCount) * 100).toFixed(1) : '-'
   const lowTierRate = sampleCount > 0 ? ((lowCount / sampleCount) * 100).toFixed(1) : '-'
@@ -1700,6 +1708,7 @@ function computeGraduateCsatStats(rows, yearStr) {
     engAvg,
     inqAvg: inqAvgFinal,
     histAvg: '-',
+    eliteTierRate,
     topTierRate,
     midTierRate,
     lowTierRate,
@@ -1921,6 +1930,7 @@ function computeGradeStats(records, targetGradeNum) {
     engAvg: '-',
     inqAvg: '-',
     histAvg: '-',
+    eliteTierRate: '-',
     topTierRate: '-',
     midTierRate: '-',
     lowTierRate: '-',
@@ -1979,6 +1989,7 @@ function computeGradeStats(records, targetGradeNum) {
     studentMap.get(key).push(r)
   })
 
+  let eliteCount = 0   // 최상위권(평균 1.5등급 이내, 상위권에도 함께 셈)
   let topCount = 0
   let midCount = 0
   let lowCount = 0
@@ -2003,6 +2014,7 @@ function computeGradeStats(records, targetGradeNum) {
 
     if (studentGrades.length > 0) {
       const avg = studentGrades.reduce((a, b) => a + b, 0) / studentGrades.length
+      if (avg <= 1.5) eliteCount++
       if (avg <= 3.0) topCount++
       else if (avg <= 6.0) midCount++
       else lowCount++
@@ -2027,6 +2039,7 @@ function computeGradeStats(records, targetGradeNum) {
   })
 
   const totalStudents = studentMap.size || roundFiltered.length
+  const eliteTierRate = totalStudents > 0 ? ((eliteCount / totalStudents) * 100).toFixed(1) : '-'
   const topTierRate = totalStudents > 0 ? ((topCount / totalStudents) * 100).toFixed(1) : '-'
   const midTierRate = totalStudents > 0 ? ((midCount / totalStudents) * 100).toFixed(1) : '-'
   const lowTierRate = totalStudents > 0 ? ((lowCount / totalStudents) * 100).toFixed(1) : '-'
@@ -2056,6 +2069,7 @@ function computeGradeStats(records, targetGradeNum) {
     engAvg,
     inqAvg,
     histAvg,
+    eliteTierRate,
     topTierRate,
     midTierRate,
     lowTierRate,
