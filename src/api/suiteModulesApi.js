@@ -568,7 +568,8 @@ export async function getOrGenerateModuleSecretUrl(module, customExpireDate = nu
   let needRegenerate = !token
 
   // 짧은 형식 토큰(st20261029_...)이면 완전 암호화 토큰으로 다시 만듦
-  if (token && token.includes('_')) {
+  //  (완전 암호화 토큰에도 '_' 가 우연히 들어가므로, 앞부분 형식으로만 판단)
+  if (token && /^[a-z]{2}\d{8}_/i.test(token)) {
     needRegenerate = true
   }
 
