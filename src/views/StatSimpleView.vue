@@ -29,6 +29,23 @@
 
       <!-- 3. 합격자 간단 통계 (상단 7대 KPI + 주요 대학 및 권역별 합격 인원 현황표) -->
       <template v-else>
+        <!-- 대상 고르기: 재학생+졸업생(기본) / 재학생 -->
+        <div class="flex justify-end">
+          <div class="relative">
+            <select
+              v-model="selectedClass"
+              title="대상 선택"
+              class="appearance-none bg-white border border-slate-300 rounded-lg text-xs font-semibold text-slate-700 pl-2.5 pr-7 py-1.5 hover:border-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 cursor-pointer shadow-2xs"
+              style="min-width: 8.5rem;"
+            >
+              <option value="ALL">재학생+졸업생</option>
+              <option value="ENROLLED">재학생</option>
+            </select>
+            <div class="pointer-events-none absolute inset-y-0 right-0 flex items-center px-1.5 text-slate-400">
+              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" /></svg>
+            </div>
+          </div>
+        </div>
         <StatOverviewKpiGrid />
         <UnivPassCountTableWidget />
       </template>
@@ -50,10 +67,13 @@ const {
   hasLoadedYearData,
   yearDataError,
   reloadCurrentYear,
-  ensureStatDataInitialized
+  ensureStatDataInitialized,
+  selectedClass
 } = useStatData()
 
 onMounted(() => {
+  // 간단 통계는 재학생+졸업생 / 재학생 두 가지만: 기본은 재학생+졸업생
+  selectedClass.value = 'ALL'
   ensureStatDataInitialized()
 })
 

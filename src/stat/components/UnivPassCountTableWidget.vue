@@ -56,7 +56,7 @@
       </div>
 
       <!-- 전형 골라 보기: 아무것도 안 누르면 전체, 여러 개 누르면 그중 하나라도 해당 -->
-      <div class="mt-3 rounded-xl bg-slate-50 border border-slate-200/80 px-3 py-2.5">
+      <div v-if="!simpleMode" class="mt-3 rounded-xl bg-slate-50 border border-slate-200/80 px-3 py-2.5">
         <div class="flex flex-wrap items-center gap-1.5">
           <span class="text-11 font-bold text-slate-500">전형 골라 보기</span>
           <button
@@ -120,7 +120,7 @@
       <!-- Responsive fluid table grid (화면 폭에 따라 유동적 배치 & 인쇄용 최적화) -->
       <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 xl:grid-cols-8 gap-1.5 print:grid-cols-6 print:gap-0 print:bg-white pc-grid">
         <div
-          v-for="target in MAJOR_TARGETS"
+          v-for="target in visibleMajorTargets"
           :key="target.id"
           @click="openCategoryDetail(target)"
           :class="[
@@ -167,7 +167,7 @@
 
             <!-- Total application count & unique student count badge -->
             <div
-              v-if="statsMap[target.id]?.totalApplyCount > 0"
+              v-if="!simpleMode && statsMap[target.id]?.totalApplyCount > 0"
               class="text-9.5 font-mono text-slate-400 mt-0.5 print:text-8 print:text-slate-600 truncate max-w-full"
             >
               <template v-if="statsMap[target.id]?.studentCount > 0 && statsMap[target.id]?.applyCount !== statsMap[target.id]?.studentCount">
@@ -178,7 +178,7 @@
               </template>
             </div>
             <div
-              v-else
+              v-else-if="!simpleMode"
               class="text-9.5 font-mono text-slate-300 mt-0.5 print:hidden"
             >
               -
@@ -205,7 +205,7 @@
       <!-- Regional fluid table grid -->
       <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-1.5 print:grid-cols-6 print:gap-0 print:bg-white pc-grid">
         <div
-          v-for="target in REGIONAL_TARGETS"
+          v-for="target in visibleRegionalTargets"
           :key="target.id"
           @click="openCategoryDetail(target)"
           :class="[
@@ -247,7 +247,7 @@
             </div>
 
             <div
-              v-if="statsMap[target.id]?.totalApplyCount > 0"
+              v-if="!simpleMode && statsMap[target.id]?.totalApplyCount > 0"
               class="text-9.5 font-mono text-slate-400 mt-0.5 print:text-8 print:text-slate-600 truncate max-w-full"
             >
               <template v-if="statsMap[target.id]?.studentCount > 0 && statsMap[target.id]?.applyCount !== statsMap[target.id]?.studentCount">
@@ -258,7 +258,7 @@
               </template>
             </div>
             <div
-              v-else
+              v-else-if="!simpleMode"
               class="text-9.5 font-mono text-slate-300 mt-0.5 print:hidden"
             >
               -
@@ -293,7 +293,7 @@
               <h3 class="text-xl font-black text-slate-900 m-0 flex items-center gap-2">
                 <span>{{ selectedCategoryModal.name }}</span>
                 <span class="text-sm font-black text-indigo-600 font-mono bg-indigo-50 px-2.5 py-0.5 rounded-lg border border-indigo-100">
-                  합격 {{ selectedCategoryModal.apps.length }}건 / 지원 {{ selectedCategoryModal.totalApplyCount }}건 (실인원 {{ selectedCategoryModal.studentCount }}명)
+                  합격 {{ selectedCategoryModal.apps.length }}건<template v-if="!simpleMode"> / 지원 {{ selectedCategoryModal.totalApplyCount }}건</template> (실인원 {{ selectedCategoryModal.studentCount }}명)
                 </span>
               </h3>
             </div>
@@ -401,10 +401,13 @@ import { Printer } from 'lucide-vue-next'
 import { useData, maskName, maskStudentGradeClass, maskGpa } from '../composables/useStatData'
 import { isPass, getStudentKey, MAJOR_TARGETS, REGIONAL_TARGETS, matchesAnyMajorTarget } from '../utils/univPassTargets'
 import { useLoginStore } from '../../stores/loginStore.js'
+import { isStatSimpleSecretContext } from '../../utils/maskUtils'
 import { schoolName } from '../../utils/schoolConfig'
 
 const route = useRoute()
 const auth = useLoginStore()
+// 합격자 간단 통계(Secret 링크): 합격이 있는 칸만, 지원 건수·불합격은 숨김
+const simpleMode = computed(() => route.path === '/stat-simple' || isStatSimpleSecretContext())
 const canPrint = computed(() => auth.isAdmin && !auth.isGuest && !route.query?.sec && route.path !== '/stat-simple')
 
 const displaySchoolName = computed(() => (schoolName.value && schoolName.value !== '우리학교') ? schoolName.value : '우리고등학교')
@@ -545,11 +548,14 @@ const regionalGroupPassedApplyCount = computed(() => {
 // 6. 클릭 상세 모달 상태
 // -------------------------------------------------------------
 const selectedCategoryModal = ref(null)
+const visibleMajorTargets = computed(() => simpleMode.value ? MAJOR_TARGETS.filter(t => statsMap.value[t.id]?.applyCount > 0) : MAJOR_TARGETS)
+const visibleRegionalTargets = computed(() => simpleMode.value ? REGIONAL_TARGETS.filter(t => statsMap.value[t.id]?.applyCount > 0) : REGIONAL_TARGETS)
 // 모달 목록: 합격 → 그 밖의 지원(불합격·발표 전 등)
 const modalSections = computed(() => {
   const m = selectedCategoryModal.value
   if (!m) return []
   const passSet = new Set(m.apps)
+  if (simpleMode.value) return [{ key: 'pass', title: '합격', apps: m.apps }]
   return [
     { key: 'pass', title: '합격', apps: m.apps },
     { key: 'other', title: m.apps.length ? '그 밖의 지원' : '지원', apps: (m.allApps || []).filter(a => !passSet.has(a)) }
@@ -567,6 +573,7 @@ function otherResultLabel(app) {
 function openCategoryDetail(target) {
   const stat = statsMap.value[target.id]
   if (!stat || !stat.totalApplyCount) return   // 합격이 없어도 지원이 있으면 지원자를 보여 줌
+  if (simpleMode.value && !stat.applyCount) return
   selectedCategoryModal.value = {
     ...stat,
     isRegional: target.isRegional || false
