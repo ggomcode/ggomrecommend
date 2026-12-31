@@ -68,12 +68,49 @@ end;
 $$;
 revoke execute on function kcue_private.guest_link_for_app_cached(text) from public, anon, authenticated;
 
--- 3. 통계 행: 위 함수로 링크 확인 (나머지는 기존과 같음, 권한도 그대로 유지됨)
+-- 3. 간단 통계(stat_simple)용 가벼운 행: 화면에 쓰는 칸만 남김
+--    · 통계 캐시가 새로 만들어질 때(built_at 바뀜) 한 번만 계산해 보관 → 접속할 때마다 다시 계산하지 않음
+--    · 경쟁률·수능·과목별 내신·일정·비고 등은 빠짐 (간단 통계 화면에서 안 씀)
+create table if not exists kcue_private.stat_cache_slim (
+  year      text not null,
+  audience  text not null,
+  built_at  timestamptz,
+  rows      jsonb not null,
+  primary key (year, audience)
+);
+alter table kcue_private.stat_cache_slim enable row level security;
+revoke all on table kcue_private.stat_cache_slim from public, anon, authenticated;
+
+create or replace function kcue_private.slim_stat_rows(p_rows jsonb)
+returns jsonb
+language sql
+immutable
+set search_path = ''
+as $$
+  select coalesce(jsonb_agg(
+           (select coalesce(jsonb_object_agg(e.key, e.value), '{}'::jsonb)
+              from jsonb_each(r.val) e
+             where left(e.key, 1) = '_'
+                or regexp_replace(e.key, '\s', '', 'g') = any (array[
+                     '이름','학년','반','번호','학교유형','지역','대학명','모집시기',
+                     '전형유형','전형명(대)','세부유형','계열','모집단위','모집인원','선발유형',
+                     '최저학력기준','1단계','최종단계','불합격사유','최초후보순위','등록여부',
+                     '전교과(100)','전교과','국영수사/과(100)','국영수사/과','국영수(100)',
+                     '(9등급)일반등급','일반등급','내점수(환산)','내등급(환산)'
+                   ]))
+           order by r.ord), '[]'::jsonb)
+  from jsonb_array_elements(p_rows) with ordinality as r(val, ord);
+$$;
+revoke execute on function kcue_private.slim_stat_rows(jsonb) from public, anon, authenticated;
+
+-- 4. 통계 행: 위 함수로 링크 확인 + stat_simple 이면 가벼운 행 (stat 링크는 기존과 같음, 권한도 그대로 유지됨)
 create or replace function public.kcue_guest_stat_rows(p_token text, p_year text)
 returns jsonb language plpgsql security definer set search_path = '' as $$
 declare
   v_link record;
   c      record;
+  v_rows jsonb;
+  v_slim jsonb;
 begin
   select * into v_link from kcue_private.guest_link_for_app_cached(p_token);
   if p_year is null or p_year !~ '^[0-9]{4}$' then raise exception 'invalid year'; end if;
@@ -81,9 +118,26 @@ begin
   if c.year is null then
     return jsonb_build_object('year', p_year, 'ready', false, 'module', v_link.link_module, 'rows', '[]'::jsonb);
   end if;
+
+  v_rows := c.rows;
+  if v_link.link_module = 'stat_simple' then
+    select s.rows into v_slim
+      from kcue_private.stat_cache_slim s
+     where s.year = p_year and s.audience = v_link.link_module
+       and s.built_at is not distinct from c.built_at;
+    if v_slim is null then
+      v_slim := kcue_private.slim_stat_rows(c.rows);
+      insert into kcue_private.stat_cache_slim (year, audience, built_at, rows)
+      values (p_year, v_link.link_module, c.built_at, v_slim)
+      on conflict (year, audience) do update
+        set built_at = excluded.built_at, rows = excluded.rows;
+    end if;
+    v_rows := v_slim;
+  end if;
+
   return jsonb_build_object('year', p_year, 'ready', true, 'module', v_link.link_module,
                             'built_at', c.built_at, 'row_count', c.row_count,
-                            'results_updated_at', kcue_private.results_updated_at(p_year), 'rows', c.rows);
+                            'results_updated_at', kcue_private.results_updated_at(p_year), 'rows', v_rows);
 end;
 $$;
 

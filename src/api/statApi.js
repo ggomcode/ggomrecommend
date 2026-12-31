@@ -622,9 +622,10 @@ export async function fetchKcueStatRowsFromSupabase(year) {
     ? supabase.rpc('kcue_guest_stat_rows', { p_token: guestToken, p_year: String(year) })
     : supabase.rpc('kcue_stat_rows', { p_year: String(year) })
   let { data, error } = await call()
-  if (error) {
-    // 잠깐 끊긴 경우가 많아 1초 뒤 한 번 더
-    await new Promise(r => setTimeout(r, 1000))
+  // 잠깐 끊긴 경우가 많아 1초·2초·4초 뒤 다시 (링크가 막힌 경우는 다시 해도 같으니 바로 멈춤)
+  for (const wait of [1000, 2000, 4000]) {
+    if (!error || /guest link|42501|expired|revoked/i.test(String(error.message || error))) break
+    await new Promise(r => setTimeout(r, wait))
     ;({ data, error } = await call())
   }
   if (error) {
