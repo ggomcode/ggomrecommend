@@ -32,7 +32,8 @@ import {
   maskGpa,
   isFullMaskActive,
   adminMaskLabel,
-  adminMaskTooltip
+  adminMaskTooltip,
+  isStatSimpleSecretContext
 } from '../../utils/maskUtils'
 
 /**
@@ -177,6 +178,8 @@ export async function loadCsatMinScoreData(year = '2027', forceReload = false) {
  */
 export async function loadMockExamData(forceReload = false, targetYear = null) {
   const yr = targetYear ? String(targetYear) : (selectedAcademicYear?.value || '2027')
+  // 합격자 간단 통계 Secret 링크: 모의고사 성적은 화면에 안 쓰고 서버도 이 링크에는 내주지 않음
+  if (isStatSimpleSecretContext()) return []
   if (!forceReload && mockExamRecords.value.length > 0 && String(currentMockLoadedYear.value) === yr) {
     return mockExamRecords.value
   }

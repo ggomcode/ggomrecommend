@@ -102,6 +102,8 @@ export async function hasRuralSheetConfigured() {
  */
 export async function getActualGoogleSheetTabs(sheetId = null, forceReload = false) {
   // 대교협 자료는 모두 Supabase 에 있음. sheetId 인자는 쓰지 않음
+  // 간단 통계 Secret 링크는 시트를 볼 수 없으므로(서버가 거절) 묻지 않음
+  if (isSimpleGuestLink()) return []
   try { return await fetchSupabaseSheetNames(getGuestTicketToken()) } catch (e) { return [] }
 }
 
@@ -112,7 +114,7 @@ export async function fetchKcueSheetTabCsv(sheetId, tabName) {
   // 대교협 자료는 Supabase 에서만 읽음 (모의결과·가채점·등급컷·수능최저·충족률·전송자료·정시 등)
   //  → 시트와 같은 CSV 모양으로 돌려줌. 자료가 없으면 ''. sheetId 인자는 쓰지 않음
   const name = String(tabName || '').trim()
-  if (!name) return ''
+  if (!name || isSimpleGuestLink()) return ''
   const sheet = await fetchManagedSheet(name, { guestToken: getGuestTicketToken() })
   if (!sheet?.aoa) return ''
   if (sheet.committedAt && !latestSheetSyncedAt.value) latestSheetSyncedAt.value = formatSyncedAtKorean(sheet.committedAt)
@@ -596,6 +598,15 @@ export function parseKcueRows(csvText, _unused = null, preparsedObjects = null) 
   }
 
   return result
+}
+
+/** 합격자 간단 통계 Secret 링크로 접속 중인지 */
+function isSimpleGuestLink() {
+  try {
+    if (localStorage.getItem('ggs_role') !== 'guest') return false
+    const t = JSON.parse(sessionStorage.getItem('ggs_guest_ticket') || 'null')
+    return !!t && t.moduleId === 'stat_simple'
+  } catch (e) { return false }
 }
 
 /** 현재 Secret(게스트) 접속이면 그 링크 토큰 */
