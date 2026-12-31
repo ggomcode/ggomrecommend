@@ -53,7 +53,14 @@ nav.onError((error, to) => {
     return
   }
   sessionStorage.setItem(key, '1')
-  window.location.reload()
+  // 브라우저가 예전 첫 화면(index.html)을 다시 쓰지 않도록 주소에 새 값을 붙여 새로 받는다
+  try {
+    const u = new URL(window.location.href)
+    u.searchParams.set('_r', String(Date.now()))
+    window.location.replace(u.toString())
+  } catch (e) {
+    window.location.reload()
+  }
 })
 
 export default nav
