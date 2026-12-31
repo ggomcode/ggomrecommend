@@ -228,7 +228,7 @@
 
     <!-- 대교협 '수시진학관리' xlsx 업로드 -->
     <Teleport to="body">
-      <div v-if="showKcueUpload" class="fixed inset-0 z-[1000] bg-slate-900/50 flex items-start justify-center p-4 overflow-y-auto" @click.self="closeKcueUpload">
+      <div v-if="showKcueUpload" class="fixed inset-0 z-1000 bg-slate-900/50 flex items-start justify-center p-4 overflow-y-auto" @click.self="closeKcueUpload">
         <div class="w-full max-w-3xl my-8 bg-white rounded-2xl shadow-2xl p-4 space-y-3">
           <div class="flex justify-between items-center">
             <h2 class="text-base font-black text-slate-900 m-0">대교협 수시진학관리 업로드</h2>
