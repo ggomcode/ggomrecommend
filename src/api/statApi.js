@@ -615,12 +615,32 @@ function getGuestTicketToken() {
 export async function fetchKcueStatRowsFromSupabase(year) {
   if (!supabase) return null
   const guestToken = getGuestTicketToken()
-  const { data, error } = guestToken
-    ? await supabase.rpc('kcue_guest_stat_rows', { p_token: guestToken, p_year: String(year) })
-    : await supabase.rpc('kcue_stat_rows', { p_year: String(year) })
+  if (!guestToken && localStorage.getItem('ggs_role') === 'guest') {
+    throw new Error('Secret 접속 시간이 끝났습니다. 받은 Secret 링크로 다시 들어와 주세요.')
+  }
+  const call = () => guestToken
+    ? supabase.rpc('kcue_guest_stat_rows', { p_token: guestToken, p_year: String(year) })
+    : supabase.rpc('kcue_stat_rows', { p_year: String(year) })
+  let { data, error } = await call()
   if (error) {
-    console.warn(`[statApi] Supabase 통계 행 조회 실패 (${year}) → 시트 사용:`, error.message || error)
+    // 잠깐 끊긴 경우가 많아 1초 뒤 한 번 더
+    await new Promise(r => setTimeout(r, 1000))
+    ;({ data, error } = await call())
+  }
+  if (error) {
+    const msg = String(error.message || error)
+    console.warn(`[statApi] Supabase 통계 행 조회 실패 (${year}):`, msg)
+    // 게스트(Secret 링크)는 '자료 없음' 대신 실제 이유를 보여 준다
+    if (localStorage.getItem('ggs_role') === 'guest') {
+      if (/guest link|42501|expired|revoked/i.test(msg)) {
+        throw new Error('Secret 링크가 만료되었거나 서버에 등록되어 있지 않습니다. 관리자에게 새 링크를 받아 주세요.')
+      }
+      throw new Error(`통계 자료를 서버에서 받지 못했습니다. (${msg})`)
+    }
     return null
+  }
+  if (data && data.ready !== true && localStorage.getItem('ggs_role') === 'guest') {
+    throw new Error(`${year}대입 간단 통계가 서버에서 아직 만들어지지 않았습니다. 1~2분 뒤 [다시 불러오기]를 눌러 주세요.`)
   }
   if (!data || data.ready !== true || !Array.isArray(data.rows)) return null
   // resultsUpdatedAt: 합불 DB 마지막 수정 시각. 없으면 통계 계산 시각
